@@ -1542,6 +1542,9 @@
         "jobAnnotations": {
           "$ref": "#/$defs/helm-values.startupapicheck.jobAnnotations"
         },
+        "networkPolicy": {
+          "$ref": "#/$defs/helm-values.startupapicheck.networkPolicy"
+        },
         "nodeSelector": {
           "$ref": "#/$defs/helm-values.startupapicheck.nodeSelector"
         },
@@ -1694,6 +1697,42 @@
       },
       "description": "Optional additional annotations to add to the startupapicheck Job.",
       "type": "object"
+    },
+    "helm-values.startupapicheck.networkPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "egress": {
+          "$ref": "#/$defs/helm-values.startupapicheck.networkPolicy.egress"
+        },
+        "enabled": {
+          "$ref": "#/$defs/helm-values.startupapicheck.networkPolicy.enabled"
+        }
+      },
+      "type": "object"
+    },
+    "helm-values.startupapicheck.networkPolicy.egress": {
+      "default": [
+        {
+          "ports": [
+            {
+              "port": 443,
+              "protocol": "TCP"
+            },
+            {
+              "port": 6443,
+              "protocol": "TCP"
+            }
+          ]
+        }
+      ],
+      "description": "Egress rule for the startupapicheck network policy. By default, it allows outbound TCP traffic to any destination on ports 443 and 6443, which are common Kubernetes API server ports. Add a `to` field to restrict the destination. Many network plugins, such as Calico and OVN-Kubernetes, apply the policy after Service DNAT, so they see the port of the API server endpoints, not the port of the `kubernetes` Service. If your API server endpoints listen on a different port (for example, 8443 on minikube), you must add that port. The startupapicheck uses the in-cluster API server address, so it does not need DNS. If you point it at a hostname (for example via `extraArgs` or a proxy in `extraEnv`), add egress rules for DNS and that destination.",
+      "items": {},
+      "type": "array"
+    },
+    "helm-values.startupapicheck.networkPolicy.enabled": {
+      "default": false,
+      "description": "Create a network policy for the startupapicheck Job.",
+      "type": "boolean"
     },
     "helm-values.startupapicheck.nodeSelector": {
       "default": {
