@@ -1508,8 +1508,6 @@ func TestProcessItemARIRenewalTimePersistence(t *testing.T) {
 		// renewalTime is status.renewalTime going into the reconcile.
 		renewalTime *metav1.Time
 
-		// Every reconcile calls the calculator once without ARI options, to
-		// validate the renewal configuration and produce the fallback time.
 		wantCalculatorCalls int
 
 		// wantUpdatedRenewalTime, when set, is the renewal time expected in a
@@ -1518,7 +1516,7 @@ func TestProcessItemARIRenewalTimePersistence(t *testing.T) {
 	}{
 		"keeps the ARI-derived renewal time between fetches without writing status": {
 			renewalTime:         &ariPickedTime,
-			wantCalculatorCalls: 1,
+			wantCalculatorCalls: 0,
 		},
 		"recalculates when the stored renewal time falls outside the suggested window": {
 			renewalTime:            &metav1.Time{Time: now.Add(72 * time.Hour)},
@@ -1721,27 +1719,13 @@ func TestScheduleRecheckAtExpiry(t *testing.T) {
 	}
 }
 
-// TestProcessItemARIWindowErrorKeepsARITime verifies that when the renewal
-// configuration is invalid, a reconcile that fetches ARI keeps the
-// ARI-derived renewal time in status.renewalTime, so the scheduled wake-up
-// stays in sync with the trigger controller's ARI-window gate, while the
-// error still surfaces as a WindowError Ready condition.
+// TestProcessItemARIWindowErrorKeepsARITime verifies that a reconcile which
+// fetches ARI uses only the ARI schedule, like the trigger controller. When
+// the ARI-based calculation fails, the ARI-derived time is kept in
+// status.renewalTime and the error is recorded in the ARI status. The
+// renewBefore-based time is not calculated, so the Certificate gets no
+// WindowError condition.
 func TestProcessItemARIWindowErrorKeepsARITime(t *testing.T) {
-	windowErr := errors.New(`windowDuration must be a positive duration in window with cron "* * * * *"`)
-	testProcessItemARIWindowError(t, windowErr, windowErr, true)
-}
-
-// TestProcessItemARINoWindowForFallbackStaysReady verifies that a Certificate
-// on a valid ARI schedule stays Ready when the renewal windows are valid but
-// none occurs after the renewBefore-based time, which is not the time in use.
-func TestProcessItemARINoWindowForFallbackStaysReady(t *testing.T) {
-	testProcessItemARIWindowError(t, nil, fmt.Errorf("%w between a and b", pki.ErrNoRenewalWindow), false)
-}
-
-// testProcessItemARIWindowError runs one reconcile that fetches ARI. ariErr
-// and fallbackErr are returned by the renewal time calculation with and
-// without ARI options respectively.
-func testProcessItemARIWindowError(t *testing.T, ariErr, fallbackErr error, wantWindowError bool) {
 	now := time.Now().UTC().Truncate(time.Second)
 	metaNow := metav1.NewTime(now)
 	metaHourAgo := metav1.NewTime(now.Add(-time.Hour))
@@ -1754,9 +1738,7 @@ func testProcessItemARIWindowError(t *testing.T, ariErr, fallbackErr error, want
 	// The jittered pick inside the ARI window, returned by the calculator
 	// alongside the window error.
 	ariPickedTime := metav1.NewTime(now.Add(36 * time.Hour))
-	// The deterministic fallback from the calculation without ARI options. It
-	// must NOT be written to status.renewalTime when an ARI time is in hand.
-	fallbackTime := metav1.NewTime(now.Add(30 * 24 * time.Hour))
+	windowErr := errors.New(`windowDuration must be a positive duration in window with cron "* * * * *"`)
 
 	crt := &cmapi.Certificate{
 		Namespace: "testns",
@@ -1845,26 +1827,13 @@ func testProcessItemARIWindowError(t *testing.T, ariErr, fallbackErr error, want
 		},
 	}
 	w.controller.renewalTimeCalculator = func(notBefore, notAfter time.Time, renewBefore *metav1.Duration, renewBeforePercentage *int32, renewalSpec *cmapi.CertificateRenewal, opts ...pki.RenewalTimeOptions) (*metav1.Time, error) {
-		if len(opts) > 0 {
-			return &ariPickedTime, ariErr
+		if len(opts) == 0 {
+			t.Error("the renewBefore-based time was calculated although an ARI time is in use")
 		}
-		return &fallbackTime, fallbackErr
+		return &ariPickedTime, windowErr
 	}
 
 	expCrt := crt.DeepCopy()
-	wantLastError := ""
-	if ariErr != nil {
-		wantLastError = ariErr.Error()
-	}
-	if wantWindowError {
-		expCrt.Status.Conditions = []cmapi.CertificateCondition{{
-			Type:               cmapi.CertificateConditionReady,
-			Status:             cmmeta.ConditionFalse,
-			Reason:             policies.WindowError,
-			Message:            fmt.Sprintf("Could not calculate renewal time: %v", fallbackErr),
-			LastTransitionTime: &metaNow,
-		}}
-	}
 	expCrt.Status.RenewalTime = &ariPickedTime
 	expCrt.Status.ACME = &cmapi.CertificateACMEStatus{
 		ARI: &cmapi.CertificateACMEARIStatus{
@@ -1875,7 +1844,7 @@ func testProcessItemARIWindowError(t *testing.T, ariErr, fallbackErr error, want
 				End:   &metav1.Time{Time: windowEnd},
 			},
 			LastChecked: &metaNow,
-			LastError:   wantLastError,
+			LastError:   windowErr.Error(),
 		},
 	}
 	builder.ExpectedActions = append(builder.ExpectedActions,

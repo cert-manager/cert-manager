@@ -253,15 +253,7 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 		notBefore := metav1.NewTime(x509cert.NotBefore)
 		notAfter := metav1.NewTime(x509cert.NotAfter)
 
-		// Calculate the deterministic renewal time once per reconcile. It is
-		// the fallback when no ARI-derived time is available, and it
-		// revalidates the renewal configuration so a window error surfaces as
-		// a WindowError Ready condition on every reconcile, even when the
-		// schedule is ARI-derived.
-		fallbackTime, err := c.renewalTimeCalculator(x509cert.NotBefore, x509cert.NotAfter, crt.Spec.RenewBefore, crt.Spec.RenewBeforePercentage, crt.Spec.Renewal)
-
 		renewalTime := c.useARIForRenewal(ctx, crt, x509cert, input.Secret, key)
-		usingFallbackTime := false
 
 		// If there is no renewal time from ARI or if the featuregate is disabled.
 		if renewalTime == nil || renewalTime.IsZero() {
@@ -270,20 +262,15 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 			// than recalculating from renewBefore. This stops the ARI-picked
 			// time from being overwritten on the reconcile that follows every
 			// ARI fetch.
+			//
+			// Like the trigger controller, use either the ARI schedule or
+			// the renewBefore schedule, and report a window error only for
+			// the renewBefore schedule.
 			if t := ariRenewalTimeFromStatus(crt, x509cert); t != nil {
 				renewalTime = t
 			} else {
-				renewalTime = fallbackTime
-				usingFallbackTime = true
+				renewalTime, err = c.renewalTimeCalculator(x509cert.NotBefore, x509cert.NotAfter, crt.Spec.RenewBefore, crt.Spec.RenewBeforePercentage, crt.Spec.Renewal)
 			}
-		}
-		// ErrNoRenewalWindow depends on the desired renewal time, so it says
-		// nothing about an ARI-derived schedule: the same windows can have no
-		// occurrence after the renewBefore-based time and still have one after
-		// the ARI time. Every other window error means the renewal
-		// configuration itself is invalid and is reported for any schedule.
-		if !usingFallbackTime && errors.Is(err, pki.ErrNoRenewalWindow) {
-			err = nil
 		}
 		if err != nil {
 			reason := policies.WindowError
@@ -520,9 +507,7 @@ func (c *controller) useARIForRenewal(ctx context.Context, crt *cmapi.Certificat
 				// Keep the time returned alongside the error: it is a random
 				// time in the ARI suggested window, so the scheduled wake-up
 				// stays in sync with the trigger controller, which renews as
-				// soon as the window opens. The caller reports an invalid
-				// renewal configuration as a WindowError from its own
-				// deterministic calculation.
+				// soon as the window opens.
 				break
 			}
 		}

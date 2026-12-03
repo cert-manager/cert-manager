@@ -325,14 +325,17 @@ func CurrentCertificateNearingExpiry(c clock.Clock) Func {
 		// A nil renewal time means renewal is disabled for this Certificate, so
 		// it is never nearing expiry. RenewalTime only returns nil for the
 		// Disabled policy (also short-circuited by the early return above); a
-		// window error always comes with the fallback time handled above. If a
-		// regression ever reintroduces a (nil, error) return, fail loudly
-		// rather than silently never renewing until the certificate expires.
+		// window error always comes with the fallback time handled above.
 		if renewalTime == nil {
-			if err != nil {
-				return reason, message, true
+			if err == nil {
+				return "", "", false
 			}
-			return "", "", false
+
+			// A (nil, error) return gives no time to gate on, so fall back
+			// to the default of 2/3 of the certificate's lifetime and
+			// return the window error once that time is reached.
+			t := metav1.NewTime(notAfter.Add(-notAfter.Sub(notBefore.Time) / 3).Truncate(time.Second))
+			renewalTime = &t
 		}
 
 		renewIn := renewalTime.Time.Sub(c.Now())
