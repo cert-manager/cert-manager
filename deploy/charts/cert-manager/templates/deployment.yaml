@@ -121,6 +121,7 @@ spec:
           {{- if $disabledControllers }}
           - --controllers={{ join "," $disabledControllers }}
           {{- end }}
+          {{- include "cert-manager.external-issuers-check" . }}
           {{- with .Values.extraArgs }}
           {{- toYaml . | nindent 10 }}
           {{- end }}

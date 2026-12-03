@@ -247,6 +247,11 @@ Values passed through to the vault-issuer sub-chart when
 `externalIssuers.vault` is true. For the available options, see  
 https://github.com/cert-manager/vault-issuer/blob/main/deploy/charts/vault-issuer/README.md  
   
+`vault-issuer.app.issuer.clusterResourceNamespace` must equal the namespace  
+cert-manager reads ClusterIssuer Secrets from: `clusterResourceNamespace` if set, otherwise the release namespace. The sub-chart defaults it to  
+`cert-manager`, so set it explicitly when installing anywhere else. The chart  
+refuses to render if the two disagree.  
+  
 For example:
 
 ```yaml
@@ -254,7 +259,7 @@ vault-issuer:
   app:
     logLevel: 2
     issuer:
-      clusterResourceNamespace: cert-manager
+      clusterResourceNamespace: my-cert-manager-namespace
 ```
 ### Controller
 

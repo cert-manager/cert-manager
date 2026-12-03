@@ -1842,7 +1842,7 @@
     },
     "helm-values.vault-issuer": {
       "default": {},
-      "description": "Values passed through to the vault-issuer sub-chart when\n`externalIssuers.vault` is true. For the available options, see\nhttps://github.com/cert-manager/vault-issuer/blob/main/deploy/charts/vault-issuer/README.md\n\nFor example:\nvault-issuer:\n  app:\n    logLevel: 2\n    issuer:\n      clusterResourceNamespace: cert-manager",
+      "description": "Values passed through to the vault-issuer sub-chart when\n`externalIssuers.vault` is true. For the available options, see\nhttps://github.com/cert-manager/vault-issuer/blob/main/deploy/charts/vault-issuer/README.md\n\n`vault-issuer.app.issuer.clusterResourceNamespace` must equal the namespace\ncert-manager reads ClusterIssuer Secrets from: `clusterResourceNamespace` if set, otherwise the release namespace. The sub-chart defaults it to\n`cert-manager`, so set it explicitly when installing anywhere else. The chart\nrefuses to render if the two disagree.\n\nFor example:\nvault-issuer:\n  app:\n    logLevel: 2\n    issuer:\n      clusterResourceNamespace: my-cert-manager-namespace",
       "type": "object"
     },
     "helm-values.volumeMounts": {

@@ -328,3 +328,21 @@ set .installCRDs and disabled .crds.keep.
     {{- fail "ERROR: .crds.keep is not compatible with .installCRDs, please use .crds.enabled and .crds.keep instead" }}
   {{- end }}
 {{- end -}}
+
+{{/*
+Check that an enabled external issuer sub-chart agrees with cert-manager on
+where ClusterIssuer Secrets live. Both controllers resolve them from their own
+--cluster-resource-namespace, and Helm cannot forward this chart's value into
+a sub-chart, so a mismatch would make Vault ClusterIssuers silently fail to
+find their Secrets. An empty sub-chart value means the release namespace, the
+same default this chart uses.
+*/}}
+{{- define "cert-manager.external-issuers-check" -}}
+  {{- if .Values.externalIssuers.vault }}
+    {{- $cmNamespace := .Values.clusterResourceNamespace | default (include "cert-manager.namespace" .) }}
+    {{- $vaultIssuerNamespace := dig "app" "issuer" "clusterResourceNamespace" "" (index .Values "vault-issuer") | default (include "cert-manager.namespace" .) }}
+    {{- if ne $cmNamespace $vaultIssuerNamespace }}
+      {{- fail (printf "ERROR: vault-issuer.app.issuer.clusterResourceNamespace is %q but cert-manager's clusterResourceNamespace is %q; they must match for Vault ClusterIssuers to find their Secrets. Set --set vault-issuer.app.issuer.clusterResourceNamespace=%s" $vaultIssuerNamespace $cmNamespace $cmNamespace) }}
+    {{- end }}
+  {{- end }}
+{{- end -}}
