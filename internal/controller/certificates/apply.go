@@ -21,12 +21,55 @@ import (
 	"encoding/json"
 	"fmt"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	apitypes "k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/sets"
+	"k8s.io/client-go/util/csaupgrade"
 
+	"github.com/cert-manager/cert-manager/internal/controller/feature"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	cmclient "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned"
+	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
 )
+
+// UpgradeManagedFields moves the status managed fields of the given
+// fieldManager from client-side apply (operation: Update) to server-side apply
+// (operation: Apply). Without it, the Update entry keeps owning the fields that
+// were written before the ServerSideApply feature gate was enabled, and a later
+// Apply by the same field manager can't unset them.
+//
+// It does nothing unless the ServerSideApply feature gate is enabled, and it
+// only touches the status subresource entries of the given fieldManager. The
+// field manager of an Update call is derived from the user agent, which is also
+// where the field manager of the controllers comes from, so the two names match.
+//
+// It returns true if the caller should stop this sync: the Certificate was
+// patched, deleted or changed by someone else in the meantime. Each of those
+// results in an event for the Certificate, so the next sync starts from the
+// upgraded managed fields.
+func UpgradeManagedFields(ctx context.Context, cl cmclient.Interface, fieldManager string, crt *cmapi.Certificate) (bool, error) {
+	if !utilfeature.DefaultFeatureGate.Enabled(feature.ServerSideApply) {
+		return false, nil
+	}
+
+	patchData, err := csaupgrade.UpgradeManagedFieldsPatch(crt, sets.New(fieldManager), fieldManager, csaupgrade.Subresource("status"))
+	if err != nil {
+		return false, fmt.Errorf("when creating managed fields patch: %w", err)
+	}
+	if len(patchData) == 0 {
+		return false, nil
+	}
+
+	_, err = cl.CertmanagerV1().Certificates(crt.Namespace).Patch(
+		ctx, crt.Name, apitypes.JSONPatchType, patchData, metav1.PatchOptions{},
+	)
+	if err != nil && !apierrors.IsNotFound(err) && !apierrors.IsConflict(err) {
+		return false, fmt.Errorf("when patching managed fields: %w", err)
+	}
+
+	return true, nil
+}
 
 // Apply will make an Apply API call with the given client to the certificates
 // resource endpoint. All data in the given Certificate's status field is
