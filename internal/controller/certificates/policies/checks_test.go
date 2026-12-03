@@ -2473,3 +2473,89 @@ func Test_CurrentCertificateRequestMismatchesSpec_NameConstraints(t *testing.T) 
 		assert.Equal(t, "Fields on existing CertificateRequest resource not up to date: [spec.nameConstraints]", message)
 	})
 }
+
+// Test_CurrentCertificateNearingExpiry_ARIWithRenewalWindows asserts CurrentCertificateNearingExpiry
+// baseline behaviour for issue #9639 when spec.renewal.windows is set.
+// See https://github.com/cert-manager/cert-manager/issues/9639
+func Test_CurrentCertificateNearingExpiry_ARIWithRenewalWindows(t *testing.T) {
+	notBefore := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	pk := testcrypto.MustCreatePEMPrivateKey(t)
+	certPEM := testcrypto.MustCreateCertWithNotBeforeAfter(t, pk, &cmapi.Certificate{
+		Spec: cmapi.CertificateSpec{
+			CommonName: "example.com",
+		},
+	}, notBefore, notBefore.Add(90*24*time.Hour))
+
+	renewalWindow := cmapi.CertificateRenewalWindows{
+		Timezone:       "UTC",
+		WindowDuration: &metav1.Duration{Duration: 2 * time.Hour},
+		Cron:           "0 12 31 1 *", // Jan 31 12:00 (Day 30)
+	}
+
+	makeInput := func(statusRenewalTime time.Time, ariStart, ariEnd time.Time) Input {
+		return Input{
+			Certificate: &cmapi.Certificate{
+				Spec: cmapi.CertificateSpec{
+					RenewBefore: &metav1.Duration{Duration: 70 * 24 * time.Hour},
+					Renewal: &cmapi.CertificateRenewal{
+						Policy:  cmapi.CertificateRenewalPolicyRenewBefore,
+						Windows: []cmapi.CertificateRenewalWindows{renewalWindow},
+					},
+				},
+				Status: cmapi.CertificateStatus{
+					RenewalTime: &metav1.Time{Time: statusRenewalTime},
+				},
+			},
+			Secret: &corev1.Secret{
+				Data: map[string][]byte{
+					corev1.TLSCertKey: certPEM,
+				},
+			},
+			ARIRenewalInfo: &acmeapi.RenewalInfoResponse{
+				SuggestedWindow: acmeapi.RenewalInfoWindow{
+					Start: ariStart,
+					End:   ariEnd,
+				},
+			},
+		}
+	}
+
+	t.Run("status.renewalTime outside suggested window: renews at window.Start", func(t *testing.T) {
+		// status.renewalTime is in the user's renewal window (Day 30), outside ARI window (Days 60-65).
+		userWindowTime := time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC)
+		ariStart := notBefore.Add(60 * 24 * time.Hour)
+		ariEnd := notBefore.Add(65 * 24 * time.Hour)
+		input := makeInput(userWindowTime, ariStart, ariEnd)
+
+		t.Run("at status.renewalTime before window.Start: no renewal", func(t *testing.T) {
+			clock := fakeclock.NewFakeClock(userWindowTime)
+			reason, message, violation := CurrentCertificateNearingExpiry(clock)(input)
+			assert.False(t, violation)
+			assert.Equal(t, "", reason)
+			assert.Equal(t, "", message)
+		})
+
+		t.Run("at window.Start: triggers renewal", func(t *testing.T) {
+			clock := fakeclock.NewFakeClock(ariStart)
+			reason, message, violation := CurrentCertificateNearingExpiry(clock)(input)
+			assert.True(t, violation)
+			assert.Equal(t, Renewing, reason)
+			assert.Equal(t, "Renewing certificate as renewal was scheduled at "+ariStart.String(), message)
+		})
+	})
+
+	t.Run("suggested window already ended: renews immediately", func(t *testing.T) {
+		// ARI window (Days 10-15) has already ended at Day 20, before user's renewal window (Day 30).
+		userWindowTime := time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC)
+		ariStart := notBefore.Add(10 * 24 * time.Hour)
+		ariEnd := notBefore.Add(15 * 24 * time.Hour)
+		input := makeInput(userWindowTime, ariStart, ariEnd)
+
+		clock := fakeclock.NewFakeClock(notBefore.Add(20 * 24 * time.Hour))
+		reason, message, violation := CurrentCertificateNearingExpiry(clock)(input)
+		assert.True(t, violation)
+		assert.Equal(t, Renewing, reason)
+		assert.Equal(t, "Renewing certificate as renewal was scheduled at "+ariStart.String(), message)
+	})
+}
