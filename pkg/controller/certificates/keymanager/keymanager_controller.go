@@ -152,6 +152,13 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 		return nil
 	}
 
+	if upgraded, err := internalcertificates.UpgradeManagedFields(ctx, c.client, c.fieldManager, crt); err != nil {
+		return err
+	} else if upgraded {
+		log.V(logf.DebugLevel).Info("upgraded managed fields from CSA to SSA, will reconcile again with updated managed fields")
+		return nil
+	}
+
 	// Apply runtime defaults to apply default values that are governed by
 	// controller feature gates, such as DefaultPrivateKeyRotationPolicyAlways.
 	// We deep copy the object to avoid mutating the client-go cache.
