@@ -38,6 +38,7 @@ import (
 const (
 	ControllerName       = "listenerset"
 	indexByParentGateway = "cert-manager.io/parent-gateway"
+	indexBySecretName    = "cert-manager.io/secret-name"
 )
 
 type controller struct {
@@ -77,6 +78,7 @@ func (c *controller) Register(ctx *controllerpkg.Context) (workqueue.TypedRateLi
 
 			return []string{fmt.Sprintf("%s/%s", ns, ls.Spec.ParentRef.Name)}, nil
 		},
+		indexBySecretName: indexListenerSetBySecretName,
 	}); err != nil {
 		return nil, nil, fmt.Errorf("error adding indexer for xlistenerset %v", err)
 	}
@@ -107,10 +109,16 @@ func (c *controller) Register(ctx *controllerpkg.Context) (workqueue.TypedRateLi
 		return nil, nil, fmt.Errorf("error setting up event handler for gateway %v", err)
 	}
 
-	// Requeue parent XListenerSet when a Certificate is added/updated/deleted,
-	// mirroring the existing gateway-shim behavior
+	// Requeue parent ListenerSet when a Certificate is added/updated/deleted,
+	// mirroring the existing gateway-shim behavior. On delete, also requeue any
+	// ListenerSet referencing the deleted Certificate's name so a ListenerSet
+	// that previously refused a non-owned Certificate can reconcile once that
+	// Certificate is removed.
 	if _, err := ctx.SharedInformerFactory.Certmanager().V1().Certificates().Informer().AddEventHandler(
-		controllerpkg.BlockingEventHandler(listenerSetCertificateHandler(c.queue)),
+		certificateEventHandler{
+			ResourceEventHandler: controllerpkg.BlockingEventHandler(listenerSetCertificateHandler(c.queue)),
+			onDelete:             listenerSetCertificateDeleteHandler(c.queue, lsInf.GetIndexer()),
+		},
 	); err != nil {
 		return nil, nil, fmt.Errorf("error setting up certificate handler: %v", err)
 	}
@@ -211,6 +219,110 @@ func listenerSetCertificateHandler(queue workqueue.TypedRateLimitingInterface[ty
 			Namespace: crt.Namespace,
 			Name:      ref.Name,
 		})
+	}
+}
+
+// certificateEventHandler delegates Add and Update events to BlockingEventHandler
+// (preserving its resource-version-changed update predicate) and handles Delete
+// events with onDelete.
+type certificateEventHandler struct {
+	cache.ResourceEventHandler
+	onDelete func(obj any)
+}
+
+func (h certificateEventHandler) OnDelete(obj any) {
+	h.onDelete(obj)
+}
+
+func indexListenerSetBySecretName(obj any) ([]string, error) {
+	ls, ok := obj.(*gwapi.ListenerSet)
+	if !ok || ls == nil {
+		return nil, nil
+	}
+
+	var keys []string
+	seen := make(map[string]struct{})
+	for _, l := range ls.Spec.Listeners {
+		if l.TLS == nil {
+			continue
+		}
+		if l.TLS.Mode != nil && *l.TLS.Mode == gwapi.TLSModePassthrough {
+			continue
+		}
+		for _, certRef := range l.TLS.CertificateRefs {
+			if certRef.Name == "" {
+				continue
+			}
+			if certRef.Group != nil && *certRef.Group != "" && *certRef.Group != "core" {
+				continue
+			}
+			if certRef.Kind != nil && *certRef.Kind != "" && *certRef.Kind != "Secret" {
+				continue
+			}
+			if certRef.Namespace != nil && string(*certRef.Namespace) != "" && string(*certRef.Namespace) != ls.Namespace {
+				continue
+			}
+
+			key := fmt.Sprintf("%s/%s", ls.Namespace, certRef.Name)
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			keys = append(keys, key)
+		}
+	}
+
+	return keys, nil
+}
+
+func listenerSetCertificateDeleteHandler(
+	queue workqueue.TypedRateLimitingInterface[types.NamespacedName],
+	lsIndexer cache.Indexer,
+) func(obj any) {
+	return func(obj any) {
+		if tombstone, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+			obj = tombstone.Obj
+		}
+
+		crt, ok := obj.(*cmapi.Certificate)
+		if !ok || crt == nil {
+			runtime.HandleError(fmt.Errorf("expected Certificate object in delete event, got %T", obj))
+			return
+		}
+
+		var controllerName string
+		if ref := metav1.GetControllerOf(crt); ref != nil && ref.Kind == "ListenerSet" {
+			controllerName = ref.Name
+			queue.Add(types.NamespacedName{
+				Namespace: crt.Namespace,
+				Name:      ref.Name,
+			})
+		}
+
+		// certificate-shim looks up existing Certificates by the referenced
+		// Secret's namespace and name, so any ListenerSet referencing this
+		// name may have been blocked by the deleted Certificate.
+		key := fmt.Sprintf("%s/%s", crt.Namespace, crt.Name)
+		indexed, err := lsIndexer.ByIndex(indexBySecretName, key)
+		if err != nil {
+			runtime.HandleError(fmt.Errorf("cannot get object for index %q: %w", indexBySecretName, err))
+			return
+		}
+
+		for _, in := range indexed {
+			ls, ok := in.(*gwapi.ListenerSet)
+			if !ok || ls == nil {
+				continue
+			}
+			if controllerName != "" && ls.Name == controllerName {
+				continue
+			}
+
+			queue.Add(types.NamespacedName{
+				Namespace: ls.Namespace,
+				Name:      ls.Name,
+			})
+		}
 	}
 }
 

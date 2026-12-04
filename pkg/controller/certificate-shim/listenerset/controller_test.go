@@ -24,18 +24,23 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	networkingv1 "k8s.io/api/networking/v1"
+	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
+	"k8s.io/utils/ptr"
 	gwapi "sigs.k8s.io/gateway-api/apis/v1"
 	gwclient "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned"
 	gwapilisters "sigs.k8s.io/gateway-api/pkg/client/listers/apis/v1"
 
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	cmclient "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned"
+	cmlisters "github.com/cert-manager/cert-manager/pkg/client/listers/certmanager/v1"
 	testpkg "github.com/cert-manager/cert-manager/pkg/controller/test"
 )
 
@@ -234,6 +239,283 @@ func Test_controller_Register(t *testing.T) {
 	}
 }
 
+func newTestListenerSet(namespace, name string, refs ...gwapi.SecretObjectReference) *gwapi.ListenerSet {
+	return &gwapi.ListenerSet{
+		Namespace: namespace,
+		Name:      name,
+		Spec: gwapi.ListenerSetSpec{
+			Listeners: []gwapi.ListenerEntry{{
+				Name:     "https",
+				Port:     443,
+				Protocol: gwapi.HTTPSProtocolType,
+				TLS: &gwapi.ListenerTLSConfig{
+					Mode:            ptr.To(gwapi.TLSModeTerminate),
+					CertificateRefs: refs,
+				},
+			}},
+		},
+	}
+}
+
+func newTestCert(namespace, name, secretName string, owner *metav1.OwnerReference) *cmapi.Certificate {
+	crt := &cmapi.Certificate{
+		Namespace: namespace,
+		Name:      name,
+		Spec:      cmapi.CertificateSpec{SecretName: secretName},
+	}
+	if owner != nil {
+		crt.OwnerReferences = []metav1.OwnerReference{*owner}
+	}
+	return crt
+}
+
+func Test_controller_Register_CertificateEvents(t *testing.T) {
+	ingressRef := func(ns, name string) *metav1.OwnerReference {
+		return metav1.NewControllerRef(&networkingv1.Ingress{Namespace: ns, Name: name}, networkingv1.SchemeGroupVersion.WithKind("Ingress"))
+	}
+	lsRef := func(ns, name string) *metav1.OwnerReference {
+		return metav1.NewControllerRef(&gwapi.ListenerSet{Namespace: ns, Name: name}, listnerSetGVK)
+	}
+	secretRef := func(name string) gwapi.SecretObjectReference {
+		return gwapi.SecretObjectReference{Group: ptr.To(gwapi.Group("")), Kind: ptr.To(gwapi.Kind("Secret")), Name: gwapi.ObjectName(name)}
+	}
+	deleteCert := func(ns, name string, waitRemoved bool) func(*testing.T, cmclient.Interface, cmlisters.CertificateLister) {
+		return func(t *testing.T, cm cmclient.Interface, lister cmlisters.CertificateLister) {
+			require.NoError(t, cm.CertmanagerV1().Certificates(ns).Delete(t.Context(), name, metav1.DeleteOptions{}))
+			if waitRemoved {
+				require.Eventually(t, func() bool {
+					_, err := lister.Certificates(ns).Get(name)
+					return k8sErrors.IsNotFound(err)
+				}, wait.ForeverTestTimeout, 10*time.Millisecond)
+			}
+		}
+	}
+	createAndUpdateCert := func(crt *cmapi.Certificate) func(*testing.T, cmclient.Interface, cmlisters.CertificateLister) {
+		return func(t *testing.T, cm cmclient.Interface, lister cmlisters.CertificateLister) {
+			_, err := cm.CertmanagerV1().Certificates(crt.Namespace).Create(t.Context(), crt, metav1.CreateOptions{})
+			require.NoError(t, err)
+			require.Eventually(t, func() bool {
+				_, err := lister.Certificates(crt.Namespace).Get(crt.Name)
+				return err == nil
+			}, wait.ForeverTestTimeout, 10*time.Millisecond)
+			updated := crt.DeepCopy()
+			updated.Labels = map[string]string{"updated": "true"}
+			_, err = cm.CertmanagerV1().Certificates(crt.Namespace).Update(t.Context(), updated, metav1.UpdateOptions{})
+			require.NoError(t, err)
+			require.Eventually(t, func() bool {
+				got, err := lister.Certificates(crt.Namespace).Get(crt.Name)
+				return err == nil && got.Labels["updated"] == "true"
+			}, wait.ForeverTestTimeout, 10*time.Millisecond)
+		}
+	}
+
+	ls1 := newTestListenerSet("namespace-1", "ls-1", secretRef("cert-1"))
+	ls2 := newTestListenerSet("namespace-1", "ls-2", secretRef("cert-1"))
+	wantLS1 := []types.NamespacedName{{Namespace: "namespace-1", Name: "ls-1"}}
+
+	tests := []struct {
+		name              string
+		existingCert      *cmapi.Certificate
+		listenerSets      []*gwapi.ListenerSet
+		expectInitialAdds int
+		action            func(*testing.T, cmclient.Interface, cmlisters.CertificateLister)
+		expectAddCalls    []types.NamespacedName
+	}{
+		{
+			name:              "deleting an Ingress-owned Certificate re-queues ListenerSet referencing its secret",
+			existingCert:      newTestCert("namespace-1", "cert-1", "cert-1", ingressRef("namespace-1", "ingress-1")),
+			listenerSets:      []*gwapi.ListenerSet{ls1},
+			expectInitialAdds: 1,
+			action:            deleteCert("namespace-1", "cert-1", false),
+			expectAddCalls:    wantLS1,
+		},
+		{
+			name:              "deleting an unowned Certificate re-queues ListenerSet referencing its secret",
+			existingCert:      newTestCert("namespace-1", "cert-1", "cert-1", nil),
+			listenerSets:      []*gwapi.ListenerSet{ls1},
+			expectInitialAdds: 1,
+			action:            deleteCert("namespace-1", "cert-1", false),
+			expectAddCalls:    wantLS1,
+		},
+		{
+			name:              "deleting a blocking Certificate with different spec.secretName still re-queues ListenerSet",
+			existingCert:      newTestCert("namespace-1", "cert-1", "different-secret", nil),
+			listenerSets:      []*gwapi.ListenerSet{ls1},
+			expectInitialAdds: 1,
+			action:            deleteCert("namespace-1", "cert-1", false),
+			expectAddCalls:    wantLS1,
+		},
+		{
+			name:              "deleting a ListenerSet-owned Certificate re-queues the owner once without duplicating",
+			existingCert:      newTestCert("namespace-1", "cert-1", "cert-1", lsRef("namespace-1", "ls-1")),
+			listenerSets:      []*gwapi.ListenerSet{ls1},
+			expectInitialAdds: 2,
+			action:            deleteCert("namespace-1", "cert-1", false),
+			expectAddCalls:    wantLS1,
+		},
+		{
+			name:              "deleting a ListenerSet-owned Certificate also re-queues another ListenerSet referencing the same secret",
+			existingCert:      newTestCert("namespace-1", "cert-1", "cert-1", lsRef("namespace-1", "ls-1")),
+			listenerSets:      []*gwapi.ListenerSet{ls1, ls2},
+			expectInitialAdds: 3,
+			action:            deleteCert("namespace-1", "cert-1", false),
+			expectAddCalls:    []types.NamespacedName{{Namespace: "namespace-1", Name: "ls-1"}, {Namespace: "namespace-1", Name: "ls-2"}},
+		},
+		{
+			name:              "adding and updating an Ingress-owned Certificate does not re-queue ListenerSet",
+			listenerSets:      []*gwapi.ListenerSet{ls1},
+			expectInitialAdds: 1,
+			action:            createAndUpdateCert(newTestCert("namespace-1", "cert-1", "cert-1", ingressRef("namespace-1", "ingress-1"))),
+		},
+		{
+			name:              "adding and updating an unowned Certificate does not re-queue ListenerSet",
+			listenerSets:      []*gwapi.ListenerSet{ls1},
+			expectInitialAdds: 1,
+			action:            createAndUpdateCert(newTestCert("namespace-1", "cert-1", "cert-1", nil)),
+		},
+		{
+			name:              "deleting an unrelated Certificate in the same namespace does not re-queue ListenerSet",
+			existingCert:      newTestCert("namespace-1", "other-cert", "other-cert", ingressRef("namespace-1", "ingress-1")),
+			listenerSets:      []*gwapi.ListenerSet{ls1},
+			expectInitialAdds: 1,
+			action:            deleteCert("namespace-1", "other-cert", true),
+		},
+		{
+			name:              "deleting a Certificate with the same name in another namespace does not re-queue ListenerSet",
+			existingCert:      newTestCert("namespace-2", "cert-1", "cert-1", ingressRef("namespace-2", "ingress-1")),
+			listenerSets:      []*gwapi.ListenerSet{ls1},
+			expectInitialAdds: 1,
+			action:            deleteCert("namespace-2", "cert-1", true),
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var objs []runtime.Object
+			if test.existingCert != nil {
+				objs = append(objs, test.existingCert)
+			}
+			b := &testpkg.Builder{T: t, CertManagerObjects: objs}
+			b.Init()
+
+			mock := &mockWorkqueue{t: t}
+			_, _, err := (&controller{queue: mock}).Register(b.Context)
+			require.NoError(t, err)
+
+			b.Start()
+			defer b.Stop()
+
+			lsl := b.Context.GWShared.Gateway().V1().ListenerSets().Lister()
+			certLister := b.Context.SharedInformerFactory.Certmanager().V1().Certificates().Lister()
+			for _, ls := range test.listenerSets {
+				_, err := b.GWClient.GatewayV1().ListenerSets(ls.Namespace).Create(t.Context(), ls, metav1.CreateOptions{})
+				require.NoError(t, err)
+			}
+
+			require.Eventually(t, func() bool {
+				for _, ls := range test.listenerSets {
+					if _, err := lsl.ListenerSets(ls.Namespace).Get(ls.Name); err != nil {
+						return false
+					}
+				}
+				if test.existingCert != nil {
+					if _, err := certLister.Certificates(test.existingCert.Namespace).Get(test.existingCert.Name); err != nil {
+						return false
+					}
+				}
+				return len(mock.addCalls()) >= test.expectInitialAdds
+			}, wait.ForeverTestTimeout, 10*time.Millisecond)
+			time.Sleep(50 * time.Millisecond)
+			require.Len(t, mock.addCalls(), test.expectInitialAdds)
+
+			mock.reset()
+			test.action(t, b.CMClient, certLister)
+
+			if len(test.expectAddCalls) > 0 {
+				require.Eventually(t, func() bool {
+					return len(mock.addCalls()) >= len(test.expectAddCalls)
+				}, wait.ForeverTestTimeout, 10*time.Millisecond)
+			}
+			time.Sleep(50 * time.Millisecond)
+			assert.ElementsMatch(t, test.expectAddCalls, mock.addCalls())
+		})
+	}
+}
+
+func Test_indexListenerSetBySecretName(t *testing.T) {
+	multiListener := newTestListenerSet("ns-1", "ls-1",
+		gwapi.SecretObjectReference{Group: ptr.To(gwapi.Group("core")), Kind: ptr.To(gwapi.Kind("Secret")), Namespace: ptr.To(gwapi.Namespace("ns-1")), Name: "secret-1"},
+		gwapi.SecretObjectReference{Group: ptr.To(gwapi.Group("")), Kind: ptr.To(gwapi.Kind("")), Name: "secret-1"},
+	)
+	multiListener.Spec.Listeners = append(multiListener.Spec.Listeners, gwapi.ListenerEntry{
+		Name: "https-2",
+		TLS:  &gwapi.ListenerTLSConfig{Mode: ptr.To(gwapi.TLSModeTerminate), CertificateRefs: []gwapi.SecretObjectReference{{Name: "secret-2"}}},
+	})
+
+	mixedInvalid := newTestListenerSet("ns-1", "ls-1",
+		gwapi.SecretObjectReference{Name: ""},
+		gwapi.SecretObjectReference{Group: ptr.To(gwapi.Group("other.example.io")), Name: "wrong-group"},
+		gwapi.SecretObjectReference{Kind: ptr.To(gwapi.Kind("ConfigMap")), Name: "wrong-kind"},
+		gwapi.SecretObjectReference{Namespace: ptr.To(gwapi.Namespace("other-ns")), Name: "cross-ns"},
+		gwapi.SecretObjectReference{Name: "valid-secret"},
+	)
+	mixedInvalid.Spec.Listeners = append(mixedInvalid.Spec.Listeners, gwapi.ListenerEntry{
+		Name: "passthrough",
+		TLS:  &gwapi.ListenerTLSConfig{Mode: ptr.To(gwapi.TLSModePassthrough), CertificateRefs: []gwapi.SecretObjectReference{{Name: "passthrough-secret"}}},
+	})
+
+	tests := []struct {
+		name     string
+		obj      any
+		wantKeys []string
+	}{
+		{name: "non-ListenerSet returns nil", obj: &gwapi.Gateway{Namespace: "ns-1", Name: "gw-1"}},
+		{name: "nil ListenerSet returns nil", obj: (*gwapi.ListenerSet)(nil)},
+		{name: "listener without TLS returns nil", obj: &gwapi.ListenerSet{Namespace: "ns-1", Name: "ls-1", Spec: gwapi.ListenerSetSpec{Listeners: []gwapi.ListenerEntry{{Name: "http", Port: 80, Protocol: gwapi.HTTPProtocolType}}}}},
+		{name: "nil group, kind, and namespace defaults are indexed", obj: newTestListenerSet("ns-1", "ls-1", gwapi.SecretObjectReference{Name: "secret-1"}), wantKeys: []string{"ns-1/secret-1"}},
+		{name: "explicit core/Secret/same-ns are indexed and deduplicated", obj: multiListener, wantKeys: []string{"ns-1/secret-1", "ns-1/secret-2"}},
+		{name: "passthrough, non-Secret, cross-namespace, and empty names are skipped", obj: mixedInvalid, wantKeys: []string{"ns-1/valid-secret"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := indexListenerSetBySecretName(test.obj)
+			require.NoError(t, err)
+			assert.Equal(t, test.wantKeys, got)
+		})
+	}
+}
+
+func Test_listenerSetCertificateDeleteHandler(t *testing.T) {
+	ls1 := newTestListenerSet("namespace-1", "ls-1", gwapi.SecretObjectReference{Name: "cert-1"})
+	idx := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{indexBySecretName: indexListenerSetBySecretName})
+	require.NoError(t, idx.Add(ls1))
+
+	ingressRef := metav1.NewControllerRef(&networkingv1.Ingress{Namespace: "namespace-1", Name: "ingress-1"}, networkingv1.SchemeGroupVersion.WithKind("Ingress"))
+	lsRef := metav1.NewControllerRef(&gwapi.ListenerSet{Namespace: "namespace-1", Name: "ls-1"}, listnerSetGVK)
+	wantLS1 := []types.NamespacedName{{Namespace: "namespace-1", Name: "ls-1"}}
+
+	tests := []struct {
+		name           string
+		obj            any
+		expectAddCalls []types.NamespacedName
+	}{
+		{name: "tombstone wrapping Ingress-owned Certificate", obj: cache.DeletedFinalStateUnknown{Key: "namespace-1/cert-1", Obj: newTestCert("namespace-1", "cert-1", "", ingressRef)}, expectAddCalls: wantLS1},
+		{name: "tombstone wrapping unowned Certificate", obj: cache.DeletedFinalStateUnknown{Key: "namespace-1/cert-1", Obj: newTestCert("namespace-1", "cert-1", "", nil)}, expectAddCalls: wantLS1},
+		{name: "tombstone wrapping ListenerSet-owned Certificate once", obj: cache.DeletedFinalStateUnknown{Key: "namespace-1/cert-1", Obj: newTestCert("namespace-1", "cert-1", "", lsRef)}, expectAddCalls: wantLS1},
+		{name: "tombstone with non-Certificate payload ignored", obj: cache.DeletedFinalStateUnknown{Key: "namespace-1/cert-1", Obj: "not-a-certificate"}},
+		{name: "typed nil Certificate ignored", obj: (*cmapi.Certificate)(nil)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			mock := &mockWorkqueue{t: t}
+			listenerSetCertificateDeleteHandler(mock, idx)(test.obj)
+			assert.Equal(t, test.expectAddCalls, mock.addCalls())
+		})
+	}
+}
+
 func Test_inheritAnnotations(t *testing.T) {
 	var o []runtime.Object
 
@@ -326,6 +608,12 @@ func (m *mockWorkqueue) addCalls() []types.NamespacedName {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return slices.Clone(m.callsToAdd)
+}
+
+func (m *mockWorkqueue) reset() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.callsToAdd = nil
 }
 
 func (m *mockWorkqueue) AddAfter(arg0 types.NamespacedName, arg1 time.Duration) {
