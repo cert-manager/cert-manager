@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -29,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
+	coretesting "k8s.io/client-go/testing"
 	"k8s.io/client-go/util/workqueue"
 	gwapi "sigs.k8s.io/gateway-api/apis/v1"
 	gwclient "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned"
@@ -36,6 +38,8 @@ import (
 
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	cmclient "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned"
+	controllerpkg "github.com/cert-manager/cert-manager/pkg/controller"
+	shimhelper "github.com/cert-manager/cert-manager/pkg/controller/certificate-shim"
 	testpkg "github.com/cert-manager/cert-manager/pkg/controller/test"
 )
 
@@ -304,6 +308,115 @@ func Test_inheritAnnotations(t *testing.T) {
 
 	require.Equal(t, "test-issuer-1", ls.GetAnnotations()["cert-manager.io/issuer"])
 	require.Equal(t, "ClusterIssuer", ls.GetAnnotations()["cert-manager.io/issuer-kind"])
+}
+
+func Test_inheritAnnotations_privateKey(t *testing.T) {
+	tests := map[string]struct {
+		gwAnn, lsAnn, want map[string]string
+	}{
+		"inherits algorithm and size from Gateway": {
+			gwAnn: map[string]string{"cert-manager.io/private-key-algorithm": "ECDSA", "cert-manager.io/private-key-size": "256"},
+			lsAnn: map[string]string{},
+			want:  map[string]string{"cert-manager.io/private-key-algorithm": "ECDSA", "cert-manager.io/private-key-size": "256"},
+		},
+		"inherits algorithm only when Gateway sets only algorithm": {
+			gwAnn: map[string]string{"cert-manager.io/private-key-algorithm": "Ed25519"},
+			lsAnn: nil,
+			want:  map[string]string{"cert-manager.io/private-key-algorithm": "Ed25519"},
+		},
+		"ListenerSet algorithm wins and Gateway size is not mixed in": {
+			gwAnn: map[string]string{"cert-manager.io/private-key-algorithm": "RSA", "cert-manager.io/private-key-size": "4096"},
+			lsAnn: map[string]string{"cert-manager.io/private-key-algorithm": "ECDSA"},
+			want:  map[string]string{"cert-manager.io/private-key-algorithm": "ECDSA"},
+		},
+		"ListenerSet size wins and Gateway algorithm is not mixed in": {
+			gwAnn: map[string]string{"cert-manager.io/private-key-algorithm": "ECDSA", "cert-manager.io/private-key-size": "384"},
+			lsAnn: map[string]string{"cert-manager.io/private-key-size": "3072"},
+			want:  map[string]string{"cert-manager.io/private-key-size": "3072"},
+		},
+		"no private key annotations on Gateway": {
+			gwAnn: map[string]string{"cert-manager.io/cluster-issuer": "ci"},
+			lsAnn: map[string]string{"cert-manager.io/cluster-issuer": "ls-ci"},
+			want:  map[string]string{"cert-manager.io/cluster-issuer": "ls-ci"},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			gw := &gwapi.Gateway{Annotations: test.gwAnn}
+			ls := &gwapi.ListenerSet{Annotations: test.lsAnn}
+
+			inheritAnnotations(ls, gw)
+
+			assert.Equal(t, test.want, ls.GetAnnotations())
+		})
+	}
+}
+
+// A Certificate created from inherited private key annotations must not be
+// updated again by a second sync with the same annotations.
+func Test_inheritAnnotations_privateKeyStableSync(t *testing.T) {
+	gw := &gwapi.Gateway{
+		Namespace: "namespace-1",
+		Name:      "gw-1",
+		Annotations: map[string]string{
+			"cert-manager.io/private-key-algorithm": "ECDSA",
+			"cert-manager.io/private-key-size":      "256",
+		},
+	}
+	newListenerSet := func() *gwapi.ListenerSet {
+		hostname := gwapi.Hostname("example.com")
+		return &gwapi.ListenerSet{
+			Namespace:   "namespace-1",
+			Name:        "ls-1",
+			UID:         types.UID("ls-1"),
+			Annotations: map[string]string{"cert-manager.io/cluster-issuer": "issuer-name"},
+			Spec: gwapi.ListenerSetSpec{
+				ParentRef: gwapi.ParentGatewayReference{Name: "gw-1"},
+				Listeners: []gwapi.ListenerEntry{{
+					Name:     "https",
+					Hostname: &hostname,
+					Port:     443,
+					Protocol: gwapi.HTTPSProtocolType,
+					TLS: &gwapi.ListenerTLSConfig{
+						Mode:            new(gwapi.TLSModeTerminate),
+						CertificateRefs: []gwapi.SecretObjectReference{{Group: new(gwapi.Group("core")), Kind: new(gwapi.Kind("Secret")), Name: "example-com-tls"}},
+					},
+				}},
+			},
+		}
+	}
+	runSync := func(t *testing.T, existing []runtime.Object) *testpkg.Builder {
+		b := &testpkg.Builder{T: t, CertManagerObjects: existing}
+		b.Init()
+		syncFn := shimhelper.SyncFnFor(b.Recorder, logr.Discard(), b.CMClient,
+			b.SharedInformerFactory.Certmanager().V1().Certificates().Lister(),
+			controllerpkg.IngressShimOptions{}, testpkg.FieldManager)
+		b.Start()
+		t.Cleanup(b.Stop)
+
+		ls := newListenerSet()
+		inheritAnnotations(ls, gw)
+		require.NoError(t, syncFn(t.Context(), ls))
+		return b
+	}
+
+	// First sync creates the Certificate with the inherited private key.
+	b := runSync(t, nil)
+	var created *cmapi.Certificate
+	for _, a := range b.FakeCMClient().Actions() {
+		if a.GetVerb() == "create" {
+			created = a.(coretesting.CreateAction).GetObject().(*cmapi.Certificate)
+		}
+	}
+	require.NotNil(t, created)
+	require.NotNil(t, created.Spec.PrivateKey)
+	assert.Equal(t, cmapi.ECDSAKeyAlgorithm, created.Spec.PrivateKey.Algorithm)
+	assert.Equal(t, 256, created.Spec.PrivateKey.Size)
+
+	// Second sync with unchanged annotations must not create or update it.
+	b = runSync(t, []runtime.Object{created})
+	require.NoError(t, b.AllActionsExecuted())
 }
 
 type mockWorkqueue struct {
