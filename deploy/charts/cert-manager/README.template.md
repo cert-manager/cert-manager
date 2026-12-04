@@ -228,6 +228,39 @@ This option decides if the CRDs should be installed as part of the Helm installa
 
 This option makes it so that the "helm.sh/resource-policy": keep annotation is added to the CRD. This will prevent Helm from uninstalling the CRD when the Helm release is uninstalled. WARNING: when the CRDs are removed, all cert-manager custom resources  
 (Certificates, Issuers, ...) will be removed too by the garbage collector.
+### External Issuers
+
+#### **externalIssuers.vault** ~ `bool`
+> Default value:
+> ```yaml
+> false
+> ```
+
+Install the external vault-issuer (https://github.com/cert-manager/vault-issuer) and disable the in-tree Vault issuer controllers.
+#### **vault-issuer** ~ `object`
+> Default value:
+> ```yaml
+> {}
+> ```
+
+Values passed through to the vault-issuer sub-chart when  
+`externalIssuers.vault` is true. For the available options, see  
+https://github.com/cert-manager/vault-issuer/blob/main/deploy/charts/vault-issuer/README.md  
+  
+`vault-issuer.app.issuer.clusterResourceNamespace` must equal the namespace  
+cert-manager reads ClusterIssuer Secrets from: `clusterResourceNamespace` if set, otherwise the release namespace. The sub-chart defaults it to  
+`cert-manager`, so set it explicitly when installing anywhere else. The chart  
+refuses to render if the two disagree.  
+  
+For example:
+
+```yaml
+vault-issuer:
+  app:
+    logLevel: 2
+    issuer:
+      clusterResourceNamespace: my-cert-manager-namespace
+```
 ### Controller
 
 #### **replicaCount** ~ `number`
