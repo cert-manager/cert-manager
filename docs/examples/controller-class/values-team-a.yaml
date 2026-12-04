@@ -1,0 +1,26 @@
+# Helm values for a second cert-manager controller that only reconciles
+# resources with the label cert-manager.io/controller-class: team-a.
+#
+# Install it next to the default cert-manager release:
+#
+#   helm install cert-manager-team-a oci://quay.io/jetstack/charts/cert-manager \
+#     --namespace cert-manager-team-a --create-namespace \
+#     --values values-team-a.yaml
+
+# The CRDs are installed by the default release.
+crds:
+  enabled: false
+
+# The cainjector of the default release also injects the CA of this
+# release's webhook.
+cainjector:
+  enabled: false
+
+config:
+  apiVersion: controller.config.cert-manager.io/v1alpha1
+  kind: ControllerConfiguration
+  # Only reconcile resources labelled cert-manager.io/controller-class: team-a.
+  # The leader election Lease is called cert-manager-controller-team-a.
+  controllerClass: team-a
+  # Optional: only watch the team-a namespace.
+  namespace: team-a

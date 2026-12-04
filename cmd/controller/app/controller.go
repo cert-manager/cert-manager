@@ -27,8 +27,10 @@ import (
 
 	config "github.com/cert-manager/cert-manager/internal/apis/config/controller"
 	"github.com/cert-manager/cert-manager/internal/apis/config/shared"
+	"github.com/cert-manager/cert-manager/internal/controller/controllerclass"
 	"github.com/cert-manager/cert-manager/internal/controller/feature"
 	"github.com/cert-manager/cert-manager/internal/pem"
+	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	"github.com/cert-manager/cert-manager/pkg/controller"
 	clusterissuerscontroller "github.com/cert-manager/cert-manager/pkg/controller/clusterissuers"
 	"github.com/cert-manager/cert-manager/pkg/healthz"
@@ -94,6 +96,10 @@ func Run(rootCtx context.Context, opts *config.ControllerConfiguration) error {
 
 	enabledControllers := options.EnabledControllers(opts)
 	log.Info(fmt.Sprintf("enabled controllers: %s", sets.List(enabledControllers)))
+
+	if opts.ControllerClass != "" {
+		log.Info("only reconciling resources of this controller class", "controllerClass", opts.ControllerClass, "label", cmapi.ControllerClassLabelKey)
+	}
 
 	// start the CertificateSource if provided
 	certificateSource := buildCertificateSource(log, opts.MetricsTLSConfig, ctx.RESTConfig)
@@ -333,7 +339,8 @@ func buildControllerContextFactory(ctx context.Context, opts *config.ControllerC
 		KubernetesAPIBurst: opts.KubernetesAPIBurst,
 		APIServerHost:      opts.APIServerHost,
 
-		Namespace: opts.Namespace,
+		Namespace:       opts.Namespace,
+		ControllerClass: opts.ControllerClass,
 
 		ACMEOptions: controller.ACMEOptions{
 			HTTP01SolverResourceRequestCPU:    http01SolverResourceRequestCPU,
@@ -398,7 +405,7 @@ func startLeaderElection(ctx context.Context, opts *config.ControllerConfigurati
 		return fmt.Errorf("error getting hostname: %v", err)
 	}
 
-	lockName := "cert-manager-controller"
+	lockName := controllerclass.LeaderElectionLockName("cert-manager-controller", opts.ControllerClass)
 	lc := resourcelock.ResourceLockConfig{
 		Identity:      id + "-external-cert-manager-controller",
 		EventRecorder: recorder,

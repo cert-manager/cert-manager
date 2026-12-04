@@ -52,6 +52,7 @@ import (
 	gwscheme "sigs.k8s.io/gateway-api/pkg/client/clientset/versioned/scheme"
 	gwinformers "sigs.k8s.io/gateway-api/pkg/client/informers/externalversions"
 
+	"github.com/cert-manager/cert-manager/internal/controller/controllerclass"
 	"github.com/cert-manager/cert-manager/internal/controller/feature"
 	internalinformers "github.com/cert-manager/cert-manager/internal/informers"
 	"github.com/cert-manager/cert-manager/internal/kube"
@@ -156,6 +157,12 @@ type ContextOptions struct {
 	// Namespace is the namespace to operate within.
 	// If unset, operates on all namespaces
 	Namespace string
+
+	// ControllerClass is the controller class of this cert-manager controller.
+	// Only resources whose cert-manager.io/controller-class label matches
+	// this value are reconciled. If unset, only resources without that label
+	// are reconciled.
+	ControllerClass string
 
 	IssuerOptions
 	ACMEOptions
@@ -335,13 +342,20 @@ func NewContextFactory(ctx context.Context, opts ContextOptions) (*ContextFactor
 		return nil, err
 	}
 
-	sharedInformerFactory := informers.NewSharedInformerFactoryWithOptions(clients.cmClient, resyncPeriod, informers.WithNamespace(opts.Namespace))
+	// All cert-manager resources, as well as CertificateSigningRequests, are
+	// only watched if they belong to the controller class of this controller.
+	controllerClassTweak := controllerclass.TweakListOptions(opts.ControllerClass)
+
+	sharedInformerFactory := informers.NewSharedInformerFactoryWithOptions(clients.cmClient, resyncPeriod,
+		informers.WithNamespace(opts.Namespace),
+		informers.WithTweakListOptions(controllerClassTweak),
+	)
 
 	var kubeSharedInformerFactory internalinformers.KubeInformerFactory
 	if utilfeature.DefaultFeatureGate.Enabled(feature.SecretsFilteredCaching) {
-		kubeSharedInformerFactory = internalinformers.NewFilteredSecretsKubeInformerFactory(ctx, clients.kubeClient, clients.metadataOnlyClient, resyncPeriod, opts.Namespace)
+		kubeSharedInformerFactory = internalinformers.NewFilteredSecretsKubeInformerFactory(ctx, clients.kubeClient, clients.metadataOnlyClient, resyncPeriod, opts.Namespace, controllerClassTweak)
 	} else {
-		kubeSharedInformerFactory = internalinformers.NewBaseKubeInformerFactory(clients.kubeClient, resyncPeriod, opts.Namespace)
+		kubeSharedInformerFactory = internalinformers.NewBaseKubeInformerFactory(clients.kubeClient, resyncPeriod, opts.Namespace, controllerClassTweak)
 	}
 	r, err := labels.NewRequirement(cmacme.DomainLabelKey, selection.Exists, nil)
 	if err != nil {
