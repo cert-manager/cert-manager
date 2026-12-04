@@ -74,7 +74,11 @@ func GeneratePrivateKeyForCertificate(crt *v1.Certificate) (crypto.Signer, error
 
 		return GenerateRSAPrivateKey(keySize)
 	case v1.ECDSAKeyAlgorithm:
-		keySize := ECCurve256
+		// P-384 is the smallest curve endorsed by CNSA 2.0 for ECDSA; 256-bit
+		// curves are excluded. Do not lower this default without revisiting
+		// that guidance. Users who need P-256 can request it explicitly via
+		// spec.privateKey.size.
+		keySize := ECCurve384
 
 		if crt.Spec.PrivateKey.Size > 0 {
 			keySize = crt.Spec.PrivateKey.Size

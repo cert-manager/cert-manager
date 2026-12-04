@@ -55,9 +55,9 @@ func buildCertificateWithKeyAndSigParams(keyAlgo v1.PrivateKeyAlgorithm, keySize
 
 func ecCurveForKeySize(keySize int) (elliptic.Curve, error) {
 	switch keySize {
-	case 0, ECCurve256:
+	case ECCurve256:
 		return elliptic.P256(), nil
-	case ECCurve384:
+	case 0, ECCurve384:
 		return elliptic.P384(), nil
 	case ECCurve521:
 		return elliptic.P521(), nil
@@ -242,8 +242,8 @@ func TestGeneratePrivateKeyForCertificate(t *testing.T) {
 				}
 
 				if test.keyAlgo == v1.ECDSAKeyAlgorithm {
-					// For ecdsa algorithm, if keysize is not provided, the default of 256 will be used
-					expectedEcdsaKeySize := ECCurve256
+					// For ecdsa algorithm, if keysize is not provided, the default of 384 will be used
+					expectedEcdsaKeySize := ECCurve384
 					if test.keySize != 0 {
 						expectedEcdsaKeySize = test.keySize
 					}
@@ -540,6 +540,43 @@ O7WnDn8nuLFdW+NzzbIrTw==
 
 	for _, test := range tests {
 		t.Run(test.name, testFn(test))
+	}
+}
+
+// TestDefaultedECDSAIsSelfConsistent asserts that a Certificate requesting ECDSA
+// without pinning a size is handled consistently by every site that applies the
+// implicit default: the generated key is on P-384, the chosen signature algorithm
+// matches that curve, and the key is accepted as matching the spec it came from.
+// A partial change to any one of those sites would leave the controllers fighting
+// each other, so assert all three together.
+func TestDefaultedECDSAIsSelfConsistent(t *testing.T) {
+	crt := buildCertificateWithKeyParams(v1.ECDSAKeyAlgorithm, 0)
+
+	key, err := GeneratePrivateKeyForCertificate(crt)
+	if err != nil {
+		t.Fatalf("unexpected error generating key: %v", err)
+	}
+
+	ecdsaKey, ok := key.(*ecdsa.PrivateKey)
+	if !ok {
+		t.Fatalf("expected an ecdsa private key, but got %T", key)
+	}
+
+	if ecdsaKey.Curve != elliptic.P384() {
+		t.Errorf("expected a P-384 key, but got %s", ecdsaKey.Curve.Params().Name)
+	}
+
+	_, sigAlgo, err := SignatureAlgorithm(crt)
+	if err != nil {
+		t.Fatalf("unexpected error determining signature algorithm: %v", err)
+	}
+
+	if sigAlgo != x509.ECDSAWithSHA384 {
+		t.Errorf("expected signature algorithm %s, but got %s", x509.ECDSAWithSHA384, sigAlgo)
+	}
+
+	if violations := PrivateKeyMatchesSpec(key, crt.Spec); len(violations) > 0 {
+		t.Errorf("expected the generated key to match the spec it was generated from, but got violations: %v", violations)
 	}
 }
 
