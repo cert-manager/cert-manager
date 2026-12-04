@@ -498,6 +498,204 @@ func TestProcessItem(t *testing.T) {
 				)),
 			},
 		},
+		"reuse a stored P-256 key, and say so, if rotationPolicy is Never and the ECDSA size is left unset": {
+			// A P-256 key written before the default was raised to P-384
+			// still matches a spec which leaves size unset, so renewal is not
+			// blocked. rotationPolicy Never forbids replacing it, so unlike a
+			// Certificate with rotationPolicy Always this one will not move
+			// to the current default by renewing; the extra event is the only
+			// thing that reports that. See previousDefaultECDSAKeySizes in
+			// pkg/util/pki.
+			certificate: &cmapi.Certificate{
+				Namespace: "testns",
+				Name:      "test",
+				UID:       types.UID("test"),
+				Spec: cmapi.CertificateSpec{
+					SecretName: "output",
+					PrivateKey: &cmapi.CertificatePrivateKey{
+						Algorithm:      cmapi.ECDSAKeyAlgorithm,
+						RotationPolicy: cmapi.RotationPolicyNever,
+					},
+				},
+				Status: cmapi.CertificateStatus{
+					Conditions: []cmapi.CertificateCondition{
+						{
+							Type:   cmapi.CertificateConditionIssuing,
+							Status: cmmeta.ConditionTrue,
+						},
+					},
+				},
+			},
+			secrets: []runtime.Object{&corev1.Secret{
+				Namespace: "testns",
+				Name:      "output",
+				Data:      map[string][]byte{"tls.key": mustGenerateECDSA(t, pki.ECCurve256)},
+			}},
+			expectedEvents: []string{
+				`Normal Reused Reusing private key stored in existing Secret resource "output"`,
+				`Normal ReusedLegacyKey The private key in Secret "output" is a P-256 key, generated under a previous default for spec.privateKey.size; a new Certificate would get a P-384 key. It is still valid and cert-manager will keep using it, but will not replace it because spec.privateKey.rotationPolicy is unset or set to 'Never'. To move to P-384, set spec.privateKey.rotationPolicy to 'Always', or set spec.privateKey.size explicitly to choose a curve`,
+			},
+			expectedActions: []testpkg.Action{
+				testpkg.NewAction(coretesting.NewGetAction(
+					cmapi.SchemeGroupVersion.WithResource("certificates"),
+					"testns",
+					"test",
+				)),
+				testpkg.NewCustomMatch(coretesting.NewCreateAction(
+					corev1.SchemeGroupVersion.WithResource("secrets"),
+					"testns",
+					&corev1.Secret{
+						Namespace:       "testns",
+						GenerateName:    "test-",
+						Labels:          map[string]string{cmapi.IsNextPrivateKeySecretLabelKey: "true", cmapi.PartOfCertManagerControllerLabelKey: "true"},
+						OwnerReferences: ownerRefTo("test"),
+						Data:            map[string][]byte{"tls.key": nil},
+					},
+				), relaxedSecretMatcher),
+				testpkg.NewAction(coretesting.NewUpdateSubresourceAction(
+					cmapi.SchemeGroupVersion.WithResource("certificates"),
+					"status",
+					"testns",
+					&cmapi.Certificate{
+						Namespace: "testns",
+						Name:      "test",
+						UID:       types.UID("test"),
+						Status: cmapi.CertificateStatus{
+							NextPrivateKeySecretName: new("test-notrandom"),
+							Conditions: []cmapi.CertificateCondition{
+								{
+									Type:   cmapi.CertificateConditionIssuing,
+									Status: cmmeta.ConditionTrue,
+								},
+							},
+						},
+					},
+				)),
+			},
+		},
+		"reuse a stored P-384 key if rotationPolicy is Never and the ECDSA size is left unset": {
+			// The counterpart to the case above: a key already on the current
+			// default is reused with no extra event, because there is nothing
+			// to migrate.
+			certificate: &cmapi.Certificate{
+				Namespace: "testns",
+				Name:      "test",
+				UID:       types.UID("test"),
+				Spec: cmapi.CertificateSpec{
+					SecretName: "output",
+					PrivateKey: &cmapi.CertificatePrivateKey{
+						Algorithm:      cmapi.ECDSAKeyAlgorithm,
+						RotationPolicy: cmapi.RotationPolicyNever,
+					},
+				},
+				Status: cmapi.CertificateStatus{
+					Conditions: []cmapi.CertificateCondition{
+						{
+							Type:   cmapi.CertificateConditionIssuing,
+							Status: cmmeta.ConditionTrue,
+						},
+					},
+				},
+			},
+			secrets: []runtime.Object{&corev1.Secret{
+				Namespace: "testns",
+				Name:      "output",
+				Data:      map[string][]byte{"tls.key": mustGenerateECDSA(t, pki.ECCurve384)},
+			}},
+			expectedEvents: []string{`Normal Reused Reusing private key stored in existing Secret resource "output"`},
+			expectedActions: []testpkg.Action{
+				testpkg.NewAction(coretesting.NewGetAction(
+					cmapi.SchemeGroupVersion.WithResource("certificates"),
+					"testns",
+					"test",
+				)),
+				testpkg.NewCustomMatch(coretesting.NewCreateAction(
+					corev1.SchemeGroupVersion.WithResource("secrets"),
+					"testns",
+					&corev1.Secret{
+						Namespace:       "testns",
+						GenerateName:    "test-",
+						Labels:          map[string]string{cmapi.IsNextPrivateKeySecretLabelKey: "true", cmapi.PartOfCertManagerControllerLabelKey: "true"},
+						OwnerReferences: ownerRefTo("test"),
+						Data:            map[string][]byte{"tls.key": nil},
+					},
+				), relaxedSecretMatcher),
+				testpkg.NewAction(coretesting.NewUpdateSubresourceAction(
+					cmapi.SchemeGroupVersion.WithResource("certificates"),
+					"status",
+					"testns",
+					&cmapi.Certificate{
+						Namespace: "testns",
+						Name:      "test",
+						UID:       types.UID("test"),
+						Status: cmapi.CertificateStatus{
+							NextPrivateKeySecretName: new("test-notrandom"),
+							Conditions: []cmapi.CertificateCondition{
+								{
+									Type:   cmapi.CertificateConditionIssuing,
+									Status: cmmeta.ConditionTrue,
+								},
+							},
+						},
+					},
+				)),
+			},
+		},
+		"warn and clear nextPrivateKeySecretName if rotationPolicy is Never and a stored P-256 key does not match a pinned ECDSA size": {
+			// Pinning spec.privateKey.size is how a user asks for a
+			// particular curve. Unlike a change to the implicit default, they
+			// made this change themselves, so the existing "user intervention
+			// required" behaviour is the right answer and must survive the
+			// tolerance for superseded defaults.
+			certificate: &cmapi.Certificate{
+				Namespace: "testns",
+				Name:      "test",
+				UID:       types.UID("test"),
+				Spec: cmapi.CertificateSpec{
+					SecretName: "output",
+					PrivateKey: &cmapi.CertificatePrivateKey{
+						Algorithm:      cmapi.ECDSAKeyAlgorithm,
+						Size:           pki.ECCurve384,
+						RotationPolicy: cmapi.RotationPolicyNever,
+					},
+				},
+				Status: cmapi.CertificateStatus{
+					NextPrivateKeySecretName: new("fixed-name"),
+					Conditions: []cmapi.CertificateCondition{
+						{
+							Type:   cmapi.CertificateConditionIssuing,
+							Status: cmmeta.ConditionTrue,
+						},
+					},
+				},
+			},
+			secrets: []runtime.Object{&corev1.Secret{
+				Namespace: "testns",
+				Name:      "output",
+				Data:      map[string][]byte{"tls.key": mustGenerateECDSA(t, pki.ECCurve256)},
+			}},
+			expectedEvents: []string{`Warning CannotRegenerateKey User intervention required: existing private key in Secret "output" does not match requirements on Certificate resource, mismatching fields: [spec.privateKey.size], but cert-manager cannot create new private key as the Certificate's .spec.privateKey.rotationPolicy is unset or set to Never. To allow cert-manager to create a new private key you can set .spec.privateKey.rotationPolicy to 'Always' (this will result in the private key being regenerated every time a cert is renewed) `},
+			expectedActions: []testpkg.Action{
+				testpkg.NewAction(coretesting.NewUpdateSubresourceAction(
+					cmapi.SchemeGroupVersion.WithResource("certificates"),
+					"status",
+					"testns",
+					&cmapi.Certificate{
+						Namespace: "testns",
+						Name:      "test",
+						UID:       types.UID("test"),
+						Status: cmapi.CertificateStatus{
+							Conditions: []cmapi.CertificateCondition{
+								{
+									Type:   cmapi.CertificateConditionIssuing,
+									Status: cmmeta.ConditionTrue,
+								},
+							},
+						},
+					},
+				)),
+			},
+		},
 		"if multiple owned secrets exist, delete them all": {
 			certificate: &cmapi.Certificate{
 				Namespace: "testns",

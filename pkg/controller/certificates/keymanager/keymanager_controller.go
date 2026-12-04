@@ -58,6 +58,8 @@ const (
 	reasonNotOwned            = "NotOwned"
 	reasonGenerateFailed      = "GenerateFailed"
 	reasonMLDSADisabled       = "MLDSAPrivateKeysDisabled"
+	reasonReused              = "Reused"
+	reasonReusedLegacyKey     = "ReusedLegacyKey"
 )
 
 var (
@@ -268,7 +270,19 @@ func (c *controller) createNextPrivateKeyRotationPolicyNever(ctx context.Context
 		return err
 	}
 
-	c.recorder.Event(crt, corev1.EventTypeNormal, "Reused", fmt.Sprintf("Reusing private key stored in existing Secret resource %q", s.Name))
+	c.recorder.Event(crt, corev1.EventTypeNormal, reasonReused, fmt.Sprintf("Reusing private key stored in existing Secret resource %q", s.Name))
+
+	// This is the only path on which a key stays on a superseded default
+	// indefinitely: rotationPolicy Never forbids replacing it, so unlike a
+	// Certificate with rotationPolicy Always it will not move to the current
+	// default by being renewed. Say so, otherwise nothing in the cluster
+	// reports that the key is on an older curve than a new Certificate would
+	// get.
+	if keySize, ok := pki.UsesPreviousDefaultECDSAKeySize(pk, crt.Spec); ok {
+		c.recorder.Eventf(crt, corev1.EventTypeNormal, reasonReusedLegacyKey,
+			"The private key in Secret %q is a P-%d key, generated under a previous default for spec.privateKey.size; a new Certificate would get a P-%d key. It is still valid and cert-manager will keep using it, but will not replace it because spec.privateKey.rotationPolicy is unset or set to 'Never'. To move to P-%d, set spec.privateKey.rotationPolicy to 'Always', or set spec.privateKey.size explicitly to choose a curve",
+			s.Name, keySize, pki.DefaultECDSAKeySize, pki.DefaultECDSAKeySize)
+	}
 
 	return c.setNextPrivateKeySecretName(ctx, crt, &nextPkSecret.Name)
 }

@@ -29,6 +29,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 
 	"k8s.io/apimachinery/pkg/util/sets"
 
@@ -44,6 +45,14 @@ import (
 // An unknown key algorithm in the CertificateSpec is reported as a violation of
 // spec.privateKey.algorithm. This should have been caught by the CertificateSpec
 // validation already, but it can still happen, for example after a downgrade.
+//
+// Where spec.privateKey.size is unset, the key is matched against the implicit
+// default for its algorithm. For ECDSA, keys on a curve that was the default in
+// an earlier version of cert-manager also match, so that raising the default
+// does not invalidate keys already stored in the cluster; see
+// previousDefaultECDSAKeySizes. Callers that need to know what would be
+// generated today, rather than what is acceptable, should not use this
+// function.
 func PrivateKeyMatchesSpec(pk crypto.PrivateKey, spec cmapi.CertificateSpec) []string {
 	spec = *spec.DeepCopy()
 	if spec.PrivateKey == nil {
@@ -77,7 +86,9 @@ func rsaPrivateKeyMatchesSpec(pk crypto.PrivateKey, spec cmapi.CertificateSpec) 
 	//  defaulting performed within the Kubernetes apiserver here.
 	//  This requires careful handling in order to not interrupt users upgrading
 	//  from older versions.
-	// The default RSA keySize is set to 2048.
+	// The default RSA keySize is set to 2048. Raising it means doing for RSA
+	// what previousDefaultECDSAKeySizes does for ECDSA, otherwise every RSA
+	// Certificate which leaves the size unset is re-issued on upgrade.
 	keySize := MinRSAKeySize
 	if spec.PrivateKey.Size > 0 {
 		keySize = spec.PrivateKey.Size
@@ -94,19 +105,61 @@ func ecdsaPrivateKeyMatchesSpec(pk crypto.PrivateKey, spec cmapi.CertificateSpec
 		return []string{"spec.privateKey.algorithm"}
 	}
 	var violations []string
-	// TODO: we should not use implicit defaulting here, and instead rely on
-	//  defaulting performed within the Kubernetes apiserver here.
-	//  This requires careful handling in order to not interrupt users upgrading
-	//  from older versions.
-	// The default EC curve type is EC256
-	expectedKeySize := ECCurve256
+	// NB: the matching TODO on rsaPrivateKeyMatchesSpec suggests replacing
+	// this implicit defaulting with an API default on spec.privateKey.size.
+	// Take care: apiextensions applies structural schema defaults on read as
+	// well as on write, so adding one would write the current default onto
+	// every stored Certificate that leaves the field unset, including those
+	// whose keys are on an earlier default. That is the situation
+	// previousDefaultECDSAKeySizes exists to avoid, and it would arrive with
+	// the CRDs, before the controller that tolerates it.
+	keySize := ecdsaPk.Curve.Params().BitSize
+
+	// A pinned size is matched exactly, in either direction.
 	if spec.PrivateKey.Size > 0 {
-		expectedKeySize = spec.PrivateKey.Size
+		if spec.PrivateKey.Size != keySize {
+			violations = append(violations, "spec.privateKey.size")
+		}
+		return violations
 	}
-	if expectedKeySize != ecdsaPk.Curve.Params().BitSize {
+
+	// Otherwise the implicit default applies. Keys generated under a previous
+	// default are accepted too, so that upgrading cert-manager does not by
+	// itself re-key every ECDSA Certificate in the cluster. See
+	// previousDefaultECDSAKeySizes.
+	if keySize != DefaultECDSAKeySize &&
+		!slices.Contains(previousDefaultECDSAKeySizes, keySize) {
 		violations = append(violations, "spec.privateKey.size")
 	}
 	return violations
+}
+
+// UsesPreviousDefaultECDSAKeySize reports whether pk is an ECDSA key which
+// matches spec only because keys generated under a previous default for
+// spec.privateKey.size are still accepted; see previousDefaultECDSAKeySizes.
+//
+// Such a key is valid and is not a reason to re-issue, but it will not move to
+// the current default on its own unless the Certificate's rotationPolicy
+// allows cert-manager to replace it. Callers can use this to tell the user
+// that a key is on a superseded curve. The key's size is returned alongside,
+// so the caller does not have to repeat the type assertion.
+func UsesPreviousDefaultECDSAKeySize(pk crypto.PrivateKey, spec cmapi.CertificateSpec) (int, bool) {
+	if spec.PrivateKey == nil || spec.PrivateKey.Algorithm != cmapi.ECDSAKeyAlgorithm {
+		return 0, false
+	}
+	// A pinned size is honoured as-is, whatever it is.
+	if spec.PrivateKey.Size > 0 {
+		return 0, false
+	}
+	ecdsaPk, ok := pk.(*ecdsa.PrivateKey)
+	if !ok {
+		return 0, false
+	}
+	keySize := ecdsaPk.Curve.Params().BitSize
+	if !slices.Contains(previousDefaultECDSAKeySizes, keySize) {
+		return 0, false
+	}
+	return keySize, true
 }
 
 func ed25519PrivateKeyMatchesSpec(pk crypto.PrivateKey) []string {
@@ -126,7 +179,8 @@ func mldsaPrivateKeyMatchesSpec(pk crypto.PrivateKey, spec cmapi.CertificateSpec
 	var violations []string
 	// MLDSAParametersForSize applies the default ML-DSA parameter set,
 	// ML-DSA-44. Like the RSA and ECDSA defaults, it isn't stored in the
-	// Certificate.
+	// Certificate, so changing it carries the same obligation; see
+	// previousDefaultECDSAKeySizes.
 	expectedParams, err := MLDSAParametersForSize(spec.PrivateKey.Size)
 	if err != nil || mldsaPk.PublicKey().Parameters() != expectedParams {
 		violations = append(violations, "spec.privateKey.size")

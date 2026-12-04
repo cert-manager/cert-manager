@@ -255,9 +255,9 @@ func TestSignatureAlgorithmForCertificate(t *testing.T) {
 			expectedKeyType: x509.RSA,
 		},
 		{
-			name:            "certificate with ecdsa key algorithm set and no key size default to ecdsa256",
+			name:            "certificate with ecdsa key algorithm set and no key size default to ecdsa384",
 			keyAlgo:         cmapi.ECDSAKeyAlgorithm,
-			expectedSigAlgo: x509.ECDSAWithSHA256,
+			expectedSigAlgo: x509.ECDSAWithSHA384,
 			expectedKeyType: x509.ECDSA,
 		},
 		{
