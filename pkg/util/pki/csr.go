@@ -629,9 +629,9 @@ func SignatureAlgorithm(crt *v1.Certificate) (x509.PublicKeyAlgorithm, x509.Sign
 		switch specKeySize {
 		case 521:
 			sigAlgoArg = elliptic.P521()
-		case 384:
+		case 384, 0:
 			sigAlgoArg = elliptic.P384()
-		case 256, 0:
+		case 256:
 			sigAlgoArg = elliptic.P256()
 		default:
 			return x509.UnknownPublicKeyAlgorithm, x509.UnknownSignatureAlgorithm, fmt.Errorf("unsupported ecdsa keysize specified: %d", crt.Spec.PrivateKey.Size)

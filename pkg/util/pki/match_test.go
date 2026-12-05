@@ -98,6 +98,15 @@ func TestPrivateKeyMatchesSpec(t *testing.T) {
 			expectedSize: pki.ECCurve521,
 			violations:   []string{"spec.privateKey.size"},
 		},
+		"should match a P-384 key if ECDSA keySize is not set": {
+			key:          mustGenerateECDSA(t, pki.ECCurve384),
+			expectedAlgo: cmapi.ECDSAKeyAlgorithm,
+		},
+		"should not match a P-256 key if ECDSA keySize is not set": {
+			key:          mustGenerateECDSA(t, pki.ECCurve256),
+			expectedAlgo: cmapi.ECDSAKeyAlgorithm,
+			violations:   []string{"spec.privateKey.size"},
+		},
 		"should not match if keyAlgorithm is incorrect": {
 			key:          mustGenerateECDSA(t, pki.ECCurve256),
 			expectedAlgo: cmapi.RSAKeyAlgorithm,

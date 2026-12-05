@@ -98,8 +98,8 @@ func ecdsaPrivateKeyMatchesSpec(pk crypto.PrivateKey, spec cmapi.CertificateSpec
 	//  defaulting performed within the Kubernetes apiserver here.
 	//  This requires careful handling in order to not interrupt users upgrading
 	//  from older versions.
-	// The default EC curve type is EC256
-	expectedKeySize := ECCurve256
+	// The default EC curve type is EC384
+	expectedKeySize := ECCurve384
 	if spec.PrivateKey.Size > 0 {
 		expectedKeySize = spec.PrivateKey.Size
 	}
