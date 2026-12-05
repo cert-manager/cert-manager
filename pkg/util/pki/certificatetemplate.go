@@ -112,10 +112,17 @@ func CertificateTemplateValidateAndOverrideKeyUsages(keyUsage x509.KeyUsage, ext
 					printKeyUsage(apiutil.ExtKeyUsageStrings(extKeyUsage)),
 				)
 			}
+
+			if len(cert.UnknownExtKeyUsage) > 0 {
+				return fmt.Errorf("encoded CSR error: the UnknownExtKeyUsages %v are not permitted",
+					cert.UnknownExtKeyUsage,
+				)
+			}
 		}
 
 		cert.KeyUsage = keyUsage
 		cert.ExtKeyUsage = extKeyUsage
+		cert.UnknownExtKeyUsage = nil
 		return nil
 	}
 }
