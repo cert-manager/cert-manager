@@ -166,3 +166,44 @@ func TestCertificateTemplateFromCSR(t *testing.T) {
 		})
 	}
 }
+
+func TestCertificateTemplateValidateAndOverrideKeyUsages_UnknownExtKeyUsage(t *testing.T) {
+	ekuExtValue, err := asn1.Marshal([]asn1.ObjectIdentifier{
+		oidExtKeyUsageServerAuth,
+		{1, 2, 3, 4, 5},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req := &x509.CertificateRequest{
+		Extensions: []pkix.Extension{
+			{
+				Id:    OIDExtensionExtendedKeyUsage,
+				Value: ekuExtValue,
+			},
+		},
+	}
+
+	_, err = CertificateTemplateFromCSR(
+		req,
+		CertificateTemplateValidateAndOverrideKeyUsages(0, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}),
+	)
+	if err == nil {
+		t.Fatal("expected error for unknown extended key usage OID in CSR, got nil")
+	}
+
+	// Ensure mutator also clears any UnknownExtKeyUsage on direct invocation when no EKU extension is encoded.
+	directCert := &x509.Certificate{
+		UnknownExtKeyUsage: []asn1.ObjectIdentifier{{1, 2, 3, 4, 5}},
+	}
+	if err := CertificateTemplateValidateAndOverrideKeyUsages(
+		x509.KeyUsageDigitalSignature,
+		[]x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	)(&x509.CertificateRequest{}, directCert); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(directCert.UnknownExtKeyUsage) != 0 {
+		t.Fatalf("expected UnknownExtKeyUsage to be cleared, got %v", directCert.UnknownExtKeyUsage)
+	}
+}

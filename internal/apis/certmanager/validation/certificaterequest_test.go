@@ -17,9 +17,11 @@ limitations under the License.
 package validation
 
 import (
+	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/pem"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -920,6 +922,46 @@ func TestValidateCertificateRequestMLDSA(t *testing.T) {
 			},
 			featureEnabled: true,
 			wantE:          []*field.Error{},
+		},
+		"CSR with known usages plus an unknown extended key usage OID": {
+			spec: cminternal.CertificateRequestSpec{
+				Request: func() []byte {
+					pk, err := utilpki.GenerateECPrivateKey(256)
+					if err != nil {
+						t.Fatal(err)
+					}
+					kuVal, err := asn1.Marshal(asn1.BitString{Bytes: []byte{0x80}, BitLength: 1})
+					if err != nil {
+						t.Fatal(err)
+					}
+					ekuVal, err := asn1.Marshal([]asn1.ObjectIdentifier{
+						{1, 3, 6, 1, 5, 5, 7, 3, 1}, // serverAuth
+						{1, 2, 3, 4, 5},             // unknown OID
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+						Subject: pkix.Name{CommonName: "example.com"},
+						ExtraExtensions: []pkix.Extension{
+							{Id: utilpki.OIDExtensionKeyUsage, Value: kuVal, Critical: true},
+							{Id: utilpki.OIDExtensionExtendedKeyUsage, Value: ekuVal},
+						},
+					}, pk)
+					if err != nil {
+						t.Fatal(err)
+					}
+					return pem.EncodeToMemory(&pem.Block{
+						Type:  "CERTIFICATE REQUEST",
+						Bytes: csrDER,
+					})
+				}(),
+				IssuerRef: validIssuerRef,
+				Usages:    []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth},
+			},
+			wantE: []*field.Error{
+				field.Invalid(fldPath.Child("request"), nil, "encoded CSR error: the UnknownExtKeyUsages [1.2.3.4.5] are not permitted"),
+			},
 		},
 	}
 	for name, test := range tests {

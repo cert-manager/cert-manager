@@ -23,6 +23,8 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
+	"encoding/pem"
 	"errors"
 	"math/big"
 	"testing"
@@ -844,6 +846,33 @@ func TestCA_Sign_MLDSA(t *testing.T) {
 			givenUsages:       []certificatesv1.KeyUsage{certificatesv1.UsageDigitalSignature},
 			wantFailedReason:  "MLDSAPrivateKeysDisabled",
 			wantFailedMessage: "Refusing to sign a certificate involving an ML-DSA key: the MLDSAPrivateKeys feature gate is disabled",
+		},
+		"an ECDSA CSR with an unknown extended key usage OID should fail": {
+			givenCASecretData: ecdsaCASecretData,
+			givenCSR: func() []byte {
+				kuVal, err := asn1.Marshal(asn1.BitString{Bytes: []byte{0x80}, BitLength: 1})
+				require.NoError(t, err)
+				ekuVal, err := asn1.Marshal([]asn1.ObjectIdentifier{
+					{1, 3, 6, 1, 5, 5, 7, 3, 1}, // serverAuth
+					{1, 2, 3, 4, 5},             // unknown OID
+				})
+				require.NoError(t, err)
+				csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+					Subject: pkix.Name{CommonName: "example.com"},
+					ExtraExtensions: []pkix.Extension{
+						{Id: pki.OIDExtensionKeyUsage, Value: kuVal, Critical: true},
+						{Id: pki.OIDExtensionExtendedKeyUsage, Value: ekuVal},
+					},
+				}, testECDSAPK)
+				require.NoError(t, err)
+				return pem.EncodeToMemory(&pem.Block{
+					Type:  "CERTIFICATE REQUEST",
+					Bytes: csrDER,
+				})
+			}(),
+			givenUsages:       []certificatesv1.KeyUsage{certificatesv1.UsageDigitalSignature, certificatesv1.UsageServerAuth},
+			wantFailedReason:  "SigningError",
+			wantFailedMessage: "Error generating certificate template: encoded CSR error: the UnknownExtKeyUsages [1.2.3.4.5] are not permitted",
 		},
 	}
 	for name, test := range tests {
