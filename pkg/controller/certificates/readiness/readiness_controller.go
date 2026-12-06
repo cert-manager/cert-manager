@@ -253,8 +253,7 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 		notBefore := metav1.NewTime(x509cert.NotBefore)
 		notAfter := metav1.NewTime(x509cert.NotAfter)
 
-		var renewalTime *metav1.Time
-		renewalTime = c.useARIForRenewal(ctx, crt, x509cert, input.Secret, key)
+		renewalTime := c.useARIForRenewal(ctx, crt, x509cert, input.Secret, key)
 
 		// If there is no renewal time from ARI or if the featuregate is disabled.
 		if renewalTime == nil || renewalTime.IsZero() {
@@ -263,6 +262,10 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 			// than recalculating from renewBefore. This stops the ARI-picked
 			// time from being overwritten on the reconcile that follows every
 			// ARI fetch.
+			//
+			// Like the trigger controller, use either the ARI schedule or
+			// the renewBefore schedule, and report a window error only for
+			// the renewBefore schedule.
 			if t := ariRenewalTimeFromStatus(crt, x509cert); t != nil {
 				renewalTime = t
 			} else {
@@ -272,8 +275,12 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 		if err != nil {
 			reason := policies.WindowError
 			message := fmt.Sprintf("Could not calculate renewal time: %v", err)
-			apiutil.SetCertificateCondition(crt, crt.Generation, cmapi.CertificateConditionReady, cmmeta.ConditionFalse, reason, message)
-
+			// Only replace a Ready=True condition. A violation found by the
+			// policy chain (e.g. a mismatched Secret) is more actionable than
+			// the window error, which stays visible through the event below.
+			if condition.Status == cmmeta.ConditionTrue {
+				apiutil.SetCertificateCondition(crt, crt.Generation, cmapi.CertificateConditionReady, cmmeta.ConditionFalse, reason, message)
+			}
 			c.recorder.Event(crt, corev1.EventTypeWarning, reason, message)
 		}
 
@@ -497,6 +504,10 @@ func (c *controller) useARIForRenewal(ctx context.Context, crt *cmapi.Certificat
 				ariStatus.LastError = err.Error()
 				ariStatus.NextCheck = &metav1.Time{Time: c.computeNextCheck(now, defaultARIPoll)}
 
+				// Keep the time returned alongside the error: it is a random
+				// time in the ARI suggested window, so the scheduled wake-up
+				// stays in sync with the trigger controller, which renews as
+				// soon as the window opens.
 				break
 			}
 		}

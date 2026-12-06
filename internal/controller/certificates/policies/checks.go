@@ -310,12 +310,32 @@ func CurrentCertificateNearingExpiry(c clock.Clock) Func {
 		renewalTime, err := pki.RenewalTime(notBefore.Time, notAfter.Time, crt.Spec.RenewBefore, crt.Spec.RenewBeforePercentage, crt.Spec.Renewal)
 		var message string
 		if err != nil {
+			// On a renewal-window misconfiguration RenewalTime still returns the
+			// deterministic renewBefore-based time, so we gate renewal on it and
+			// surface the error as the WindowError reason once renewal is due,
+			// rather than re-issuing a certificate that is nowhere near expiry.
 			reason = WindowError
 			message = err.Error()
 		} else {
 			// Report the computed renewal time, which is what this check gates
 			// on. Status.RenewalTime may be nil or out of date.
 			message = fmt.Sprintf("Renewing certificate as renewal was scheduled at %s", renewalTime)
+		}
+
+		// A nil renewal time means renewal is disabled for this Certificate, so
+		// it is never nearing expiry. RenewalTime only returns nil for the
+		// Disabled policy (also short-circuited by the early return above); a
+		// window error always comes with the fallback time handled above.
+		if renewalTime == nil {
+			if err == nil {
+				return "", "", false
+			}
+
+			// A (nil, error) return gives no time to gate on, so fall back
+			// to the default of 2/3 of the certificate's lifetime and
+			// return the window error once that time is reached.
+			t := metav1.NewTime(notAfter.Add(-notAfter.Sub(notBefore.Time) / 3).Truncate(time.Second))
+			renewalTime = &t
 		}
 
 		renewIn := renewalTime.Time.Sub(c.Now())
