@@ -228,6 +228,13 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 		return nil
 	}
 
+	if upgraded, err := internalcertificates.UpgradeManagedFields(ctx, c.client, c.fieldManager, crt); err != nil {
+		return err
+	} else if upgraded {
+		log.V(logf.DebugLevel).Info("upgraded managed fields from CSA to SSA, will reconcile again with updated managed fields")
+		return nil
+	}
+
 	input, err := c.gatherer.DataForCertificate(ctx, crt)
 	if err != nil {
 		return err
