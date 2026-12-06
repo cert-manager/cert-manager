@@ -191,6 +191,21 @@ func inheritAnnotations(xls *gwapi.ListenerSet, gw *gwapi.Gateway) {
 		lsAnn[cmapi.IssuerGroupAnnotationKey] = v
 	}
 
+	// Algorithm and size are inherited as a pair, so a ListenerSet that sets
+	// either one is never combined with the other from the Gateway.
+	_, hasAlgorithm := lsAnn[cmapi.PrivateKeyAlgorithmAnnotationKey]
+	_, hasSize := lsAnn[cmapi.PrivateKeySizeAnnotationKey]
+
+	if !hasAlgorithm && !hasSize {
+		if v, ok := gwAnn[cmapi.PrivateKeyAlgorithmAnnotationKey]; ok {
+			lsAnn[cmapi.PrivateKeyAlgorithmAnnotationKey] = v
+		}
+
+		if v, ok := gwAnn[cmapi.PrivateKeySizeAnnotationKey]; ok {
+			lsAnn[cmapi.PrivateKeySizeAnnotationKey] = v
+		}
+	}
+
 	xls.SetAnnotations(lsAnn)
 }
 
