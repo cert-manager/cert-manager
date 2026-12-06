@@ -95,10 +95,13 @@ global:
     # +docs:property
     # retryPeriod: 15s
 
-  # A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).
+  # Default RuntimeClass for the controller, webhook, cainjector, and startup API check pods.
+  # Set `acmesolver.runtimeClassName` for ACME HTTP-01 solver pods.
+  # See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.
   #
   # For example:
-  #   runtimeClassName: gvisor
+  #   global:
+  #     runtimeClassName: gvisor
   # +docs:property
   runtimeClassName: ""
 
@@ -631,7 +634,8 @@ ingressShim: {}
 #            - master
 affinity: {}
 
-# A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).
+# RuntimeClass for the controller pods. Defaults to `global.runtimeClassName`.
+# See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.
 #
 # For example:
 #   runtimeClassName: gvisor
@@ -1028,10 +1032,12 @@ webhook:
   #            - master
   affinity: {}
 
-  # A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).
+  # RuntimeClass for the webhook pods. Defaults to `global.runtimeClassName`.
+  # See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.
   #
   # For example:
-  #   runtimeClassName: gvisor
+  #   webhook:
+  #     runtimeClassName: gvisor
   # +docs:property
   runtimeClassName: ""
 
@@ -1420,10 +1426,12 @@ cainjector:
   #            - master
   affinity: {}
 
-  # A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).
+  # RuntimeClass for the cainjector pods. Defaults to `global.runtimeClassName`.
+  # See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.
   #
   # For example:
-  #   runtimeClassName: gvisor
+  #   cainjector:
+  #     runtimeClassName: gvisor
   # +docs:property
   runtimeClassName: ""
 
@@ -1560,10 +1568,12 @@ acmesolver:
     # Kubernetes imagePullPolicy on Deployment.
     pullPolicy: IfNotPresent
 
-  # A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).
+  # RuntimeClass for the pods created to solve ACME HTTP-01 challenges.
+  # See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.
   #
   # For example:
-  #   runtimeClassName: gvisor
+  #   acmesolver:
+  #     runtimeClassName: gvisor
   # +docs:property
   runtimeClassName: ""
 
@@ -1677,10 +1687,12 @@ startupapicheck:
   #            - master
   affinity: {}
 
-  # A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).
+  # RuntimeClass for the startup API check pods. Defaults to `global.runtimeClassName`.
+  # See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.
   #
   # For example:
-  #   runtimeClassName: gvisor
+  #   startupapicheck:
+  #     runtimeClassName: gvisor
   # +docs:property
   runtimeClassName: ""
 
