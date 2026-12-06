@@ -494,25 +494,22 @@ func (c *controller) useARIForRenewal(ctx context.Context, crt *cmapi.Certificat
 			!existing.Time.Before(ariInfo.SuggestedWindow.Start) &&
 			!existing.Time.After(ariInfo.SuggestedWindow.End) {
 			renewalTime = existing
+			// The kept time skips the calculation. Repeat it for its error
+			// only, so an unusable renewal config stays reported.
+			_, err = c.renewalTimeCalculator(x509cert.NotBefore, x509cert.NotAfter, crt.Spec.RenewBefore, crt.Spec.RenewBeforePercentage, crt.Spec.Renewal, pki.WithARIInfo(ariInfo))
 		} else {
+			// On error the returned time is a random time in the ARI
+			// suggested window. Keep it, so status.renewalTime matches the
+			// time the trigger controller gates on.
 			renewalTime, err = c.renewalTimeCalculator(x509cert.NotBefore, x509cert.NotAfter, crt.Spec.RenewBefore, crt.Spec.RenewBeforePercentage, crt.Spec.Renewal, pki.WithARIInfo(ariInfo))
-			if err != nil {
-				reason := policies.ARIError
-				message := fmt.Sprintf("Could not calculate renewal time using ACME Renewal Information: %v", err)
-				c.recorder.Event(crt, corev1.EventTypeWarning, reason, message)
-
-				ariStatus.LastError = err.Error()
-				ariStatus.NextCheck = &metav1.Time{Time: c.computeNextCheck(now, defaultARIPoll)}
-
-				// Keep the time returned alongside the error: it is a random
-				// time in the ARI suggested window, so the scheduled wake-up
-				// stays in sync with the trigger controller, which renews as
-				// soon as the window opens.
-				break
-			}
 		}
 
 		ariStatus.LastError = ""
+		if err != nil {
+			message := fmt.Sprintf("Could not calculate renewal time using ACME Renewal Information: %v", err)
+			c.recorder.Event(crt, corev1.EventTypeWarning, policies.ARIError, message)
+			ariStatus.LastError = err.Error()
+		}
 		ariStatus.NextCheck = &metav1.Time{Time: c.computeNextCheck(now, ariInfo.RetryAfter)}
 	}
 
