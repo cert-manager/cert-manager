@@ -206,6 +206,14 @@ func (c *controller) Sync(ctx context.Context, chOriginal *cmacme.Challenge) (er
 		return err
 	}
 	if !result.ready {
+		if c.challengeMaxDuration > 0 && !ch.CreationTimestamp.IsZero() && c.clock.Since(ch.CreationTimestamp.Time) >= c.challengeMaxDuration {
+			ch.Status.State = cmacme.Errored
+			ch.Status.Reason = fmt.Sprintf("Challenge propagation check timed out after %s (%s)", c.challengeMaxDuration, result.reason)
+			c.recorder.Eventf(ch, corev1.EventTypeWarning, reasonFailed, "%s", ch.Status.Reason)
+			log.V(logf.InfoLevel).Info("challenge propagation check exceeded max duration, marking challenge as errored", "max_duration", c.challengeMaxDuration)
+			return nil
+		}
+
 		log.V(logf.DebugLevel).Info("challenge not ready to accept yet", "retry_after", result.retryAfter)
 		ch.Status.Reason = result.reason
 		c.queue.AddAfter(types.NamespacedName{
