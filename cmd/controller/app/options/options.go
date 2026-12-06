@@ -268,6 +268,10 @@ func AddConfigFlags(fs *pflag.FlagSet, c *config.ControllerConfiguration) {
 		"The backoff delay starts at the minimum backoff duration and is exponentially increased "+
 		"with each consecutive failure, but will never exceed this maximum (default 32h).")
 
+	fs.DurationVar(&c.ACMEChallengeMaxDuration, "acme-challenge-max-duration", c.ACMEChallengeMaxDuration, ""+
+		"The maximum duration the controller will attempt propagation checks for a stalled ACME challenge "+
+		"before marking it as errored and stopping retries (default 720h).")
+
 	logf.AddFlags(&c.Logging, fs)
 }
 

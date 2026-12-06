@@ -184,6 +184,11 @@ func (in *ControllerConfiguration) DeepCopyInto(out *ControllerConfiguration) {
 		*out = new(sharedv1alpha1.Duration)
 		**out = **in
 	}
+	if in.ACMEChallengeMaxDuration != nil {
+		in, out := &in.ACMEChallengeMaxDuration, &out.ACMEChallengeMaxDuration
+		*out = new(sharedv1alpha1.Duration)
+		**out = **in
+	}
 	return
 }
 
