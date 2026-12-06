@@ -762,9 +762,22 @@ func Test_SecretPrivateKeyMismatchesSpec(t *testing.T) {
 		}
 		return pkData
 	}
+	ecdsaPEMPrivateKey := func(t *testing.T, keySize int) []byte {
+		pk, err := pki.GenerateECPrivateKey(keySize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkData, err := pki.EncodePKCS8PrivateKey(pk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pkData
+	}
 	rsaKey := testcrypto.MustCreatePEMPrivateKey(t)
 	mldsa44Key := mldsaPEMPrivateKey(t, mldsa.MLDSA44())
 	mldsa65Key := mldsaPEMPrivateKey(t, mldsa.MLDSA65())
+	ecdsaP256Key := ecdsaPEMPrivateKey(t, pki.ECCurve256)
+	ecdsaP384Key := ecdsaPEMPrivateKey(t, pki.ECCurve384)
 
 	tests := map[string]struct {
 		key        []byte
@@ -808,6 +821,26 @@ func Test_SecretPrivateKeyMismatchesSpec(t *testing.T) {
 		"do nothing if an ML-DSA-44 key is stored and size is unset": {
 			key:        mldsa44Key,
 			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.MLDSAKeyAlgorithm},
+		},
+		// The implicit default for ECDSA is P-384. A P-256 key stored before
+		// that default changed no longer matches a spec which leaves size
+		// unset, so it must trigger issuance; under the default
+		// rotationPolicy of Always this is what re-keys the Certificate onto
+		// P-384. See TestDefaultedECDSAIsSelfConsistent in pkg/util/pki.
+		"trigger issuance when a P-256 key is stored and ECDSA size is unset": {
+			key:        ecdsaP256Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm},
+			reason:     SecretMismatch,
+			message:    "Existing private key is not up to date for spec: [spec.privateKey.size]",
+			reissue:    true,
+		},
+		"do nothing if a P-384 key is stored and ECDSA size is unset": {
+			key:        ecdsaP384Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm},
+		},
+		"do nothing if a P-256 key is stored and ECDSA size is pinned to 256": {
+			key:        ecdsaP256Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm, Size: 256},
 		},
 	}
 	for name, test := range tests {
