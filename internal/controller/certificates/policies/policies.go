@@ -70,9 +70,10 @@ func (c Chain) Evaluate(input Input) (string, string, bool) {
 // should cause a Certificate to be marked for issuance.
 func NewTriggerPolicyChain(c clock.Clock) Chain {
 	return Chain{
-		SecretDoesNotExist,     // Make sure the Secret exists
-		SecretIsMissingData,    // Make sure the Secret has the required keys set
-		SecretPublicKeysDiffer, // Make sure the PrivateKey and PublicKey match in the Secret
+		SecretDoesNotExist,           // Make sure the Secret exists
+		SecretIsMissingData,          // Make sure the Secret has the required keys set
+		SecretPublicKeysDiffer,       // Make sure the PrivateKey and PublicKey match in the Secret
+		SecretIsTemporaryCertificate, // Make sure the Secret does not only contain a locally signed temporary certificate
 
 		SecretIssuerAnnotationsMismatch,          // Make sure the Secret's IssuerRef annotations match the Certificate spec
 		SecretCertificateNameAnnotationsMismatch, // Make sure the Secret's CertificateName annotation matches the Certificate's name
@@ -88,9 +89,10 @@ func NewTriggerPolicyChain(c clock.Clock) Chain {
 // true, would cause a Certificate to be marked as not ready.
 func NewReadinessPolicyChain(c clock.Clock) Chain {
 	return Chain{
-		SecretDoesNotExist,     // Make sure the Secret exists
-		SecretIsMissingData,    // Make sure the Secret has the required keys set
-		SecretPublicKeysDiffer, // Make sure the PrivateKey and PublicKey match in the Secret
+		SecretDoesNotExist,           // Make sure the Secret exists
+		SecretIsMissingData,          // Make sure the Secret has the required keys set
+		SecretPublicKeysDiffer,       // Make sure the PrivateKey and PublicKey match in the Secret
+		SecretIsTemporaryCertificate, // Make sure the Secret does not only contain a locally signed temporary certificate
 
 		SecretIssuerAnnotationsMismatch,          // Make sure the Secret's IssuerRef annotations match the Certificate spec
 		SecretCertificateNameAnnotationsMismatch, // Make sure the Secret's CertificateName annotation matches the Certificate's name

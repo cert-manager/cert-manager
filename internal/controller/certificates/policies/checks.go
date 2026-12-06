@@ -86,6 +86,23 @@ func SecretPublicKeysDiffer(input Input) (string, string, bool) {
 	return "", "", false
 }
 
+// SecretIsTemporaryCertificate returns a policy violation if the Secret
+// contains a locally signed temporary certificate rather than a certificate
+// issued by the configured Issuer.
+func SecretIsTemporaryCertificate(input Input) (string, string, bool) {
+	if input.Secret == nil {
+		return DoesNotExist, "Issuing certificate as Secret does not exist", true
+	}
+	x509Cert, err := pki.DecodeX509CertificateBytes(input.Secret.Data[corev1.TLSCertKey])
+	if err != nil {
+		return InvalidCertificate, fmt.Sprintf("Issuing certificate as Secret contains an invalid certificate: %v", err), true
+	}
+	if pki.IsLocallySignedTemporaryCertificate(x509Cert) {
+		return TemporaryCertificate, "Issuing certificate as Secret contains a temporary certificate", true
+	}
+	return "", "", false
+}
+
 func SecretPrivateKeyMismatchesSpec(input Input) (string, string, bool) {
 	pk, err := pki.DecodePrivateKeyBytes(input.Secret.Data[corev1.TLSPrivateKeyKey])
 	if err != nil {
