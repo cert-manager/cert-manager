@@ -97,6 +97,7 @@ func TestSync(t *testing.T) {
 		DefaultIssuerKind        string
 		DefaultIssuerGroup       string
 		GatewayAPIExtraProtocols sets.Set[string]
+		ControllerClass          string
 		Err                      bool
 		ExpectedCreate           []*cmapi.Certificate
 		ExpectedUpdate           []*cmapi.Certificate
@@ -104,6 +105,122 @@ func TestSync(t *testing.T) {
 		ExpectedEvents           []string
 	}
 	testIngressShim := []testT{
+		{
+			Name:   "skip an ingress without the controller class label when the controller has a controller class",
+			Issuer: acmeClusterIssuer,
+			IngressLike: &networkingv1.Ingress{
+				Name:      "ingress-name",
+				Namespace: gen.DefaultTestNamespace,
+				Annotations: map[string]string{
+					cmapi.IngressClusterIssuerNameAnnotationKey: "issuer-name",
+				},
+				UID: types.UID("ingress-name"),
+				Spec: networkingv1.IngressSpec{
+					TLS: []networkingv1.IngressTLS{
+						{
+							Hosts:      []string{"example.com"},
+							SecretName: "example-com-tls",
+						},
+					},
+				},
+			},
+			ClusterIssuerLister: []runtime.Object{acmeClusterIssuer},
+			ControllerClass:     "tenant-a",
+		},
+		{
+			Name:   "skip an ingress of another controller class",
+			Issuer: acmeClusterIssuer,
+			IngressLike: &networkingv1.Ingress{
+				Name:      "ingress-name",
+				Namespace: gen.DefaultTestNamespace,
+				Labels: map[string]string{
+					cmapi.ControllerClassLabelKey: "tenant-b",
+				},
+				Annotations: map[string]string{
+					cmapi.IngressClusterIssuerNameAnnotationKey: "issuer-name",
+				},
+				UID: types.UID("ingress-name"),
+				Spec: networkingv1.IngressSpec{
+					TLS: []networkingv1.IngressTLS{
+						{
+							Hosts:      []string{"example.com"},
+							SecretName: "example-com-tls",
+						},
+					},
+				},
+			},
+			ClusterIssuerLister: []runtime.Object{acmeClusterIssuer},
+			ControllerClass:     "tenant-a",
+		},
+		{
+			Name:   "skip an ingress with the controller class label when the controller has no controller class",
+			Issuer: acmeClusterIssuer,
+			IngressLike: &networkingv1.Ingress{
+				Name:      "ingress-name",
+				Namespace: gen.DefaultTestNamespace,
+				Labels: map[string]string{
+					cmapi.ControllerClassLabelKey: "tenant-a",
+				},
+				Annotations: map[string]string{
+					cmapi.IngressClusterIssuerNameAnnotationKey: "issuer-name",
+				},
+				UID: types.UID("ingress-name"),
+				Spec: networkingv1.IngressSpec{
+					TLS: []networkingv1.IngressTLS{
+						{
+							Hosts:      []string{"example.com"},
+							SecretName: "example-com-tls",
+						},
+					},
+				},
+			},
+			ClusterIssuerLister: []runtime.Object{acmeClusterIssuer},
+		},
+		{
+			Name:   "return a Certificate with the controller class label for an ingress of the same controller class",
+			Issuer: acmeClusterIssuer,
+			IngressLike: &networkingv1.Ingress{
+				Name:      "ingress-name",
+				Namespace: gen.DefaultTestNamespace,
+				Labels: map[string]string{
+					cmapi.ControllerClassLabelKey: "tenant-a",
+				},
+				Annotations: map[string]string{
+					cmapi.IngressClusterIssuerNameAnnotationKey: "issuer-name",
+				},
+				UID: types.UID("ingress-name"),
+				Spec: networkingv1.IngressSpec{
+					TLS: []networkingv1.IngressTLS{
+						{
+							Hosts:      []string{"example.com"},
+							SecretName: "example-com-tls",
+						},
+					},
+				},
+			},
+			ClusterIssuerLister: []runtime.Object{acmeClusterIssuer},
+			ControllerClass:     "tenant-a",
+			ExpectedEvents:      []string{`Normal CreateCertificate Successfully created Certificate "example-com-tls"`},
+			ExpectedCreate: []*cmapi.Certificate{
+				{
+					Name:      "example-com-tls",
+					Namespace: gen.DefaultTestNamespace,
+					Labels: map[string]string{
+						cmapi.ControllerClassLabelKey: "tenant-a",
+					},
+					OwnerReferences: buildIngressOwnerReferences("ingress-name"),
+					Spec: cmapi.CertificateSpec{
+						DNSNames:   []string{"example.com"},
+						SecretName: "example-com-tls",
+						IssuerRef: cmmeta.IssuerReference{
+							Name: "issuer-name",
+							Kind: "ClusterIssuer",
+						},
+						Usages: cmapi.DefaultKeyUsages(),
+					},
+				},
+			},
+		},
 		{
 			Name:   "return a single Certificate for an ingress with a single valid TLS entry and common-name annotation",
 			Issuer: acmeClusterIssuer,
@@ -4328,7 +4445,7 @@ func TestSync(t *testing.T) {
 				DefaultAutoCertificateAnnotations: []string{"kubernetes.io/tls-acme"},
 				ExtraCertificateAnnotations:       []string{"venafi.cert-manager.io/custom-fields"},
 				GatewayAPIExtraProtocols:          test.GatewayAPIExtraProtocols,
-			}, testpkg.FieldManager)
+			}, test.ControllerClass, testpkg.FieldManager)
 			b.Start()
 
 			err := sync(t.Context(), test.IngressLike)
@@ -4650,7 +4767,7 @@ func TestSync_ServerSideApply(t *testing.T) {
 			sync := SyncFnFor(b.Recorder, logr.Discard(), b.CMClient, lister, controllerpkg.IngressShimOptions{
 				DefaultAutoCertificateAnnotations: []string{"kubernetes.io/tls-acme"},
 				ExtraCertificateAnnotations:       test.ExtraCertificateAnnotations,
-			}, testpkg.FieldManager)
+			}, "", testpkg.FieldManager)
 			b.Start()
 
 			err := sync(t.Context(), test.IngressLike)
