@@ -1,0 +1,83 @@
+/*
+Copyright The cert-manager Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package vault
+
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	vaultapi "github.com/hashicorp/vault/api"
+	"github.com/stretchr/testify/require"
+)
+
+func TestVaultToken(t *testing.T) {
+	tests := map[string]struct {
+		body      string
+		nilSecret bool
+		wantToken string
+		wantLease time.Duration
+		wantErr   string
+	}{
+		"auth lease is the token ttl": {
+			body:      `{"auth":{"client_token":"hvs.token","lease_duration":3600}}`,
+			wantToken: "hvs.token",
+			wantLease: time.Hour,
+		},
+		"a zero auth lease is not cached later": {
+			body:      `{"auth":{"client_token":"hvs.token","lease_duration":0}}`,
+			wantToken: "hvs.token",
+		},
+		"a negative auth lease is ignored": {
+			body:      `{"auth":{"client_token":"hvs.token","lease_duration":-1}}`,
+			wantToken: "hvs.token",
+		},
+		"top-level lease_duration is not the token ttl": {
+			body:      `{"lease_duration":60,"data":{"id":"legacy-token"}}`,
+			wantToken: "legacy-token",
+		},
+		"no token": {
+			body: `{"auth":{}}`,
+		},
+		"nil secret": {
+			nilSecret: true,
+		},
+		"token in the wrong format": {
+			body:    `{"data":{"id":1}}`,
+			wantErr: "token found but in the wrong format",
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			var secret *vaultapi.Secret
+			if !test.nilSecret {
+				secret = &vaultapi.Secret{}
+				require.NoError(t, json.Unmarshal([]byte(test.body), secret))
+			}
+
+			token, lease, err := vaultToken(secret)
+			if test.wantErr != "" {
+				require.ErrorContains(t, err, test.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, test.wantToken, token)
+			require.Equal(t, test.wantLease, lease)
+		})
+	}
+}

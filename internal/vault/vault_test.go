@@ -1119,7 +1119,7 @@ func TestRequestTokenWithAWSAuthAmbientCredentialsGate(t *testing.T) {
 	// The fake client errors on any Write call; the gate must fire before the
 	// login request is ever sent, so a Write error would indicate the gate was
 	// bypassed.
-	_, err := v.requestTokenWithAWSAuth(t.Context(), &vaultfake.FakeClient{T: t}, awsIssuer.GetSpec().Vault.Auth.AWS)
+	_, _, err := v.requestTokenWithAWSAuth(t.Context(), &vaultfake.FakeClient{T: t}, awsIssuer.GetSpec().Vault.Auth.AWS)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot authenticate to Vault using ambient AWS credentials")
 }
@@ -1165,13 +1165,14 @@ func TestRequestTokenWithAWSAuthLoginPath(t *testing.T) {
 				T: t,
 				WriteFn: func(path string, _ map[string]any) (*vault.Secret, error) {
 					gotPath = path
-					return &vault.Secret{Auth: &vault.SecretAuth{ClientToken: "token"}}, nil
+					return &vault.Secret{Auth: &vault.SecretAuth{ClientToken: "token", LeaseDuration: 90}}, nil
 				},
 			}
 
-			token, err := v.requestTokenWithAWSAuth(t.Context(), client, awsIssuer.GetSpec().Vault.Auth.AWS)
+			token, lease, err := v.requestTokenWithAWSAuth(t.Context(), client, awsIssuer.GetSpec().Vault.Auth.AWS)
 			require.NoError(t, err)
 			assert.Equal(t, "token", token)
+			assert.Equal(t, 90*time.Second, lease)
 			assert.Equal(t, tt.wantPath, gotPath)
 		})
 	}
@@ -1662,6 +1663,7 @@ type requestTokenWithAppRoleRefT struct {
 	fakeLister *listers.FakeSecretLister
 
 	expectedToken string
+	expectedLease time.Duration
 	expectedErr   error
 }
 
@@ -1754,6 +1756,40 @@ func TestRequestTokenWithAppRoleRef(t *testing.T) {
 			expectedToken: "my-client-token",
 			expectedErr:   nil,
 		},
+		"auth lease_duration is returned with the token": {
+			client: vaultfake.NewFakeClient().WithRawRequest(
+				&vault.Response{
+					Response: &http.Response{
+						Body: io.NopCloser(
+							strings.NewReader(
+								`{"auth":{"client_token":"my-client-token","lease_duration":3600}}`),
+						),
+					},
+				}, nil,
+			),
+			appRole:    basicAppRoleRef,
+			fakeLister: basicSecretLister,
+
+			expectedToken: "my-client-token",
+			expectedLease: time.Hour,
+		},
+		"a top-level lease_duration is not the token ttl": {
+			client: vaultfake.NewFakeClient().WithRawRequest(
+				&vault.Response{
+					Response: &http.Response{
+						Body: io.NopCloser(
+							strings.NewReader(
+								`{"lease_duration":60,"data":{"id":"my-token"}}`),
+						),
+					},
+				}, nil,
+			),
+			appRole:    basicAppRoleRef,
+			fakeLister: basicSecretLister,
+
+			expectedToken: "my-token",
+			expectedLease: 0,
+		},
 	}
 
 	for name, test := range tests {
@@ -1766,7 +1802,7 @@ func TestRequestTokenWithAppRoleRef(t *testing.T) {
 				),
 			}
 
-			token, err := v.requestTokenWithAppRoleRef(test.client, test.appRole)
+			token, lease, err := v.requestTokenWithAppRoleRef(test.client, test.appRole)
 			if ((test.expectedErr == nil) != (err == nil)) &&
 				test.expectedErr != nil &&
 				test.expectedErr.Error() != err.Error() {
@@ -1777,6 +1813,10 @@ func TestRequestTokenWithAppRoleRef(t *testing.T) {
 			if test.expectedToken != token {
 				t.Errorf("got unexpected token, exp=%s got=%s",
 					test.expectedToken, token)
+			}
+			if test.expectedLease != lease {
+				t.Errorf("got unexpected lease, exp=%s got=%s",
+					test.expectedLease, lease)
 			}
 		})
 	}

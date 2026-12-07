@@ -186,7 +186,7 @@ func TestVaultTransportClientCertificateLoginDoesNotMutateSharedTransport(t *tes
 	client, err := vaultapi.NewClient(cfg)
 	require.NoError(t, err)
 
-	_, err = v.requestTokenWithClientCertificate(&vaultClientWrapper{Client: client}, &cmapiv1.VaultClientCertificateAuth{
+	_, _, err = v.requestTokenWithClientCertificate(&vaultClientWrapper{Client: client}, &cmapiv1.VaultClientCertificateAuth{
 		SecretName: "auth-client",
 		Name:       "role",
 	})
