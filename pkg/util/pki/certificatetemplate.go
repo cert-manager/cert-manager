@@ -94,9 +94,20 @@ func CertificateTemplateValidateAndOverrideBasicConstraints(isCA bool, maxPathLe
 	}
 }
 
-// CertificateTemplateValidateAndOverrideKeyUsages returns a CertificateTemplateValidatorMutator that overrides the
-// certificate key usages.
+// CertificateTemplateValidateAndOverrideKeyUsages returns a CertificateTemplateValidatorMutator that validates
+// CSR key usages (rejecting unrecognized extended key usage OIDs) and overrides the certificate key usages.
 func CertificateTemplateValidateAndOverrideKeyUsages(keyUsage x509.KeyUsage, extKeyUsage []x509.ExtKeyUsage) CertificateTemplateValidatorMutator {
+	return certificateTemplateValidateAndOverrideKeyUsages(keyUsage, extKeyUsage, false)
+}
+
+// CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage returns a CertificateTemplateValidatorMutator
+// that validates known CSR key usages and overrides the certificate key usages while permitting unrecognized
+// extended key usage OIDs (used for external issuers where custom EKU OIDs are interpreted outside cert-manager).
+func CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage(keyUsage x509.KeyUsage, extKeyUsage []x509.ExtKeyUsage) CertificateTemplateValidatorMutator {
+	return certificateTemplateValidateAndOverrideKeyUsages(keyUsage, extKeyUsage, true)
+}
+
+func certificateTemplateValidateAndOverrideKeyUsages(keyUsage x509.KeyUsage, extKeyUsage []x509.ExtKeyUsage, allowUnknownExtKeyUsage bool) CertificateTemplateValidatorMutator {
 	return func(req *x509.CertificateRequest, cert *x509.Certificate) error {
 		if hasExtension(req, OIDExtensionKeyUsage) || hasExtension(req, OIDExtensionExtendedKeyUsage) {
 			if cert.KeyUsage != keyUsage {
@@ -113,7 +124,7 @@ func CertificateTemplateValidateAndOverrideKeyUsages(keyUsage x509.KeyUsage, ext
 				)
 			}
 
-			if len(cert.UnknownExtKeyUsage) > 0 {
+			if !allowUnknownExtKeyUsage && len(cert.UnknownExtKeyUsage) > 0 {
 				return fmt.Errorf("encoded CSR error: the UnknownExtKeyUsages %v are not permitted",
 					cert.UnknownExtKeyUsage,
 				)
@@ -122,7 +133,9 @@ func CertificateTemplateValidateAndOverrideKeyUsages(keyUsage x509.KeyUsage, ext
 
 		cert.KeyUsage = keyUsage
 		cert.ExtKeyUsage = extKeyUsage
-		cert.UnknownExtKeyUsage = nil
+		if !allowUnknownExtKeyUsage {
+			cert.UnknownExtKeyUsage = nil
+		}
 		return nil
 	}
 }

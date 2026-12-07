@@ -206,4 +206,24 @@ func TestCertificateTemplateValidateAndOverrideKeyUsages_UnknownExtKeyUsage(t *t
 	if len(directCert.UnknownExtKeyUsage) != 0 {
 		t.Fatalf("expected UnknownExtKeyUsage to be cleared, got %v", directCert.UnknownExtKeyUsage)
 	}
+
+	// Ensure the external-issuer admission variant permits unknown EKU OIDs while preserving them on the template.
+	tmpl, err := CertificateTemplateFromCSR(
+		req,
+		CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage(0, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}),
+	)
+	if err != nil {
+		t.Fatalf("unexpected error when unknown EKU OIDs are allowed: %v", err)
+	}
+	if diff := cmp.Diff([]asn1.ObjectIdentifier{{1, 2, 3, 4, 5}}, tmpl.UnknownExtKeyUsage); diff != "" {
+		t.Fatalf("unexpected UnknownExtKeyUsage (-want +got):\n%s", diff)
+	}
+
+	// Known EKU mismatches must still be rejected even when unknown EKU OIDs are allowed.
+	if _, err := CertificateTemplateFromCSR(
+		req,
+		CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage(0, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}),
+	); err == nil {
+		t.Fatal("expected error for mismatched known extended key usage when unknown EKU OIDs are allowed, got nil")
+	}
 }
