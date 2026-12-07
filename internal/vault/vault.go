@@ -106,6 +106,10 @@ type Vault struct {
 	namespace                string
 	canUseAmbientCredentials bool
 
+	// ctx is the context passed to New. Sign has no context parameter, so a
+	// rejected cached token logs in again with this one.
+	ctx context.Context
+
 	// The pattern below, of namespaced and non-namespaced Vault clients, is copied from Hashicorp Nomad:
 	// https://github.com/hashicorp/nomad/blob/6e4410a9b13ce167bc7ef53da97c621b5c9dcd12/nomad/vault.go#L180-L190
 
@@ -144,6 +148,7 @@ func newVault(ctx context.Context, namespace string, createTokenFn func(ns strin
 		namespace:                namespace,
 		issuer:                   issuer,
 		canUseAmbientCredentials: canUseAmbientCredentials,
+		ctx:                      ctx,
 	}
 
 	cfg, err := v.newConfig()
@@ -180,6 +185,15 @@ func newVault(ctx context.Context, namespace string, createTokenFn func(ns strin
 	return v, nil
 }
 
+// requestContext is the context New was called with, or Background when the
+// client was constructed without one.
+func (v *Vault) requestContext() context.Context {
+	if v.ctx == nil {
+		return context.Background()
+	}
+	return v.ctx
+}
+
 // Sign will connect to a Vault instance to sign a certificate signing request.
 func (v *Vault) Sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []byte, err error) {
 	cert, ca, err = v.sign(csrPEM, duration)
@@ -204,23 +218,24 @@ func (v *Vault) sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []b
 		"exclude_cn_from_sans": "true",
 	}
 
-	vaultIssuer := v.issuer.GetSpec().Vault
-	url := path.Join("/v1", vaultIssuer.Path)
-
-	request := v.client.NewRequest("POST", url)
-
-	if err := request.SetJSONBody(parameters); err != nil {
-		return nil, nil, fmt.Errorf("failed to build vault request: %s", err)
+	// A cached token can be revoked before its lease is up. Vault reports
+	// that, and a policy denial, as a 403. When the cache is on, drop the
+	// entry, log in once, and post the sign once more.
+	resp, err := v.rawSign(parameters)
+	if v.refreshTokenAfterAuthFailure(err) {
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if err := v.setToken(v.requestContext(), v.client); err != nil {
+			return nil, nil, err
+		}
+		resp, err = v.rawSign(parameters)
 	}
-
-	resp, err := v.client.RawRequest(request)
 	if resp != nil {
 		defer resp.Body.Close()
 	}
 	if err != nil {
-		// Wrap rather than stringify so that the response error survives for
-		// sanitizeError to recognise on the way out.
-		return nil, nil, fmt.Errorf("failed to sign certificate by vault: %w", err)
+		return nil, nil, err
 	}
 
 	vaultResult := certutil.Secret{}
@@ -251,6 +266,23 @@ func (v *Vault) sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []b
 	}
 
 	return certPEM, caPEM, nil
+}
+
+// rawSign posts one sign request. The request is built each time because
+// SetJSONBody writes the body in place. A response error is wrapped so
+// sanitizeError can still see it. The caller closes resp when it is non-nil.
+func (v *Vault) rawSign(parameters map[string]string) (*vault.Response, error) {
+	url := path.Join("/v1", v.issuer.GetSpec().Vault.Path)
+	request := v.client.NewRequest("POST", url)
+	if err := request.SetJSONBody(parameters); err != nil {
+		return nil, fmt.Errorf("failed to build vault request: %s", err)
+	}
+
+	resp, err := v.client.RawRequest(request)
+	if err != nil {
+		return resp, fmt.Errorf("failed to sign certificate by vault: %w", err)
+	}
+	return resp, nil
 }
 
 func (v *Vault) setToken(ctx context.Context, client Client) error {

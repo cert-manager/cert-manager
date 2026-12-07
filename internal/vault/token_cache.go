@@ -18,12 +18,15 @@ package vault
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	vault "github.com/hashicorp/vault/api"
 	"golang.org/x/sync/singleflight"
 	"k8s.io/apimachinery/pkg/util/cache"
 	"k8s.io/utils/clock"
@@ -139,6 +142,55 @@ func (v *Vault) tokenWithAWSAuth(ctx context.Context, client Client, auth *v1.Va
 	return v.cachedToken(awsTokenCacheKey(v, auth), func() (string, time.Duration, error) {
 		return v.requestTokenWithAWSAuth(ctx, client, auth)
 	})
+}
+
+// refreshTokenAfterAuthFailure reports whether err is a Vault 403 for an
+// auth method whose token is cached. The entry is deleted so the caller can
+// log in once and sign once more. Vault uses 403 both when a token is
+// rejected and when the policy denies the request, so a genuine denial pays
+// for one fresh login and then returns the second error. A closed cache, and
+// a token read from tokenSecretRef, leaves err with the caller.
+func (v *Vault) refreshTokenAfterAuthFailure(err error) bool {
+	if !vaultAuthRejected(err) {
+		return false
+	}
+	c := activeTokenCache.Load()
+	if c == nil {
+		return false
+	}
+	key, ok := v.activeTokenCacheKey()
+	if !ok {
+		return false
+	}
+	c.store.Delete(key)
+	return true
+}
+
+func vaultAuthRejected(err error) bool {
+	respErr, ok := errors.AsType[*vault.ResponseError](err)
+	return ok && respErr.StatusCode == http.StatusForbidden
+}
+
+// activeTokenCacheKey is the cache key setToken would use. The order matches
+// setToken. tokenSecretRef is a Secret read and has no cache entry.
+func (v *Vault) activeTokenCacheKey() (string, bool) {
+	auth := v.issuer.GetSpec().Vault.Auth
+	if auth.TokenSecretRef != nil {
+		return "", false
+	}
+	if auth.AppRole != nil {
+		return appRoleTokenCacheKey(v, auth.AppRole), true
+	}
+	if auth.ClientCertificate != nil {
+		return clientCertTokenCacheKey(v, auth.ClientCertificate), true
+	}
+	if auth.Kubernetes != nil {
+		return kubernetesTokenCacheKey(v, auth.Kubernetes), true
+	}
+	if auth.AWS != nil {
+		return awsTokenCacheKey(v, auth.AWS), true
+	}
+	return "", false
 }
 
 func (c *tokenCache) get(key string) (string, bool) {

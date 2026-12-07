@@ -17,11 +17,13 @@ limitations under the License.
 package vault
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -634,4 +636,265 @@ func TestTokenCacheKey(t *testing.T) {
 			require.NotEqual(t, emptyMount, awsTokenCacheKey(v, &changed))
 		}
 	})
+}
+
+// signScript is a Vault client that can tell a login from a sign by the
+// request path. signTokens records the token presented to each sign.
+type signScript struct {
+	login func() (token string, leaseSeconds int, err error)
+	sign  func(token string) (*vaultapi.Response, error)
+
+	logins     int
+	sets       int
+	token      string
+	signTokens []string
+}
+
+func (c *signScript) NewRequest(method, requestPath string) *vaultapi.Request {
+	return &vaultapi.Request{Method: method, URL: &url.URL{Path: requestPath}}
+}
+
+func (c *signScript) RawRequest(r *vaultapi.Request) (*vaultapi.Response, error) {
+	switch r.URL.Path {
+	case "/v1/auth/approle/login":
+		c.logins++
+		token, lease, err := c.login()
+		if err != nil {
+			return nil, err
+		}
+		body := fmt.Sprintf(`{"auth":{"client_token":%q,"lease_duration":%d}}`, token, lease)
+		return &vaultapi.Response{Response: &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}}, nil
+	case "/v1/pki/sign/role":
+		c.signTokens = append(c.signTokens, c.token)
+		return c.sign(c.token)
+	default:
+		return nil, fmt.Errorf("unexpected vault path %s", r.URL.Path)
+	}
+}
+
+func (c *signScript) SetToken(v string) {
+	c.sets++
+	c.token = v
+}
+
+func (c *signScript) Token() string { return c.token }
+
+func (c *signScript) CloneConfig() *vaultapi.Config { return vaultapi.DefaultConfig() }
+
+func (c *signScript) Write(path string, data map[string]any) (*vaultapi.Secret, error) {
+	return nil, errors.New("unexpected Write")
+}
+
+func newSigningVault(uid string) (*Vault, *signScript) {
+	client := &signScript{login: numberedTokens(3600)}
+	v := appRoleVault(newAppRoleIssuer("issuer", "ns", uid, "", "pki/sign/role"), nil)
+	v.client = client
+	return v, client
+}
+
+type closeCounter struct {
+	io.Reader
+	n int
+}
+
+func (c *closeCounter) Close() error {
+	c.n++
+	return nil
+}
+
+func countedBody(body string) (*closeCounter, *vaultapi.Response, error) {
+	counter := &closeCounter{Reader: strings.NewReader(body)}
+	resp := &vaultapi.Response{Response: &http.Response{
+		StatusCode: http.StatusForbidden,
+		Body:       counter,
+		Header:     make(http.Header),
+	}}
+	return counter, resp, &vaultapi.ResponseError{
+		StatusCode: http.StatusForbidden,
+		Errors:     []string{"permission denied"},
+	}
+}
+
+func TestTokenCacheSignForbiddenRetriesOnce(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	key := generateRSAPrivateKey(t)
+	csrPEM := generateCSR(t, key)
+	chain := newTestChain(t, key)
+	bundle, err := bundlePEM(chain.leafPEM, chain.intermediatePEM)
+	require.NoError(t, err)
+
+	v, client := newSigningVault("uid-retry")
+	require.NoError(t, v.setToken(t.Context(), client))
+
+	first, firstResp, firstErr := countedBody(`{"errors":["permission denied"]}`)
+	second := &closeCounter{Reader: bytes.NewReader(bundle)}
+	calls := 0
+	client.sign = func(string) (*vaultapi.Response, error) {
+		calls++
+		if calls == 1 {
+			return firstResp, firstErr
+		}
+		return &vaultapi.Response{Response: &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       second,
+			Header:     make(http.Header),
+		}}, nil
+	}
+
+	cert, ca, err := v.Sign(csrPEM, time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, chain.leafPEM+chain.intermediatePEM, string(cert))
+	require.Equal(t, chain.intermediatePEM, string(ca))
+	require.Equal(t, []string{"token-1", "token-2"}, client.signTokens)
+	require.Equal(t, 2, client.logins)
+	require.Equal(t, 1, first.n)
+	require.Equal(t, 1, second.n)
+
+	// The retry stored token-2. A later login reuses it.
+	require.NoError(t, v.setToken(t.Context(), client))
+	require.Equal(t, "token-2", client.Token())
+	require.Equal(t, 2, client.logins)
+}
+
+func TestTokenCacheSignForbiddenTwiceReturnsTheSecondError(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	csrPEM := generateCSR(t, generateRSAPrivateKey(t))
+	v, client := newSigningVault("uid-twice")
+	require.NoError(t, v.setToken(t.Context(), client))
+
+	var bodies []*closeCounter
+	client.sign = func(string) (*vaultapi.Response, error) {
+		counter, resp, err := countedBody(`{"errors":["permission denied"]}`)
+		bodies = append(bodies, counter)
+		return resp, err
+	}
+
+	_, _, err := v.Sign(csrPEM, time.Minute)
+	require.ErrorContains(t, err, "failed to sign certificate by vault")
+	require.ErrorContains(t, err, "permission denied")
+	var respErr *vaultapi.ResponseError
+	require.ErrorAs(t, err, &respErr)
+	require.Equal(t, http.StatusForbidden, respErr.StatusCode)
+	require.Equal(t, []string{"token-1", "token-2"}, client.signTokens)
+	require.Equal(t, 2, client.logins)
+	require.Len(t, bodies, 2)
+	require.Equal(t, 1, bodies[0].n)
+	require.Equal(t, 1, bodies[1].n)
+
+	// The second 403 ends the attempt. The token minted by the retry stays
+	// cached, so the next sign logs in once.
+	require.NoError(t, v.setToken(t.Context(), client))
+	require.Equal(t, "token-2", client.Token())
+	require.Equal(t, 2, client.logins)
+}
+
+func TestTokenCacheSignForbiddenWithoutCacheDoesNotRetry(t *testing.T) {
+	DisableTokenCache()
+	t.Cleanup(DisableTokenCache)
+
+	csrPEM := generateCSR(t, generateRSAPrivateKey(t))
+	v, client := newSigningVault("uid-off")
+	client.SetToken("static")
+	sets := client.sets
+	client.sign = func(string) (*vaultapi.Response, error) {
+		_, resp, err := countedBody(`{"errors":["permission denied"]}`)
+		return resp, err
+	}
+
+	_, _, err := v.Sign(csrPEM, time.Minute)
+	require.ErrorContains(t, err, "failed to sign certificate by vault")
+	require.ErrorContains(t, err, "permission denied")
+	require.Equal(t, []string{"static"}, client.signTokens)
+	require.Equal(t, 0, client.logins)
+	require.Equal(t, sets, client.sets)
+}
+
+func TestTokenCacheSignErrorDoesNotDropCachedToken(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	csrPEM := generateCSR(t, generateRSAPrivateKey(t))
+
+	t.Run("server error", func(t *testing.T) {
+		assertSignKeepsCachedToken(t, csrPEM, "uid-500", func(string) (*vaultapi.Response, error) {
+			return &vaultapi.Response{Response: &http.Response{
+					StatusCode: http.StatusInternalServerError,
+					Body:       io.NopCloser(strings.NewReader(`{"errors":["internal error"]}`)),
+					Header:     make(http.Header),
+				}}, &vaultapi.ResponseError{
+					StatusCode: http.StatusInternalServerError,
+					Errors:     []string{"internal error"},
+				}
+		}, "internal error")
+	})
+
+	t.Run("transport error", func(t *testing.T) {
+		assertSignKeepsCachedToken(t, csrPEM, "uid-transport", func(string) (*vaultapi.Response, error) {
+			return nil, errors.New("request failed")
+		}, "failed to sign certificate by vault: request failed")
+	})
+}
+
+func assertSignKeepsCachedToken(t *testing.T, csrPEM []byte, uid string, sign func(string) (*vaultapi.Response, error), wantErr string) {
+	t.Helper()
+	v, client := newSigningVault(uid)
+	client.sign = sign
+	require.NoError(t, v.setToken(t.Context(), client))
+
+	_, _, err := v.Sign(csrPEM, time.Minute)
+	require.ErrorContains(t, err, wantErr)
+	require.Equal(t, []string{"token-1"}, client.signTokens)
+	require.Equal(t, 1, client.logins)
+
+	require.NoError(t, v.setToken(t.Context(), client))
+	require.Equal(t, "token-1", client.Token())
+	require.Equal(t, 1, client.logins)
+}
+
+func TestTokenCacheSignForbiddenWithTokenSecretRefDoesNotRetry(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	csrPEM := generateCSR(t, generateRSAPrivateKey(t))
+
+	// tokenSecretRef wins over AppRole, matching setToken. The secret token
+	// is presented as-is, and a 403 stays a 403.
+	iss := gen.Issuer("issuer", gen.SetIssuerVault(cmapiv1.VaultIssuer{
+		Server: "https://vault.example.com:8200",
+		Path:   "pki/sign/role",
+		Auth: cmapiv1.VaultAuth{
+			TokenSecretRef: &cmmeta.SecretKeySelector{
+				LocalObjectReference: cmmeta.LocalObjectReference{Name: "vault-token"},
+				Key:                  "token",
+			},
+			AppRole: &cmapiv1.VaultAppRole{
+				RoleId: "role-1",
+				SecretRef: cmmeta.SecretKeySelector{
+					LocalObjectReference: cmmeta.LocalObjectReference{Name: "approle"},
+					Key:                  "secret-id",
+				},
+			},
+		},
+	}))
+	iss.Namespace = "ns"
+	iss.UID = "uid-token-ref"
+	client := &signScript{
+		login: numberedTokens(3600),
+		sign: func(string) (*vaultapi.Response, error) {
+			_, resp, err := countedBody(`{"errors":["permission denied"]}`)
+			return resp, err
+		},
+	}
+	v := appRoleVault(iss, &corev1.Secret{Data: map[string][]byte{
+		"token":     []byte("static-token"),
+		"secret-id": []byte("s3cr3t"),
+	}})
+	v.client = client
+	client.SetToken("static-token")
+	sets := client.sets
+
+	_, _, err := v.Sign(csrPEM, time.Minute)
+	require.ErrorContains(t, err, "permission denied")
+	require.Equal(t, []string{"static-token"}, client.signTokens)
+	require.Equal(t, 0, client.logins)
+	require.Equal(t, sets, client.sets)
 }
