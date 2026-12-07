@@ -326,14 +326,13 @@ func (v *Vault) newConfig() (*vault.Config, error) {
 		return nil, fmt.Errorf("failed to load vault CA bundle: %w", err)
 	}
 
+	var rootCAs *x509.CertPool
 	if len(caBundle) != 0 {
-		caCertPool := x509.NewCertPool()
-		ok := caCertPool.AppendCertsFromPEM(caBundle)
+		rootCAs = x509.NewCertPool()
+		ok := rootCAs.AppendCertsFromPEM(caBundle)
 		if !ok {
 			return nil, fmt.Errorf("no Vault CA bundles loaded, check bundle contents")
 		}
-
-		cfg.HttpClient.Transport.(*http.Transport).TLSClientConfig.RootCAs = caCertPool
 	}
 
 	clientCertificate, err := v.clientCertificate()
@@ -341,13 +340,18 @@ func (v *Vault) newConfig() (*vault.Config, error) {
 		return nil, fmt.Errorf("failed to load vault client certificate: %w", err)
 	}
 
-	if clientCertificate != nil {
-		cfg.HttpClient.Transport.(*http.Transport).TLSClientConfig.Certificates = []tls.Certificate{*clientCertificate}
-	}
+	serverName := v.issuer.GetSpec().Vault.ServerName
+	transport := cfg.HttpClient.Transport.(*http.Transport)
+	applyVaultTLS(transport, rootCAs, clientCertificate, serverName)
 
-	if serverName := v.issuer.GetSpec().Vault.ServerName; len(serverName) != 0 {
-		cfg.HttpClient.Transport.(*http.Transport).TLSClientConfig.ServerName = serverName
+	if !reuseVaultTransport(cfg.Address) {
+		return cfg, nil
 	}
+	key, ok := vaultTransportKeyFor(cfg.Address, serverName, caBundle, clientCertificate)
+	if !ok {
+		return cfg, nil
+	}
+	cfg.HttpClient.Transport = sharedVaultTransports.getOrStore(key, transport)
 
 	return cfg, nil
 }

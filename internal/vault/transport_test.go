@@ -1,0 +1,329 @@
+/*
+Copyright The cert-manager Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package vault
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"fmt"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	vaultapi "github.com/hashicorp/vault/api"
+	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	clientcorev1 "k8s.io/client-go/listers/core/v1"
+
+	cmapiv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
+	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
+	"github.com/cert-manager/cert-manager/test/unit/gen"
+	"github.com/cert-manager/cert-manager/test/unit/listers"
+)
+
+func TestVaultTransportReusedForSameMaterial(t *testing.T) {
+	spec := vaultTransportSpec{
+		server:     "https://vault-reuse.example.com",
+		serverName: "vault.internal",
+		caPEM:      testLeafCertificate,
+	}
+
+	first := spec.config(t)
+	second := spec.config(t)
+
+	require.Same(t, first.HttpClient.Transport, second.HttpClient.Transport)
+	transport := first.HttpClient.Transport.(*http.Transport)
+	require.Equal(t, 10*time.Second, transport.TLSHandshakeTimeout)
+	require.Equal(t, "vault.internal", transport.TLSClientConfig.ServerName)
+
+	wantCA := x509.NewCertPool()
+	require.True(t, wantCA.AppendCertsFromPEM([]byte(testLeafCertificate)))
+	require.True(t, transport.TLSClientConfig.RootCAs.Equal(wantCA))
+}
+
+func TestVaultTransportNotReusedWhenMaterialDiffers(t *testing.T) {
+	base := vaultTransportSpec{
+		server:     "https://vault-distinct.example.com",
+		serverName: "vault.internal",
+		caPEM:      testLeafCertificate,
+	}
+	otherCert, otherKey := mustSelfSignedPEM(t, "other.example.com")
+
+	tests := map[string]vaultTransportSpec{
+		"different address": {
+			server:     "https://vault-other.example.com",
+			serverName: base.serverName,
+			caPEM:      base.caPEM,
+		},
+		"different CA": {
+			server:     base.server,
+			serverName: base.serverName,
+			caPEM:      testClientCertificate,
+		},
+		"different server name": {
+			server:     base.server,
+			serverName: "other.internal",
+			caPEM:      base.caPEM,
+		},
+		"different client certificate": {
+			server:     base.server,
+			serverName: base.serverName,
+			caPEM:      base.caPEM,
+			clientPEM:  otherCert,
+			clientKey:  otherKey,
+		},
+	}
+
+	baseWithCert := base
+	baseWithCert.clientPEM = testClientCertificate
+	baseWithCert.clientKey = testClientCertificatePrivateKey
+	baseTransport := baseWithCert.config(t).HttpClient.Transport
+
+	for name, spec := range tests {
+		t.Run(name, func(t *testing.T) {
+			if spec.clientPEM == "" {
+				spec.clientPEM = testClientCertificate
+				spec.clientKey = testClientCertificatePrivateKey
+			}
+			require.NotSame(t, baseTransport, spec.config(t).HttpClient.Transport)
+		})
+	}
+}
+
+func TestVaultTransportReusedForClientCertificate(t *testing.T) {
+	spec := vaultTransportSpec{
+		server:    "https://vault-mtls.example.com",
+		clientPEM: testClientCertificate,
+		clientKey: testClientCertificatePrivateKey,
+	}
+
+	require.Same(t, spec.config(t).HttpClient.Transport, spec.config(t).HttpClient.Transport)
+}
+
+func TestVaultTransportReusedWhenCABundleComesFromSecret(t *testing.T) {
+	server := "https://vault-ca-source.example.com"
+	inline := vaultTransportSpec{server: server, caPEM: testLeafCertificate}.config(t)
+
+	fromSecret := vaultConfig(t, gen.Issuer("vault-issuer", gen.SetIssuerVault(cmapiv1.VaultIssuer{
+		Server: server,
+		CABundleSecretRef: &cmmeta.SecretKeySelector{
+			Name: "bundle",
+		},
+	})), secretDataLister(map[string]map[string][]byte{
+		"bundle": {cmmeta.TLSCAKey: []byte(testLeafCertificate)},
+	}))
+
+	require.Same(t, inline.HttpClient.Transport, fromSecret.HttpClient.Transport)
+}
+
+func TestVaultTransportUnixSocketIsNotPooled(t *testing.T) {
+	spec := vaultTransportSpec{server: "unix:///var/run/vault.sock"}
+
+	require.NotSame(t, spec.config(t).HttpClient.Transport, spec.config(t).HttpClient.Transport)
+}
+
+func TestVaultTransportClientCertificateLoginDoesNotMutateSharedTransport(t *testing.T) {
+	authCert, authKey := mustSelfSignedPEM(t, "auth.example.com")
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unreachable", http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+
+	v := &Vault{
+		namespace: "test-namespace",
+		secretsLister: secretDataLister(map[string]map[string][]byte{
+			"issuer-client": {
+				corev1.TLSCertKey:       []byte(testClientCertificate),
+				corev1.TLSPrivateKeyKey: []byte(testClientCertificatePrivateKey),
+			},
+			"auth-client": {
+				corev1.TLSCertKey:       []byte(authCert),
+				corev1.TLSPrivateKeyKey: []byte(authKey),
+			},
+		}),
+		issuer: gen.Issuer("vault-issuer", gen.SetIssuerVault(cmapiv1.VaultIssuer{
+			Server: server.URL,
+			ClientCertSecretRef: &cmmeta.SecretKeySelector{
+				Name: "issuer-client",
+			},
+			ClientKeySecretRef: &cmmeta.SecretKeySelector{
+				Name: "issuer-client",
+			},
+		})),
+	}
+
+	cfg, err := v.newConfig()
+	require.NoError(t, err)
+	cfg.MaxRetries = 0
+	cfg.Timeout = time.Second
+
+	shared := cfg.HttpClient.Transport.(*http.Transport)
+	require.Len(t, shared.TLSClientConfig.Certificates, 1)
+	leafBefore := append([]byte(nil), shared.TLSClientConfig.Certificates[0].Certificate[0]...)
+	tlsConfig := shared.TLSClientConfig
+
+	client, err := vaultapi.NewClient(cfg)
+	require.NoError(t, err)
+
+	_, err = v.requestTokenWithClientCertificate(&vaultClientWrapper{Client: client}, &cmapiv1.VaultClientCertificateAuth{
+		SecretName: "auth-client",
+		Name:       "role",
+	})
+	require.ErrorContains(t, err, "error calling Vault server")
+
+	require.Same(t, tlsConfig, shared.TLSClientConfig)
+	require.Len(t, shared.TLSClientConfig.Certificates, 1)
+	require.Equal(t, leafBefore, shared.TLSClientConfig.Certificates[0].Certificate[0])
+
+	again, err := v.newConfig()
+	require.NoError(t, err)
+	require.Same(t, shared, again.HttpClient.Transport)
+}
+
+func TestVaultTransportConcurrentReuse(t *testing.T) {
+	spec := vaultTransportSpec{
+		server:     "https://vault-concurrent.example.com",
+		serverName: "vault.internal",
+		caPEM:      testLeafCertificate,
+		clientPEM:  testClientCertificate,
+		clientKey:  testClientCertificatePrivateKey,
+	}
+
+	const n = 32
+	transports := make([]http.RoundTripper, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	wg.Add(n)
+	for i := range n {
+		go func() {
+			defer wg.Done()
+			cfg, err := spec.vault(t).newConfig()
+			errs[i] = err
+			if err == nil {
+				transports[i] = cfg.HttpClient.Transport
+			}
+		}()
+	}
+	wg.Wait()
+
+	for i := range n {
+		require.NoError(t, errs[i])
+		require.Same(t, transports[0], transports[i])
+	}
+}
+
+type vaultTransportSpec struct {
+	server     string
+	serverName string
+	caPEM      string
+	clientPEM  string
+	clientKey  string
+}
+
+func (s vaultTransportSpec) config(t *testing.T) *vaultapi.Config {
+	t.Helper()
+	cfg, err := s.vault(t).newConfig()
+	require.NoError(t, err)
+	return cfg
+}
+
+func (s vaultTransportSpec) vault(t *testing.T) *Vault {
+	t.Helper()
+
+	issuer := cmapiv1.VaultIssuer{
+		Server:     s.server,
+		ServerName: s.serverName,
+	}
+	var secrets map[string]map[string][]byte
+	if s.caPEM != "" {
+		issuer.CABundle = []byte(s.caPEM)
+	}
+	if s.clientPEM != "" {
+		issuer.ClientCertSecretRef = &cmmeta.SecretKeySelector{Name: "client"}
+		issuer.ClientKeySecretRef = &cmmeta.SecretKeySelector{Name: "client"}
+		secrets = map[string]map[string][]byte{
+			"client": {
+				corev1.TLSCertKey:       []byte(s.clientPEM),
+				corev1.TLSPrivateKeyKey: []byte(s.clientKey),
+			},
+		}
+	}
+
+	return &Vault{
+		namespace:     "test-namespace",
+		secretsLister: secretDataLister(secrets),
+		issuer:        gen.Issuer("vault-issuer", gen.SetIssuerVault(issuer)),
+	}
+}
+
+func vaultConfig(t *testing.T, issuer *cmapiv1.Issuer, lister *listers.FakeSecretLister) *vaultapi.Config {
+	t.Helper()
+	v := &Vault{
+		namespace:     "test-namespace",
+		secretsLister: lister,
+		issuer:        issuer,
+	}
+	cfg, err := v.newConfig()
+	require.NoError(t, err)
+	return cfg
+}
+
+func secretDataLister(secrets map[string]map[string][]byte) *listers.FakeSecretLister {
+	return listers.FakeSecretListerFrom(listers.NewFakeSecretLister(), func(f *listers.FakeSecretLister) {
+		f.SecretsFn = func(string) clientcorev1.SecretNamespaceLister {
+			return listers.FakeSecretNamespaceListerFrom(listers.NewFakeSecretNamespaceLister(), func(fn *listers.FakeSecretNamespaceLister) {
+				fn.GetFn = func(name string) (*corev1.Secret, error) {
+					data, ok := secrets[name]
+					if !ok {
+						return nil, fmt.Errorf("secret %q not found", name)
+					}
+					return &corev1.Secret{Data: data}, nil
+				}
+			})
+		}
+	})
+}
+
+func mustSelfSignedPEM(t *testing.T, commonName string) (certPEM, keyPEM string) {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: commonName},
+		NotBefore:    time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		NotAfter:     time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	require.NoError(t, err)
+
+	certPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	keyPEM = string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}))
+	return certPEM, keyPEM
+}
