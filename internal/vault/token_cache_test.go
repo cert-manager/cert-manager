@@ -1,0 +1,637 @@
+/*
+Copyright The cert-manager Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package vault
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	vaultapi "github.com/hashicorp/vault/api"
+	"github.com/stretchr/testify/require"
+	authv1 "k8s.io/api/authentication/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/utils/clock"
+	fakeclock "k8s.io/utils/clock/testing"
+
+	cmapiv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
+	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
+	"github.com/cert-manager/cert-manager/test/unit/gen"
+	"github.com/cert-manager/cert-manager/test/unit/listers"
+)
+
+func useTokenCache(t *testing.T, c clock.Clock) {
+	t.Helper()
+	EnableTokenCache(c)
+	t.Cleanup(DisableTokenCache)
+}
+
+func newTestClock() *fakeclock.FakeClock {
+	return fakeclock.NewFakeClock(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
+}
+
+func newAppRoleIssuer(name, namespace, uid, authPath, pkiPath string) *cmapiv1.Issuer {
+	iss := gen.Issuer(name, gen.SetIssuerVault(cmapiv1.VaultIssuer{
+		Server:    "https://vault.example.com:8200",
+		Path:      pkiPath,
+		Namespace: "vault-ns",
+		Auth: cmapiv1.VaultAuth{
+			AppRole: &cmapiv1.VaultAppRole{
+				Path:   authPath,
+				RoleId: "role-1",
+				SecretRef: cmmeta.SecretKeySelector{
+					LocalObjectReference: cmmeta.LocalObjectReference{Name: "approle"},
+					Key:                  "secret-id",
+				},
+			},
+		},
+	}))
+	iss.Namespace = namespace
+	iss.UID = types.UID(uid)
+	return iss
+}
+
+func appRoleVault(iss cmapiv1.GenericIssuer, secret *corev1.Secret) *Vault {
+	if secret == nil {
+		secret = &corev1.Secret{Data: map[string][]byte{"secret-id": []byte("s3cr3t")}}
+	}
+	return &Vault{
+		namespace: "test-namespace",
+		issuer:    iss,
+		secretsLister: listers.FakeSecretListerFrom(
+			listers.NewFakeSecretLister(),
+			listers.SetFakeSecretNamespaceListerGet(secret, nil),
+		),
+	}
+}
+
+// scriptedClient counts Vault logins. next chooses the token, lease, and error
+// for each login. SetToken records the token cachedToken handed back.
+type scriptedClient struct {
+	logins *atomic.Int64
+	next   func() (token string, leaseSeconds int, err error)
+
+	mu  sync.Mutex
+	got string
+}
+
+func (c *scriptedClient) NewRequest(method, requestPath string) *vaultapi.Request {
+	return &vaultapi.Request{}
+}
+
+func (c *scriptedClient) RawRequest(*vaultapi.Request) (*vaultapi.Response, error) {
+	c.logins.Add(1)
+	token, lease, err := c.next()
+	if err != nil {
+		return nil, err
+	}
+	body := fmt.Sprintf(`{"auth":{"client_token":%q,"lease_duration":%d}}`, token, lease)
+	return &vaultapi.Response{Response: &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}}, nil
+}
+
+func (c *scriptedClient) SetToken(v string) {
+	c.mu.Lock()
+	c.got = v
+	c.mu.Unlock()
+}
+
+func (c *scriptedClient) Token() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.got
+}
+
+func (c *scriptedClient) CloneConfig() *vaultapi.Config {
+	return vaultapi.DefaultConfig()
+}
+
+func (c *scriptedClient) Write(path string, data map[string]any) (*vaultapi.Secret, error) {
+	return nil, errors.New("unexpected Write")
+}
+
+func numberedTokens(leaseSeconds int) func() (string, int, error) {
+	var n atomic.Int64
+	return func() (string, int, error) {
+		return fmt.Sprintf("token-%d", n.Add(1)), leaseSeconds, nil
+	}
+}
+
+func TestTokenCacheDisabledLogsInEveryTime(t *testing.T) {
+	DisableTokenCache()
+	t.Cleanup(DisableTokenCache)
+
+	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+	var logins atomic.Int64
+	next := numberedTokens(3600)
+
+	var tokens []string
+	for range 3 {
+		client := &scriptedClient{logins: &logins, next: next}
+		require.NoError(t, v.setToken(t.Context(), client))
+		tokens = append(tokens, client.Token())
+	}
+
+	require.Equal(t, int64(3), logins.Load())
+	require.Equal(t, []string{"token-1", "token-2", "token-3"}, tokens)
+}
+
+func TestTokenCacheBurstUsesOneLogin(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+
+	var logins atomic.Int64
+
+	const n = 32
+	tokens := make([]string, n)
+	errs := make([]error, n)
+	synctest.Test(t, func(t *testing.T) {
+		// The channel has to be created in the bubble. A receive on a
+		// channel created outside it does not count as durably blocked,
+		// and synctest.Wait would never return.
+		release := make(chan struct{})
+		next := func() (string, int, error) {
+			<-release
+			return "token-1", 3600, nil
+		}
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				client := &scriptedClient{logins: &logins, next: next}
+				errs[i] = v.setToken(t.Context(), client)
+				tokens[i] = client.Token()
+			}()
+		}
+		// The leader is blocked inside the login. The other callers are
+		// blocked on that same login. Wait until every goroutine is there
+		// before letting the login finish, so a missed singleflight shows
+		// up as more than one login.
+		synctest.Wait()
+		close(release)
+		wg.Wait()
+	})
+
+	require.Equal(t, int64(1), logins.Load())
+	for i := range n {
+		require.NoError(t, errs[i])
+		require.Equal(t, "token-1", tokens[i])
+	}
+}
+
+func TestTokenCacheExpiresOneMinuteBeforeLease(t *testing.T) {
+	if vaultTokenCacheSlack != time.Minute {
+		t.Fatalf("slack = %s, want 1m", vaultTokenCacheSlack)
+	}
+	clk := newTestClock()
+	useTokenCache(t, clk)
+	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+
+	var logins atomic.Int64
+	next := numberedTokens(int((2 * time.Hour).Seconds()))
+	signIn := func() string {
+		t.Helper()
+		client := &scriptedClient{logins: &logins, next: next}
+		require.NoError(t, v.setToken(t.Context(), client))
+		return client.Token()
+	}
+
+	require.Equal(t, "token-1", signIn())
+	clk.Step(2*time.Hour - time.Minute - time.Nanosecond)
+	require.Equal(t, "token-1", signIn())
+	require.Equal(t, int64(1), logins.Load())
+
+	clk.Step(time.Nanosecond)
+	require.Equal(t, "token-2", signIn())
+	require.Equal(t, int64(2), logins.Load())
+}
+
+func TestTokenCacheKeepsShortLeaseForItsWholeLife(t *testing.T) {
+	clk := newTestClock()
+	useTokenCache(t, clk)
+	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+
+	var logins atomic.Int64
+	next := numberedTokens(30)
+	signIn := func() string {
+		t.Helper()
+		client := &scriptedClient{logins: &logins, next: next}
+		require.NoError(t, v.setToken(t.Context(), client))
+		return client.Token()
+	}
+
+	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-1", signIn())
+	clk.Step(30*time.Second - time.Nanosecond)
+	require.Equal(t, "token-1", signIn())
+	require.Equal(t, int64(1), logins.Load())
+
+	clk.Step(time.Nanosecond)
+	require.Equal(t, "token-2", signIn())
+	require.Equal(t, int64(2), logins.Load())
+}
+
+func TestTokenCacheKeepsLeaseEqualToSlack(t *testing.T) {
+	clk := newTestClock()
+	useTokenCache(t, clk)
+	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+
+	var logins atomic.Int64
+	next := numberedTokens(int(time.Minute.Seconds()))
+	signIn := func() string {
+		t.Helper()
+		client := &scriptedClient{logins: &logins, next: next}
+		require.NoError(t, v.setToken(t.Context(), client))
+		return client.Token()
+	}
+
+	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-1", signIn())
+	clk.Step(time.Minute - time.Nanosecond)
+	require.Equal(t, "token-1", signIn())
+	require.Equal(t, int64(1), logins.Load())
+
+	clk.Step(time.Nanosecond)
+	require.Equal(t, "token-2", signIn())
+	require.Equal(t, int64(2), logins.Load())
+}
+
+func TestTokenCacheDoesNotShareAcrossIssuers(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	var logins atomic.Int64
+	next := numberedTokens(3600)
+	signIn := func(v *Vault) string {
+		t.Helper()
+		client := &scriptedClient{logins: &logins, next: next}
+		require.NoError(t, v.setToken(t.Context(), client))
+		return client.Token()
+	}
+
+	first := appRoleVault(newAppRoleIssuer("issuer-a", "ns", "uid-a", "", "pki/sign/role"), nil)
+	second := appRoleVault(newAppRoleIssuer("issuer-b", "ns", "uid-b", "", "pki/sign/role"), nil)
+
+	require.Equal(t, "token-1", signIn(first))
+	require.Equal(t, "token-2", signIn(second))
+	require.Equal(t, "token-1", signIn(first))
+	require.Equal(t, int64(2), logins.Load())
+}
+
+func TestTokenCacheDoesNotReuseLoginError(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+
+	var logins atomic.Int64
+	var attempt atomic.Int64
+	next := func() (string, int, error) {
+		if attempt.Add(1) == 1 {
+			return "", 0, errors.New("vault unavailable")
+		}
+		return "token-ok", 3600, nil
+	}
+
+	client := &scriptedClient{logins: &logins, next: next}
+	require.EqualError(t, v.setToken(t.Context(), client), "error logging in to Vault server: vault unavailable")
+
+	client = &scriptedClient{logins: &logins, next: next}
+	require.NoError(t, v.setToken(t.Context(), client))
+	require.Equal(t, "token-ok", client.Token())
+
+	client = &scriptedClient{logins: &logins, next: next}
+	require.NoError(t, v.setToken(t.Context(), client))
+	require.Equal(t, "token-ok", client.Token())
+	require.Equal(t, int64(2), logins.Load())
+}
+
+func TestTokenCacheSkipsZeroLeaseAndEmptyToken(t *testing.T) {
+	useTokenCache(t, newTestClock())
+
+	t.Run("zero lease", func(t *testing.T) {
+		v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+		var logins atomic.Int64
+		next := numberedTokens(0)
+		for i := 1; i <= 2; i++ {
+			client := &scriptedClient{logins: &logins, next: next}
+			require.NoError(t, v.setToken(t.Context(), client))
+			require.Equal(t, fmt.Sprintf("token-%d", i), client.Token())
+		}
+		require.Equal(t, int64(2), logins.Load())
+	})
+
+	t.Run("empty token", func(t *testing.T) {
+		iss := gen.Issuer("issuer", gen.SetIssuerVault(cmapiv1.VaultIssuer{
+			Server: "https://vault.example.com:8200",
+			Auth: cmapiv1.VaultAuth{
+				ClientCertificate: &cmapiv1.VaultClientCertificateAuth{},
+			},
+		}))
+		v := &Vault{namespace: "ns", issuer: iss}
+		var logins atomic.Int64
+		next := func() (string, int, error) {
+			return "", 3600, nil
+		}
+		for range 2 {
+			client := &scriptedClient{logins: &logins, next: next}
+			require.NoError(t, v.setToken(t.Context(), client))
+			require.Empty(t, client.Token())
+		}
+		require.Equal(t, int64(2), logins.Load())
+	})
+}
+
+func TestTokenCacheIgnoresTokenSecretRef(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	secret := &corev1.Secret{Data: map[string][]byte{"token": []byte("token-a")}}
+	iss := gen.Issuer("issuer", gen.SetIssuerVault(cmapiv1.VaultIssuer{
+		Server: "https://vault.example.com:8200",
+		Auth: cmapiv1.VaultAuth{
+			TokenSecretRef: &cmmeta.SecretKeySelector{
+				LocalObjectReference: cmmeta.LocalObjectReference{Name: "vault-token"},
+				Key:                  "token",
+			},
+		},
+	}))
+	v := appRoleVault(iss, secret)
+	var logins atomic.Int64
+
+	read := func() string {
+		t.Helper()
+		client := &scriptedClient{logins: &logins, next: func() (string, int, error) {
+			t.Fatal("tokenSecretRef authenticated to Vault")
+			return "", 0, nil
+		}}
+		require.NoError(t, v.setToken(t.Context(), client))
+		return client.Token()
+	}
+
+	require.Equal(t, "token-a", read())
+	secret.Data["token"] = []byte("token-b")
+	require.Equal(t, "token-b", read())
+	require.Zero(t, logins.Load())
+}
+
+func TestTokenCacheKeepsTokenWhenSecretIDRotates(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	secret := &corev1.Secret{Data: map[string][]byte{"secret-id": []byte("original")}}
+	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), secret)
+
+	var logins atomic.Int64
+	next := numberedTokens(3600)
+	signIn := func() string {
+		t.Helper()
+		client := &scriptedClient{logins: &logins, next: next}
+		require.NoError(t, v.setToken(t.Context(), client))
+		return client.Token()
+	}
+
+	require.Equal(t, "token-1", signIn())
+	secret.Data["secret-id"] = []byte("rotated")
+	require.Equal(t, "token-1", signIn())
+	require.Equal(t, int64(1), logins.Load())
+}
+
+func TestTokenCacheKeyIgnoresPKIPathAndDefaultMount(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	iss := newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/a")
+	v := appRoleVault(iss, nil)
+
+	var logins atomic.Int64
+	next := numberedTokens(3600)
+	signIn := func() string {
+		t.Helper()
+		client := &scriptedClient{logins: &logins, next: next}
+		require.NoError(t, v.setToken(t.Context(), client))
+		return client.Token()
+	}
+
+	require.Equal(t, "token-1", signIn())
+	iss.Spec.Vault.Path = "pki/sign/b"
+	require.Equal(t, "token-1", signIn())
+	iss.Spec.Vault.Auth.AppRole.Path = "approle"
+	require.Equal(t, "token-1", signIn())
+	require.Equal(t, int64(1), logins.Load())
+
+	iss.Spec.Vault.Auth.AppRole.Path = "custom"
+	require.Equal(t, "token-2", signIn())
+	require.Equal(t, int64(2), logins.Load())
+}
+
+func TestTokenCacheKubernetesAuthReusesVaultToken(t *testing.T) {
+	clk := newTestClock()
+	useTokenCache(t, clk)
+	iss := gen.Issuer("vault-issuer", gen.SetIssuerVault(cmapiv1.VaultIssuer{
+		Server: "https://vault.example.com:8200",
+		Auth: cmapiv1.VaultAuth{
+			Kubernetes: &cmapiv1.VaultKubernetesAuth{
+				Role: "kube-role",
+				ServiceAccountRef: &cmapiv1.ServiceAccountRef{
+					Name: "signer",
+				},
+			},
+		},
+	}))
+	iss.UID = "uid"
+
+	var created atomic.Int64
+	v := &Vault{
+		namespace: "ns",
+		issuer:    iss,
+		createToken: func(context.Context, string, *authv1.TokenRequest, metav1.CreateOptions) (*authv1.TokenRequest, error) {
+			created.Add(1)
+			return &authv1.TokenRequest{Status: authv1.TokenRequestStatus{Token: "jwt"}}, nil
+		},
+	}
+
+	var logins atomic.Int64
+	next := numberedTokens(3600)
+	signIn := func() string {
+		t.Helper()
+		client := &scriptedClient{logins: &logins, next: next}
+		require.NoError(t, v.setToken(t.Context(), client))
+		return client.Token()
+	}
+
+	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-1", signIn())
+	require.Equal(t, int64(1), created.Load())
+	require.Equal(t, int64(1), logins.Load())
+
+	clk.Step(3600*time.Second - time.Minute)
+	require.Equal(t, "token-2", signIn())
+	require.Equal(t, int64(2), created.Load())
+	require.Equal(t, int64(2), logins.Load())
+}
+
+func TestTokenCacheKey(t *testing.T) {
+	base := newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/a")
+	baseVault := &Vault{issuer: base}
+	baseKey := appRoleTokenCacheKey(baseVault, base.Spec.Vault.Auth.AppRole)
+
+	t.Run("empty approle path matches the default", func(t *testing.T) {
+		other := newAppRoleIssuer("issuer", "ns", "uid", "approle", "pki/sign/b")
+		got := appRoleTokenCacheKey(&Vault{issuer: other}, other.Spec.Vault.Auth.AppRole)
+		require.Equal(t, baseKey, got)
+	})
+
+	t.Run("identity and auth fields change the key", func(t *testing.T) {
+		cases := []struct {
+			name   string
+			mutate func(*cmapiv1.Issuer)
+		}{
+			{name: "name", mutate: func(iss *cmapiv1.Issuer) { iss.Name = "other" }},
+			{name: "namespace", mutate: func(iss *cmapiv1.Issuer) { iss.Namespace = "other" }},
+			{name: "uid", mutate: func(iss *cmapiv1.Issuer) { iss.UID = "other" }},
+			{name: "server", mutate: func(iss *cmapiv1.Issuer) { iss.Spec.Vault.Server = "https://other.example.com" }},
+			{name: "vault namespace", mutate: func(iss *cmapiv1.Issuer) { iss.Spec.Vault.Namespace = "other" }},
+			{name: "role id", mutate: func(iss *cmapiv1.Issuer) { iss.Spec.Vault.Auth.AppRole.RoleId = "other" }},
+			{name: "secret name", mutate: func(iss *cmapiv1.Issuer) {
+				iss.Spec.Vault.Auth.AppRole.SecretRef.Name = "other"
+			}},
+			{name: "secret key", mutate: func(iss *cmapiv1.Issuer) {
+				iss.Spec.Vault.Auth.AppRole.SecretRef.Key = "other"
+			}},
+			{name: "auth path", mutate: func(iss *cmapiv1.Issuer) { iss.Spec.Vault.Auth.AppRole.Path = "other" }},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				iss := base.DeepCopy()
+				tc.mutate(iss)
+				got := appRoleTokenCacheKey(&Vault{issuer: iss}, iss.Spec.Vault.Auth.AppRole)
+				require.NotEqual(t, baseKey, got)
+			})
+		}
+	})
+
+	t.Run("issuer and clusterissuer do not share", func(t *testing.T) {
+		cluster := gen.ClusterIssuer("issuer", gen.SetIssuerVault(*base.Spec.Vault.DeepCopy()))
+		cluster.UID = base.UID
+		got := appRoleTokenCacheKey(&Vault{issuer: cluster}, cluster.Spec.Vault.Auth.AppRole)
+		require.NotEqual(t, baseKey, got)
+	})
+
+	t.Run("client certificate defaults and fields", func(t *testing.T) {
+		iss := gen.Issuer("issuer", gen.SetIssuerVault(cmapiv1.VaultIssuer{Server: "https://vault.example.com"}))
+		iss.Namespace = "ns"
+		iss.UID = "uid"
+		v := &Vault{issuer: iss}
+		empty := clientCertTokenCacheKey(v, &cmapiv1.VaultClientCertificateAuth{})
+		explicit := clientCertTokenCacheKey(v, &cmapiv1.VaultClientCertificateAuth{
+			Path: cmapiv1.DefaultVaultClientCertificateAuthMountPath,
+		})
+		require.Equal(t, empty, explicit)
+		renamed := clientCertTokenCacheKey(v, &cmapiv1.VaultClientCertificateAuth{SecretName: "tls"})
+		require.NotEqual(t, empty, renamed)
+	})
+
+	t.Run("kubernetes defaults audiences and secret key", func(t *testing.T) {
+		iss := gen.Issuer("issuer", gen.SetIssuerVault(cmapiv1.VaultIssuer{Server: "https://vault.example.com"}))
+		iss.Namespace = "ns"
+		iss.UID = "uid"
+		v := &Vault{issuer: iss}
+
+		emptyMount := kubernetesTokenCacheKey(v, &cmapiv1.VaultKubernetesAuth{Role: "r"})
+		explicitMount := kubernetesTokenCacheKey(v, &cmapiv1.VaultKubernetesAuth{
+			Role: "r",
+			Path: cmapiv1.DefaultVaultKubernetesAuthMountPath,
+		})
+		require.Equal(t, emptyMount, explicitMount)
+
+		secretDefault := kubernetesTokenCacheKey(v, &cmapiv1.VaultKubernetesAuth{
+			Role:      "r",
+			SecretRef: cmmeta.SecretKeySelector{LocalObjectReference: cmmeta.LocalObjectReference{Name: "sa"}},
+		})
+		secretExplicit := kubernetesTokenCacheKey(v, &cmapiv1.VaultKubernetesAuth{
+			Role: "r",
+			SecretRef: cmmeta.SecretKeySelector{
+				LocalObjectReference: cmmeta.LocalObjectReference{Name: "sa"},
+				Key:                  cmapiv1.DefaultVaultTokenAuthSecretKey,
+			},
+		})
+		require.Equal(t, secretDefault, secretExplicit)
+
+		audiences := func(values ...string) string {
+			return kubernetesTokenCacheKey(v, &cmapiv1.VaultKubernetesAuth{
+				Role: "r",
+				ServiceAccountRef: &cmapiv1.ServiceAccountRef{
+					Name:           "signer",
+					TokenAudiences: values,
+				},
+			})
+		}
+		require.Equal(t, audiences("b", "a"), audiences("a", "b"))
+		require.NotEqual(t, audiences("a"), audiences("b"))
+		require.NotEqual(t, secretDefault, audiences())
+	})
+
+	t.Run("aws defaults and auth material", func(t *testing.T) {
+		iss := gen.Issuer("issuer", gen.SetIssuerVault(cmapiv1.VaultIssuer{Server: "https://vault.example.com"}))
+		iss.Namespace = "ns"
+		iss.UID = "uid"
+		v := &Vault{issuer: iss}
+
+		baseAuth := cmapiv1.VaultAWSAuth{
+			Role:             "vault-role",
+			Region:           "eu-west-1",
+			VaultHeaderValue: "vault.example.com",
+			IAMRoleARN:       "arn:aws:iam::123:role/signer",
+			ServiceAccountRef: &cmapiv1.ServiceAccountRef{
+				Name:           "signer",
+				TokenAudiences: []string{"b", "a"},
+			},
+		}
+		emptyMount := awsTokenCacheKey(v, &baseAuth)
+		explicit := baseAuth
+		explicit.MountPath = "/v1/auth/aws"
+		require.Equal(t, emptyMount, awsTokenCacheKey(v, &explicit))
+
+		reordered := baseAuth
+		reordered.ServiceAccountRef = &cmapiv1.ServiceAccountRef{
+			Name:           "signer",
+			TokenAudiences: []string{"a", "b"},
+		}
+		require.Equal(t, emptyMount, awsTokenCacheKey(v, &reordered))
+
+		for _, mutate := range []func(*cmapiv1.VaultAWSAuth){
+			func(a *cmapiv1.VaultAWSAuth) { a.Role = "other" },
+			func(a *cmapiv1.VaultAWSAuth) { a.Region = "us-east-1" },
+			func(a *cmapiv1.VaultAWSAuth) { a.VaultHeaderValue = "other" },
+			func(a *cmapiv1.VaultAWSAuth) { a.IAMRoleARN = "arn:aws:iam::123:role/other" },
+			func(a *cmapiv1.VaultAWSAuth) { a.ServiceAccountRef.Name = "other" },
+			func(a *cmapiv1.VaultAWSAuth) { a.MountPath = "/v1/auth/aws-other" },
+		} {
+			changed := baseAuth
+			changed.ServiceAccountRef = &cmapiv1.ServiceAccountRef{
+				Name:           baseAuth.ServiceAccountRef.Name,
+				TokenAudiences: append([]string(nil), baseAuth.ServiceAccountRef.TokenAudiences...),
+			}
+			mutate(&changed)
+			require.NotEqual(t, emptyMount, awsTokenCacheKey(v, &changed))
+		}
+	})
+}

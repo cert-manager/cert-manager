@@ -1,0 +1,282 @@
+/*
+Copyright The cert-manager Authors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package vault
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+	"k8s.io/apimachinery/pkg/util/cache"
+	"k8s.io/utils/clock"
+
+	v1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
+)
+
+// vaultTokenCacheSlack is how long before the Vault auth lease the cached
+// token is dropped. A lease that is shorter than or equal to the slack is
+// cached for the whole lease. A missing or non-positive lease is not cached.
+const vaultTokenCacheSlack = time.Minute
+
+// tokenCache stores Vault client tokens.
+// The goal is avoiding 1:1 relationship between token acquisition and signing
+// operations
+type tokenCache struct {
+	store *cache.Expiring
+	group singleflight.Group
+}
+
+// activeTokenCache is nil unless EnableTokenCache has been called. The
+// controller turns it on only when the VaultTokenCache feature gate is set.
+// internal/vault does not import the feature package.
+var activeTokenCache atomic.Pointer[tokenCache]
+
+// EnableTokenCache turns on the process-wide Vault token cache.
+// A nil clock uses the real clock. Calling it again replaces the cache.
+func EnableTokenCache(c clock.Clock) {
+	if c == nil {
+		c = clock.RealClock{}
+	}
+	activeTokenCache.Store(&tokenCache{
+		store: cache.NewExpiringWithClock(c),
+	})
+}
+
+// DisableTokenCache turns the process-wide Vault token cache off.
+// Later logins authenticate on every call.
+func DisableTokenCache() {
+	activeTokenCache.Store(nil)
+}
+
+// TokenCacheEnabled reports whether the process-wide Vault token cache is on.
+func TokenCacheEnabled() bool {
+	return activeTokenCache.Load() != nil
+}
+
+// tokenCacheTTL returns how long a token may be reused. A non-positive lease
+// is not stored. A lease of at most vaultTokenCacheSlack is stored in full,
+// so a short-lived token is still reused until Vault says it expires.
+func tokenCacheTTL(lease time.Duration) (time.Duration, bool) {
+	if lease <= 0 {
+		return 0, false
+	}
+	if lease <= vaultTokenCacheSlack {
+		return lease, true
+	}
+	return lease - vaultTokenCacheSlack, true
+}
+
+// cachedToken returns a Vault client token, reusing a stored one when the
+// cache is on. login runs on a miss. The returned token is not stored when
+// login fails, the token is empty, or the lease is non-positive.
+func (v *Vault) cachedToken(key string, login func() (string, time.Duration, error)) (string, error) {
+	c := activeTokenCache.Load()
+	if c == nil {
+		token, _, err := login()
+		return token, err
+	}
+	if token, ok := c.get(key); ok {
+		return token, nil
+	}
+
+	got, err, _ := c.group.Do(key, func() (any, error) {
+		if token, ok := c.get(key); ok {
+			return token, nil
+		}
+		token, lease, err := login()
+		if err != nil || token == "" {
+			return token, err
+		}
+		ttl, store := tokenCacheTTL(lease)
+		if store {
+			c.store.Set(key, token, ttl)
+		}
+		return token, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return got.(string), nil
+}
+
+func (v *Vault) tokenWithAppRole(client Client, appRole *v1.VaultAppRole) (string, error) {
+	return v.cachedToken(appRoleTokenCacheKey(v, appRole), func() (string, time.Duration, error) {
+		return v.requestTokenWithAppRoleRef(client, appRole)
+	})
+}
+
+func (v *Vault) tokenWithClientCertificate(client Client, auth *v1.VaultClientCertificateAuth) (string, error) {
+	return v.cachedToken(clientCertTokenCacheKey(v, auth), func() (string, time.Duration, error) {
+		return v.requestTokenWithClientCertificate(client, auth)
+	})
+}
+
+func (v *Vault) tokenWithKubernetesAuth(ctx context.Context, client Client, auth *v1.VaultKubernetesAuth) (string, error) {
+	return v.cachedToken(kubernetesTokenCacheKey(v, auth), func() (string, time.Duration, error) {
+		return v.requestTokenWithKubernetesAuth(ctx, client, auth)
+	})
+}
+
+func (v *Vault) tokenWithAWSAuth(ctx context.Context, client Client, auth *v1.VaultAWSAuth) (string, error) {
+	return v.cachedToken(awsTokenCacheKey(v, auth), func() (string, time.Duration, error) {
+		return v.requestTokenWithAWSAuth(ctx, client, auth)
+	})
+}
+
+func (c *tokenCache) get(key string) (string, bool) {
+	val, ok := c.store.Get(key)
+	if !ok {
+		return "", false
+	}
+	token, ok := val.(string)
+	if !ok || token == "" {
+		return "", false
+	}
+	return token, true
+}
+
+// cacheKey joins parts with a NUL delimiter. Fields are fixed-position, and
+// audience lists are sorted and placed at the end, so two auth configs only
+// share an entry when every field matches. Secret values are not part of the
+// key: a secret id or JWT is named by its Secret, not copied in.
+func cacheKey(parts ...string) string {
+	var b strings.Builder
+	for i, part := range parts {
+		if i > 0 {
+			b.WriteByte(0)
+		}
+		b.WriteString(part)
+	}
+	return b.String()
+}
+
+func issuerCacheParts(v *Vault, method string, fields ...string) []string {
+	parts := []string{
+		issuerKind(v.issuer),
+		string(v.issuer.GetUID()),
+		v.issuer.GetNamespace(),
+		v.issuer.GetName(),
+		v.issuer.GetSpec().Vault.Server,
+		v.issuer.GetSpec().Vault.Namespace,
+		method,
+	}
+	return append(parts, fields...)
+}
+
+func issuerKind(issuer v1.GenericIssuer) string {
+	switch issuer.(type) {
+	case *v1.Issuer:
+		return "Issuer"
+	case *v1.ClusterIssuer:
+		return "ClusterIssuer"
+	default:
+		return fmt.Sprintf("%T", issuer)
+	}
+}
+
+func sortedCopy(values []string) []string {
+	copied := append([]string(nil), values...)
+	slices.Sort(copied)
+	return copied
+}
+
+func appRoleTokenCacheKey(v *Vault, appRole *v1.VaultAppRole) string {
+	authPath := appRole.Path
+	if authPath == "" {
+		authPath = "approle"
+	}
+	return cacheKey(issuerCacheParts(v,
+		"approle",
+		authPath,
+		appRole.RoleId,
+		appRole.SecretRef.Name,
+		appRole.SecretRef.Key,
+	)...)
+}
+
+func clientCertTokenCacheKey(v *Vault, auth *v1.VaultClientCertificateAuth) string {
+	mountPath := auth.Path
+	if mountPath == "" {
+		mountPath = v1.DefaultVaultClientCertificateAuthMountPath
+	}
+	return cacheKey(issuerCacheParts(v,
+		"clientCertificate",
+		mountPath,
+		auth.Name,
+		auth.SecretName,
+	)...)
+}
+
+func kubernetesTokenCacheKey(v *Vault, auth *v1.VaultKubernetesAuth) string {
+	mountPath := auth.Path
+	if mountPath == "" {
+		mountPath = v1.DefaultVaultKubernetesAuthMountPath
+	}
+	// SecretRef wins over ServiceAccountRef, matching requestTokenWithKubernetesAuth.
+	if auth.SecretRef.Name != "" {
+		key := auth.SecretRef.Key
+		if key == "" {
+			key = v1.DefaultVaultTokenAuthSecretKey
+		}
+		return cacheKey(issuerCacheParts(v,
+			"kubernetes",
+			mountPath,
+			auth.Role,
+			"secret",
+			auth.SecretRef.Name,
+			key,
+		)...)
+	}
+
+	saName := ""
+	var audiences []string
+	if auth.ServiceAccountRef != nil {
+		saName = auth.ServiceAccountRef.Name
+		audiences = sortedCopy(auth.ServiceAccountRef.TokenAudiences)
+	}
+	parts := issuerCacheParts(v, "kubernetes", mountPath, auth.Role, "serviceAccount", saName)
+	parts = append(parts, audiences...)
+	return cacheKey(parts...)
+}
+
+func awsTokenCacheKey(v *Vault, auth *v1.VaultAWSAuth) string {
+	mountPath := auth.MountPath
+	if mountPath == "" {
+		mountPath = "/v1/auth/aws"
+	}
+	saName := ""
+	var audiences []string
+	if auth.ServiceAccountRef != nil {
+		saName = auth.ServiceAccountRef.Name
+		audiences = sortedCopy(auth.ServiceAccountRef.TokenAudiences)
+	}
+	parts := issuerCacheParts(v,
+		"aws",
+		mountPath,
+		auth.Role,
+		auth.Region,
+		auth.VaultHeaderValue,
+		auth.IAMRoleARN,
+		saName,
+	)
+	parts = append(parts, audiences...)
+	return cacheKey(parts...)
+}

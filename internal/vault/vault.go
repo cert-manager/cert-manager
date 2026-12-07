@@ -274,8 +274,7 @@ func (v *Vault) setToken(ctx context.Context, client Client) error {
 
 	appRole := v.issuer.GetSpec().Vault.Auth.AppRole
 	if appRole != nil {
-		// The lease is ignored until the Vault token cache stores it.
-		token, _, err := v.requestTokenWithAppRoleRef(client, appRole)
+		token, err := v.tokenWithAppRole(client, appRole)
 		if err != nil {
 			return err
 		}
@@ -286,7 +285,7 @@ func (v *Vault) setToken(ctx context.Context, client Client) error {
 
 	clientCert := v.issuer.GetSpec().Vault.Auth.ClientCertificate
 	if clientCert != nil {
-		token, _, err := v.requestTokenWithClientCertificate(client, clientCert)
+		token, err := v.tokenWithClientCertificate(client, clientCert)
 		if err != nil {
 			return err
 		}
@@ -297,7 +296,7 @@ func (v *Vault) setToken(ctx context.Context, client Client) error {
 
 	kubernetesAuth := v.issuer.GetSpec().Vault.Auth.Kubernetes
 	if kubernetesAuth != nil {
-		token, _, err := v.requestTokenWithKubernetesAuth(ctx, client, kubernetesAuth)
+		token, err := v.tokenWithKubernetesAuth(ctx, client, kubernetesAuth)
 		if err != nil {
 			return fmt.Errorf("while requesting a Vault token using the Kubernetes auth: %w", err)
 		}
@@ -307,7 +306,7 @@ func (v *Vault) setToken(ctx context.Context, client Client) error {
 
 	awsAuth := v.issuer.GetSpec().Vault.Auth.AWS
 	if awsAuth != nil {
-		token, _, err := v.requestTokenWithAWSAuth(ctx, client, awsAuth)
+		token, err := v.tokenWithAWSAuth(ctx, client, awsAuth)
 		if err != nil {
 			return fmt.Errorf("while requesting a Vault token using the AWS auth: %w", err)
 		}

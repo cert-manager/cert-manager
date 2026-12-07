@@ -217,6 +217,16 @@ const (
 	// Design: https://github.com/cert-manager/cert-manager/blob/master/design/20261007.mldsa-private-keys.md
 	// Github Issue: https://github.com/cert-manager/cert-manager/issues/8929
 	MLDSAPrivateKeys featuregate.Feature = "MLDSAPrivateKeys"
+
+	// Owner: @tlwr
+	// Alpha: v1.22
+	//
+	// VaultTokenCache reuses Vault client tokens across sign and issuer
+	// health-check logins for the same issuer. Kubernetes, AppRole,
+	// client-certificate, and AWS logins are cached for the auth lease, ending
+	// one minute early when the lease is longer than that. A token from
+	// tokenSecretRef is not cached. The gate is off by default.
+	VaultTokenCache featuregate.Feature = "VaultTokenCache"
 )
 
 func init() {
@@ -245,6 +255,7 @@ var defaultCertManagerFeatureGates = map[featuregate.Feature]featuregate.Feature
 	ACMEHTTP01IngressPathTypeExact:                   {Default: true, PreRelease: featuregate.Beta},
 	ACMEUseARI:                                       {Default: false, PreRelease: featuregate.Alpha},
 	MLDSAPrivateKeys:                                 {Default: false, PreRelease: featuregate.Alpha},
+	VaultTokenCache:                                  {Default: false, PreRelease: featuregate.Alpha},
 
 	// NB: Deprecated + removed feature gates are kept here.
 	// `featuregate.Deprecated` exists, but will cause the featuregate library
