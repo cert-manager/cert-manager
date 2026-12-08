@@ -17,15 +17,18 @@ limitations under the License.
 package pki
 
 import (
+	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/pem"
 	"math/big"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 
 	"github.com/cert-manager/cert-manager/internal/test/testutil"
+	v1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 )
 
 func TestCertificateTemplateFromCSR(t *testing.T) {
@@ -207,7 +210,7 @@ func TestCertificateTemplateValidateAndOverrideKeyUsages_UnknownExtKeyUsage(t *t
 		t.Fatalf("expected UnknownExtKeyUsage to be cleared, got %v", directCert.UnknownExtKeyUsage)
 	}
 
-	// Ensure the external-issuer admission variant permits unknown EKU OIDs while preserving them on the template.
+	// Ensure the admission variant permits unknown EKU OIDs while preserving them on the template.
 	tmpl, err := CertificateTemplateFromCSR(
 		req,
 		CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage(0, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}),
@@ -225,5 +228,37 @@ func TestCertificateTemplateValidateAndOverrideKeyUsages_UnknownExtKeyUsage(t *t
 		CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage(0, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}),
 	); err == nil {
 		t.Fatal("expected error for mismatched known extended key usage when unknown EKU OIDs are allowed, got nil")
+	}
+
+	// The certificate template built when signing a CertificateRequest (used by
+	// the CA and SelfSigned issuers) must reject unknown EKU OIDs, since these
+	// are no longer rejected at admission.
+	key, err := GenerateECPrivateKey(256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kuExtValue, err := asn1.Marshal(asn1.BitString{Bytes: []byte{0x80}, BitLength: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject: pkix.Name{CommonName: "example.com"},
+		ExtraExtensions: []pkix.Extension{
+			{Id: OIDExtensionKeyUsage, Value: kuExtValue, Critical: true},
+			{Id: OIDExtensionExtendedKeyUsage, Value: ekuExtValue},
+		},
+	}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = CertificateTemplateFromCertificateRequest(&v1.CertificateRequest{
+		Spec: v1.CertificateRequestSpec{
+			Request: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}),
+			Usages:  []v1.KeyUsage{v1.UsageDigitalSignature, v1.UsageServerAuth},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected error for unknown extended key usage OID when building a CertificateRequest template, got nil")
 	}
 }

@@ -102,7 +102,8 @@ func CertificateTemplateValidateAndOverrideKeyUsages(keyUsage x509.KeyUsage, ext
 
 // CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage returns a CertificateTemplateValidatorMutator
 // that validates known CSR key usages and overrides the certificate key usages while permitting unrecognized
-// extended key usage OIDs (used for external issuers where custom EKU OIDs are interpreted outside cert-manager).
+// extended key usage OIDs. Used at CertificateRequest admission, where the signing issuer is not known and
+// custom EKU OIDs may be interpreted by an external issuer.
 func CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage(keyUsage x509.KeyUsage, extKeyUsage []x509.ExtKeyUsage) CertificateTemplateValidatorMutator {
 	return certificateTemplateValidateAndOverrideKeyUsages(keyUsage, extKeyUsage, true)
 }

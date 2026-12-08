@@ -976,7 +976,10 @@ func TestValidateCertificateRequest_UnknownExtKeyUsage(t *testing.T) {
 		spec  cminternal.CertificateRequestSpec
 		wantE field.ErrorList
 	}{
-		"built-in cert-manager.io issuer rejects CSR with unknown extended key usage OID": {
+		// Admission can't know which issuer will sign the request, so unknown
+		// EKU OIDs are admitted here. The built-in CA and SelfSigned signers
+		// reject them when building the certificate template.
+		"built-in cert-manager.io issuer admits CSR with unknown extended key usage OID": {
 			spec: cminternal.CertificateRequestSpec{
 				Request: csrWithCustomEKU(serverAuthOID, clientAuthOID, mongoDBOID),
 				IssuerRef: cminternalmeta.IssuerReference{
@@ -986,11 +989,9 @@ func TestValidateCertificateRequest_UnknownExtKeyUsage(t *testing.T) {
 				},
 				Usages: []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth, cminternal.UsageClientAuth},
 			},
-			wantE: []*field.Error{
-				field.Invalid(fldPath.Child("request"), nil, "encoded CSR error: the UnknownExtKeyUsages [1.3.6.1.4.1.34601.2.1.1] are not permitted"),
-			},
+			wantE: []*field.Error{},
 		},
-		"empty issuerRef.group defaults to cert-manager.io and rejects CSR with unknown extended key usage OID": {
+		"empty issuerRef.group defaults to cert-manager.io and admits CSR with unknown extended key usage OID": {
 			spec: cminternal.CertificateRequestSpec{
 				Request: csrWithCustomEKU(serverAuthOID, mongoDBOID),
 				IssuerRef: cminternalmeta.IssuerReference{
@@ -999,9 +1000,7 @@ func TestValidateCertificateRequest_UnknownExtKeyUsage(t *testing.T) {
 				},
 				Usages: []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth},
 			},
-			wantE: []*field.Error{
-				field.Invalid(fldPath.Child("request"), nil, "encoded CSR error: the UnknownExtKeyUsages [1.3.6.1.4.1.34601.2.1.1] are not permitted"),
-			},
+			wantE: []*field.Error{},
 		},
 		"external issuer admits CSR with matching known usages and unknown extended key usage OID": {
 			spec: cminternal.CertificateRequestSpec{
@@ -1014,6 +1013,20 @@ func TestValidateCertificateRequest_UnknownExtKeyUsage(t *testing.T) {
 				Usages: []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth, cminternal.UsageClientAuth},
 			},
 			wantE: []*field.Error{},
+		},
+		"built-in issuer still rejects mismatched known extended key usage when unknown OID is present": {
+			spec: cminternal.CertificateRequestSpec{
+				Request: csrWithCustomEKU(serverAuthOID, clientAuthOID, mongoDBOID),
+				IssuerRef: cminternalmeta.IssuerReference{
+					Name:  "ca-issuer",
+					Kind:  "Issuer",
+					Group: certmanager.GroupName,
+				},
+				Usages: []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth},
+			},
+			wantE: []*field.Error{
+				field.Invalid(fldPath.Child("request"), nil, "encoded CSR error: the ExtKeyUsages [ 'server auth', 'client auth' ] do not match the expected ExtKeyUsages [ 'server auth' ]"),
+			},
 		},
 		"external issuer still rejects mismatched known extended key usage when unknown OID is present": {
 			spec: cminternal.CertificateRequestSpec{

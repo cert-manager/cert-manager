@@ -132,18 +132,15 @@ func validateCertificateRequestSpecRequest(crSpec *cmapi.CertificateRequestSpec,
 		return el
 	}
 
-	// Built-in cert-manager signers reject unknown EKU OIDs, while external
-	// issuers (non-cert-manager.io groups) may interpret custom EKU OIDs that
+	// Admission cannot know which issuer will actually sign the request, so
+	// unrecognized EKU OIDs are not rejected here: the built-in CA and
+	// SelfSigned signers reject them when building the certificate template,
+	// while external issuers and Vault/ACME may interpret OIDs that
 	// spec.usages cannot express.
-	keyUsageMutator := pki.CertificateTemplateValidateAndOverrideKeyUsages(keyUsage, extKeyUsage)
-	if crSpec.IssuerRef.Group != "" && crSpec.IssuerRef.Group != certmanager.GroupName {
-		keyUsageMutator = pki.CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage(keyUsage, extKeyUsage)
-	}
-
 	_, err = pki.CertificateTemplateFromCSR(
 		csr,
 		pki.CertificateTemplateValidateAndOverrideBasicConstraints(crSpec.IsCA, nil),
-		keyUsageMutator,
+		pki.CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage(keyUsage, extKeyUsage),
 	)
 	if err != nil {
 		// truncate the request to avoid creating a ridiculously long error message with the whole CSR in it
