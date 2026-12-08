@@ -267,8 +267,7 @@ func isRetryableError(err error) bool {
 			return false
 		}
 	}
-	var acmeErr *acmeapi.Error
-	if errors.As(err, &acmeErr) {
+	if acmeErr, ok := errors.AsType[*acmeapi.Error](err); ok {
 		if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
 			return false
 		}
