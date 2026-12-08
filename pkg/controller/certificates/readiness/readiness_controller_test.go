@@ -1726,6 +1726,17 @@ func TestScheduleRecheckAtExpiry(t *testing.T) {
 // renewBefore-based time is not calculated, so the Certificate gets no
 // WindowError condition.
 func TestProcessItemARIWindowErrorKeepsARITime(t *testing.T) {
+	for name, hasStoredTime := range map[string]bool{
+		"no stored renewal time, so the calculated ARI time is used":       false,
+		"stored renewal time inside the suggested window, so it is reused": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			testProcessItemARIWindowError(t, hasStoredTime)
+		})
+	}
+}
+
+func testProcessItemARIWindowError(t *testing.T, hasStoredTime bool) {
 	now := time.Now().UTC().Truncate(time.Second)
 	metaNow := metav1.NewTime(now)
 	metaHourAgo := metav1.NewTime(now.Add(-time.Hour))
@@ -1739,6 +1750,13 @@ func TestProcessItemARIWindowErrorKeepsARITime(t *testing.T) {
 	// alongside the window error.
 	ariPickedTime := metav1.NewTime(now.Add(36 * time.Hour))
 	windowErr := errors.New(`windowDuration must be a positive duration in window with cron "* * * * *"`)
+	// The renewal time expected in status after the reconcile.
+	wantRenewalTime := ariPickedTime
+	var storedTime *metav1.Time
+	if hasStoredTime {
+		wantRenewalTime = metav1.NewTime(now.Add(30 * time.Hour))
+		storedTime = &wantRenewalTime
+	}
 
 	crt := &cmapi.Certificate{
 		Namespace: "testns",
@@ -1760,8 +1778,9 @@ func TestProcessItemARIWindowErrorKeepsARITime(t *testing.T) {
 				Message:            "ready message",
 				LastTransitionTime: &metaHourAgo,
 			}},
-			NotBefore: &metav1.Time{Time: leaf.NotBefore},
-			NotAfter:  &metav1.Time{Time: leaf.NotAfter},
+			NotBefore:   &metav1.Time{Time: leaf.NotBefore},
+			NotAfter:    &metav1.Time{Time: leaf.NotAfter},
+			RenewalTime: storedTime,
 			ACME: &cmapi.CertificateACMEStatus{
 				ARI: &cmapi.CertificateACMEARIStatus{
 					CertID:      leafCertID,
@@ -1834,7 +1853,7 @@ func TestProcessItemARIWindowErrorKeepsARITime(t *testing.T) {
 	}
 
 	expCrt := crt.DeepCopy()
-	expCrt.Status.RenewalTime = &ariPickedTime
+	expCrt.Status.RenewalTime = &wantRenewalTime
 	expCrt.Status.ACME = &cmapi.CertificateACMEStatus{
 		ARI: &cmapi.CertificateACMEARIStatus{
 			CertID:         leafCertID,
