@@ -35,8 +35,10 @@ import (
 	"github.com/stretchr/testify/require"
 	authv1 "k8s.io/api/authentication/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	clientcorev1 "k8s.io/client-go/listers/core/v1"
 	"k8s.io/utils/clock"
 	fakeclock "k8s.io/utils/clock/testing"
 
@@ -398,9 +400,12 @@ func TestTokenCacheIgnoresTokenSecretRef(t *testing.T) {
 	require.Zero(t, logins.Load())
 }
 
-func TestTokenCacheKeepsTokenWhenSecretIDRotates(t *testing.T) {
+func TestTokenCacheRelogsWhenCredentialSecretChanges(t *testing.T) {
 	useTokenCache(t, newTestClock())
-	secret := &corev1.Secret{Data: map[string][]byte{"secret-id": []byte("original")}}
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{ResourceVersion: "1"},
+		Data:       map[string][]byte{"secret-id": []byte("original")},
+	}
 	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), secret)
 
 	var logins atomic.Int64
@@ -413,8 +418,45 @@ func TestTokenCacheKeepsTokenWhenSecretIDRotates(t *testing.T) {
 	}
 
 	require.Equal(t, "token-1", signIn())
+	// The apiserver bumps resourceVersion when the Secret data changes.
+	secret.ResourceVersion = "2"
 	secret.Data["secret-id"] = []byte("rotated")
-	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-2", signIn())
+	require.Equal(t, int64(2), logins.Load())
+}
+
+func TestTokenCacheDoesNotUseTokenWhenCredentialSecretIsGone(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{ResourceVersion: "1"},
+		Data:       map[string][]byte{"secret-id": []byte("original")},
+	}
+	var getErr error
+	v := &Vault{
+		namespace: "test-namespace",
+		issuer:    newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"),
+		secretsLister: listers.FakeSecretListerFrom(listers.NewFakeSecretLister(), func(f *listers.FakeSecretLister) {
+			f.SecretsFn = func(string) clientcorev1.SecretNamespaceLister {
+				return &listers.FakeSecretNamespaceLister{
+					GetFn: func(string) (*corev1.Secret, error) {
+						if getErr != nil {
+							return nil, getErr
+						}
+						return secret, nil
+					},
+				}
+			}
+		}),
+	}
+
+	var logins atomic.Int64
+	client := &scriptedClient{logins: &logins, next: numberedTokens(3600)}
+	require.NoError(t, v.setToken(t.Context(), client))
+	require.Equal(t, "token-1", client.Token())
+
+	getErr = apierrors.NewNotFound(corev1.Resource("secrets"), "approle")
+	err := v.setToken(t.Context(), &scriptedClient{logins: &logins, next: numberedTokens(3600)})
+	require.True(t, apierrors.IsNotFound(err))
 	require.Equal(t, int64(1), logins.Load())
 }
 
@@ -491,13 +533,16 @@ func TestTokenCacheKubernetesAuthReusesVaultToken(t *testing.T) {
 }
 
 func TestTokenCacheKey(t *testing.T) {
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{ResourceVersion: "1"}}
 	base := newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/a")
-	baseVault := &Vault{issuer: base}
-	baseKey := appRoleTokenCacheKey(baseVault, base.Spec.Vault.Auth.AppRole)
+	baseVault := appRoleVault(base, secret)
+	baseKey, err := baseVault.appRoleTokenCacheKey(base.Spec.Vault.Auth.AppRole)
+	require.NoError(t, err)
 
 	t.Run("empty approle path matches the default", func(t *testing.T) {
 		other := newAppRoleIssuer("issuer", "ns", "uid", "approle", "pki/sign/b")
-		got := appRoleTokenCacheKey(&Vault{issuer: other}, other.Spec.Vault.Auth.AppRole)
+		got, err := appRoleVault(other, secret).appRoleTokenCacheKey(other.Spec.Vault.Auth.AppRole)
+		require.NoError(t, err)
 		require.Equal(t, baseKey, got)
 	})
 
@@ -524,16 +569,26 @@ func TestTokenCacheKey(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				iss := base.DeepCopy()
 				tc.mutate(iss)
-				got := appRoleTokenCacheKey(&Vault{issuer: iss}, iss.Spec.Vault.Auth.AppRole)
+				got, err := appRoleVault(iss, secret).appRoleTokenCacheKey(iss.Spec.Vault.Auth.AppRole)
+				require.NoError(t, err)
 				require.NotEqual(t, baseKey, got)
 			})
 		}
 	})
 
+	t.Run("secret resource version changes the key", func(t *testing.T) {
+		rotated := secret.DeepCopy()
+		rotated.ResourceVersion = "2"
+		got, err := appRoleVault(base, rotated).appRoleTokenCacheKey(base.Spec.Vault.Auth.AppRole)
+		require.NoError(t, err)
+		require.NotEqual(t, baseKey, got)
+	})
+
 	t.Run("issuer and clusterissuer do not share", func(t *testing.T) {
 		cluster := gen.ClusterIssuer("issuer", gen.SetIssuerVault(*base.Spec.Vault.DeepCopy()))
 		cluster.UID = base.UID
-		got := appRoleTokenCacheKey(&Vault{issuer: cluster}, cluster.Spec.Vault.Auth.AppRole)
+		got, err := appRoleVault(cluster, secret).appRoleTokenCacheKey(cluster.Spec.Vault.Auth.AppRole)
+		require.NoError(t, err)
 		require.NotEqual(t, baseKey, got)
 	})
 
@@ -541,50 +596,89 @@ func TestTokenCacheKey(t *testing.T) {
 		iss := gen.Issuer("issuer", gen.SetIssuerVault(cmapiv1.VaultIssuer{Server: "https://vault.example.com"}))
 		iss.Namespace = "ns"
 		iss.UID = "uid"
-		v := &Vault{issuer: iss}
-		empty := clientCertTokenCacheKey(v, &cmapiv1.VaultClientCertificateAuth{})
-		explicit := clientCertTokenCacheKey(v, &cmapiv1.VaultClientCertificateAuth{
+		v := appRoleVault(iss, secret)
+		empty, err := v.clientCertTokenCacheKey(&cmapiv1.VaultClientCertificateAuth{})
+		require.NoError(t, err)
+		explicit, err := v.clientCertTokenCacheKey(&cmapiv1.VaultClientCertificateAuth{
 			Path: cmapiv1.DefaultVaultClientCertificateAuthMountPath,
 		})
+		require.NoError(t, err)
 		require.Equal(t, empty, explicit)
-		renamed := clientCertTokenCacheKey(v, &cmapiv1.VaultClientCertificateAuth{SecretName: "tls"})
+		renamed, err := v.clientCertTokenCacheKey(&cmapiv1.VaultClientCertificateAuth{SecretName: "tls"})
+		require.NoError(t, err)
 		require.NotEqual(t, empty, renamed)
+
+		rotated := secret.DeepCopy()
+		rotated.ResourceVersion = "2"
+		renamedAgain, err := appRoleVault(iss, rotated).clientCertTokenCacheKey(&cmapiv1.VaultClientCertificateAuth{SecretName: "tls"})
+		require.NoError(t, err)
+		require.NotEqual(t, renamed, renamedAgain)
+
+		// With no secretName, the login certificate is the issuer TLS material.
+		iss.Spec.Vault.ClientCertSecretRef = &cmmeta.SecretKeySelector{
+			LocalObjectReference: cmmeta.LocalObjectReference{Name: "mtls"},
+		}
+		iss.Spec.Vault.ClientKeySecretRef = &cmmeta.SecretKeySelector{
+			LocalObjectReference: cmmeta.LocalObjectReference{Name: "mtls"},
+		}
+		fromTLS, err := v.clientCertTokenCacheKey(&cmapiv1.VaultClientCertificateAuth{})
+		require.NoError(t, err)
+		require.NotEqual(t, empty, fromTLS)
+		fromTLSRotated, err := appRoleVault(iss, rotated).clientCertTokenCacheKey(&cmapiv1.VaultClientCertificateAuth{})
+		require.NoError(t, err)
+		require.NotEqual(t, fromTLS, fromTLSRotated)
 	})
 
 	t.Run("kubernetes defaults audiences and secret key", func(t *testing.T) {
 		iss := gen.Issuer("issuer", gen.SetIssuerVault(cmapiv1.VaultIssuer{Server: "https://vault.example.com"}))
 		iss.Namespace = "ns"
 		iss.UID = "uid"
-		v := &Vault{issuer: iss}
+		v := appRoleVault(iss, secret)
 
-		emptyMount := kubernetesTokenCacheKey(v, &cmapiv1.VaultKubernetesAuth{Role: "r"})
-		explicitMount := kubernetesTokenCacheKey(v, &cmapiv1.VaultKubernetesAuth{
+		emptyMount, err := v.kubernetesTokenCacheKey(&cmapiv1.VaultKubernetesAuth{Role: "r"})
+		require.NoError(t, err)
+		explicitMount, err := v.kubernetesTokenCacheKey(&cmapiv1.VaultKubernetesAuth{
 			Role: "r",
 			Path: cmapiv1.DefaultVaultKubernetesAuthMountPath,
 		})
+		require.NoError(t, err)
 		require.Equal(t, emptyMount, explicitMount)
 
-		secretDefault := kubernetesTokenCacheKey(v, &cmapiv1.VaultKubernetesAuth{
+		secretDefault, err := v.kubernetesTokenCacheKey(&cmapiv1.VaultKubernetesAuth{
 			Role:      "r",
 			SecretRef: cmmeta.SecretKeySelector{LocalObjectReference: cmmeta.LocalObjectReference{Name: "sa"}},
 		})
-		secretExplicit := kubernetesTokenCacheKey(v, &cmapiv1.VaultKubernetesAuth{
+		require.NoError(t, err)
+		secretExplicit, err := v.kubernetesTokenCacheKey(&cmapiv1.VaultKubernetesAuth{
 			Role: "r",
 			SecretRef: cmmeta.SecretKeySelector{
 				LocalObjectReference: cmmeta.LocalObjectReference{Name: "sa"},
 				Key:                  cmapiv1.DefaultVaultTokenAuthSecretKey,
 			},
 		})
+		require.NoError(t, err)
 		require.Equal(t, secretDefault, secretExplicit)
 
+		rotated := secret.DeepCopy()
+		rotated.ResourceVersion = "2"
+		secretRotated, err := appRoleVault(iss, rotated).kubernetesTokenCacheKey(&cmapiv1.VaultKubernetesAuth{
+			Role:      "r",
+			SecretRef: cmmeta.SecretKeySelector{LocalObjectReference: cmmeta.LocalObjectReference{Name: "sa"}},
+		})
+		require.NoError(t, err)
+		require.NotEqual(t, secretDefault, secretRotated)
+
 		audiences := func(values ...string) string {
-			return kubernetesTokenCacheKey(v, &cmapiv1.VaultKubernetesAuth{
+			t.Helper()
+			key, err := v.kubernetesTokenCacheKey(&cmapiv1.VaultKubernetesAuth{
 				Role: "r",
 				ServiceAccountRef: &cmapiv1.ServiceAccountRef{
 					Name:           "signer",
 					TokenAudiences: values,
 				},
 			})
+			require.NoError(t, err)
+			return key
 		}
 		require.Equal(t, audiences("b", "a"), audiences("a", "b"))
 		require.NotEqual(t, audiences("a"), audiences("b"))

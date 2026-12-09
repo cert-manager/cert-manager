@@ -32,6 +32,7 @@ import (
 	"k8s.io/utils/clock"
 
 	v1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
+	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
 )
 
 // vaultTokenCacheSlack is how long before the Vault auth lease the cached
@@ -121,19 +122,31 @@ func (v *Vault) cachedToken(key string, login func() (string, time.Duration, err
 }
 
 func (v *Vault) tokenWithAppRole(client Client, appRole *v1.VaultAppRole) (string, error) {
-	return v.cachedToken(appRoleTokenCacheKey(v, appRole), func() (string, time.Duration, error) {
+	key, err := v.appRoleTokenCacheKey(appRole)
+	if err != nil {
+		return "", err
+	}
+	return v.cachedToken(key, func() (string, time.Duration, error) {
 		return v.requestTokenWithAppRoleRef(client, appRole)
 	})
 }
 
 func (v *Vault) tokenWithClientCertificate(client Client, auth *v1.VaultClientCertificateAuth) (string, error) {
-	return v.cachedToken(clientCertTokenCacheKey(v, auth), func() (string, time.Duration, error) {
+	key, err := v.clientCertTokenCacheKey(auth)
+	if err != nil {
+		return "", err
+	}
+	return v.cachedToken(key, func() (string, time.Duration, error) {
 		return v.requestTokenWithClientCertificate(client, auth)
 	})
 }
 
 func (v *Vault) tokenWithKubernetesAuth(ctx context.Context, client Client, auth *v1.VaultKubernetesAuth) (string, error) {
-	return v.cachedToken(kubernetesTokenCacheKey(v, auth), func() (string, time.Duration, error) {
+	key, err := v.kubernetesTokenCacheKey(auth)
+	if err != nil {
+		return "", err
+	}
+	return v.cachedToken(key, func() (string, time.Duration, error) {
 		return v.requestTokenWithKubernetesAuth(ctx, client, auth)
 	})
 }
@@ -179,13 +192,25 @@ func (v *Vault) activeTokenCacheKey() (string, bool) {
 		return "", false
 	}
 	if auth.AppRole != nil {
-		return appRoleTokenCacheKey(v, auth.AppRole), true
+		key, err := v.appRoleTokenCacheKey(auth.AppRole)
+		if err != nil {
+			return "", false
+		}
+		return key, true
 	}
 	if auth.ClientCertificate != nil {
-		return clientCertTokenCacheKey(v, auth.ClientCertificate), true
+		key, err := v.clientCertTokenCacheKey(auth.ClientCertificate)
+		if err != nil {
+			return "", false
+		}
+		return key, true
 	}
 	if auth.Kubernetes != nil {
-		return kubernetesTokenCacheKey(v, auth.Kubernetes), true
+		key, err := v.kubernetesTokenCacheKey(auth.Kubernetes)
+		if err != nil {
+			return "", false
+		}
+		return key, true
 	}
 	if auth.AWS != nil {
 		return awsTokenCacheKey(v, auth.AWS), true
@@ -207,8 +232,9 @@ func (c *tokenCache) get(key string) (string, bool) {
 
 // cacheKey joins parts with a NUL delimiter. Fields are fixed-position, and
 // audience lists are sorted and placed at the end, so two auth configs only
-// share an entry when every field matches. Secret values are not part of the
-// key: a secret id or JWT is named by its Secret, not copied in.
+// share an entry when every field matches. Secret bytes are not copied into
+// the key. The resourceVersion of a Secret the login reads is included, so
+// rotating or deleting that Secret takes effect on the next sign.
 func cacheKey(parts ...string) string {
 	var b strings.Builder
 	for i, part := range parts {
@@ -250,7 +276,32 @@ func sortedCopy(values []string) []string {
 	return copied
 }
 
-func appRoleTokenCacheKey(v *Vault, appRole *v1.VaultAppRole) string {
+// secretResourceVersion reads the Secret from the lister. A missing Secret
+// returns that error so the caller does not reuse a cached token.
+func (v *Vault) secretResourceVersion(name string) (string, error) {
+	secret, err := v.secretsLister.Secrets(v.namespace).Get(name)
+	if err != nil {
+		return "", err
+	}
+	return secret.GetResourceVersion(), nil
+}
+
+func (v *Vault) appendSecretVersion(parts []string, ref *cmmeta.SecretKeySelector) ([]string, error) {
+	if ref == nil || ref.Name == "" {
+		return append(parts, "", "", ""), nil
+	}
+	version, err := v.secretResourceVersion(ref.Name)
+	if err != nil {
+		return nil, err
+	}
+	return append(parts, ref.Name, ref.Key, version), nil
+}
+
+func (v *Vault) appRoleTokenCacheKey(appRole *v1.VaultAppRole) (string, error) {
+	version, err := v.secretResourceVersion(appRole.SecretRef.Name)
+	if err != nil {
+		return "", err
+	}
 	authPath := appRole.Path
 	if authPath == "" {
 		authPath = "approle"
@@ -261,29 +312,54 @@ func appRoleTokenCacheKey(v *Vault, appRole *v1.VaultAppRole) string {
 		appRole.RoleId,
 		appRole.SecretRef.Name,
 		appRole.SecretRef.Key,
-	)...)
+		version,
+	)...), nil
 }
 
-func clientCertTokenCacheKey(v *Vault, auth *v1.VaultClientCertificateAuth) string {
+func (v *Vault) clientCertTokenCacheKey(auth *v1.VaultClientCertificateAuth) (string, error) {
 	mountPath := auth.Path
 	if mountPath == "" {
 		mountPath = v1.DefaultVaultClientCertificateAuthMountPath
 	}
-	return cacheKey(issuerCacheParts(v,
+	parts := issuerCacheParts(v,
 		"clientCertificate",
 		mountPath,
 		auth.Name,
 		auth.SecretName,
-	)...)
+	)
+	// secretName is the login certificate. When it is empty, the login uses
+	// the client certificate already loaded from the issuer TLS secrets.
+	if auth.SecretName != "" {
+		version, err := v.secretResourceVersion(auth.SecretName)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, version)
+		return cacheKey(parts...), nil
+	}
+	var err error
+	parts, err = v.appendSecretVersion(parts, v.issuer.GetSpec().Vault.ClientCertSecretRef)
+	if err != nil {
+		return "", err
+	}
+	parts, err = v.appendSecretVersion(parts, v.issuer.GetSpec().Vault.ClientKeySecretRef)
+	if err != nil {
+		return "", err
+	}
+	return cacheKey(parts...), nil
 }
 
-func kubernetesTokenCacheKey(v *Vault, auth *v1.VaultKubernetesAuth) string {
+func (v *Vault) kubernetesTokenCacheKey(auth *v1.VaultKubernetesAuth) (string, error) {
 	mountPath := auth.Path
 	if mountPath == "" {
 		mountPath = v1.DefaultVaultKubernetesAuthMountPath
 	}
 	// SecretRef wins over ServiceAccountRef, matching requestTokenWithKubernetesAuth.
 	if auth.SecretRef.Name != "" {
+		version, err := v.secretResourceVersion(auth.SecretRef.Name)
+		if err != nil {
+			return "", err
+		}
 		key := auth.SecretRef.Key
 		if key == "" {
 			key = v1.DefaultVaultTokenAuthSecretKey
@@ -295,7 +371,8 @@ func kubernetesTokenCacheKey(v *Vault, auth *v1.VaultKubernetesAuth) string {
 			"secret",
 			auth.SecretRef.Name,
 			key,
-		)...)
+			version,
+		)...), nil
 	}
 
 	saName := ""
@@ -306,7 +383,7 @@ func kubernetesTokenCacheKey(v *Vault, auth *v1.VaultKubernetesAuth) string {
 	}
 	parts := issuerCacheParts(v, "kubernetes", mountPath, auth.Role, "serviceAccount", saName)
 	parts = append(parts, audiences...)
-	return cacheKey(parts...)
+	return cacheKey(parts...), nil
 }
 
 func awsTokenCacheKey(v *Vault, auth *v1.VaultAWSAuth) string {
