@@ -175,6 +175,7 @@ type generateCSROptions struct {
 	EncodeNameConstraints           bool
 	EncodeOtherNames                bool
 	UseLiteralSubject               bool
+	PublicKey                       crypto.PublicKey
 }
 
 type GenerateCSROption func(*generateCSROptions)
@@ -203,6 +204,24 @@ func WithOtherNames(enabled bool) GenerateCSROption {
 func WithUseLiteralSubject(useLiteralSubject bool) GenerateCSROption {
 	return func(o *generateCSROptions) {
 		o.UseLiteralSubject = useLiteralSubject
+	}
+}
+
+// WithPublicKey supplies the public key of the key pair that will sign the
+// CSR, so that the signature algorithm can be chosen to suit it.
+//
+// It only makes a difference where the Certificate leaves both
+// spec.signatureAlgorithm and spec.privateKey.size unset, and the key is not
+// on the curve the current default would have produced. That happens when the
+// key predates a change to the default and is being reused rather than
+// rotated. Without it, such a CSR would be signed with the hash paired with
+// the current default instead of the hash paired with the key's own curve.
+//
+// Callers that do not yet have a key can omit this; the implicit default is
+// used instead.
+func WithPublicKey(pub crypto.PublicKey) GenerateCSROption {
+	return func(o *generateCSROptions) {
+		o.PublicKey = pub
 	}
 }
 
@@ -292,7 +311,7 @@ func GenerateCSR(crt *v1.Certificate, optFuncs ...GenerateCSROption) (*x509.Cert
 		return nil, fmt.Errorf("at least one of commonName (from the commonName field or from a literalSubject), dnsNames, emailSANs, ipAddresses, otherNames, or uriSANs must be set")
 	}
 
-	pubKeyAlgo, sigAlgo, err := SignatureAlgorithm(crt)
+	pubKeyAlgo, sigAlgo, err := SignatureAlgorithmForKey(crt, opts.PublicKey)
 	if err != nil {
 		return nil, err
 	}
@@ -580,9 +599,21 @@ var sigAlgorithms = map[v1.SignatureAlgorithm]x509.SignatureAlgorithm{
 }
 
 // SignatureAlgorithm will determine the appropriate signature algorithm for
-// the given certificate.
+// the given certificate, based on its spec alone.
+//
+// Prefer SignatureAlgorithmForKey where the key that will sign is already
+// known; see WithPublicKey.
+//
 // Adapted from https://github.com/cloudflare/cfssl/blob/master/csr/csr.go#L102
 func SignatureAlgorithm(crt *v1.Certificate) (x509.PublicKeyAlgorithm, x509.SignatureAlgorithm, error) {
+	return SignatureAlgorithmForKey(crt, nil)
+}
+
+// SignatureAlgorithmForKey will determine the appropriate signature algorithm
+// for the given certificate, preferring something suited to pub where the spec
+// leaves the choice to an implicit default. pub may be nil, in which case only
+// the spec is consulted.
+func SignatureAlgorithmForKey(crt *v1.Certificate, pub crypto.PublicKey) (x509.PublicKeyAlgorithm, x509.SignatureAlgorithm, error) {
 	var pubKeyAlgo x509.PublicKeyAlgorithm
 	var specAlgorithm v1.PrivateKeyAlgorithm
 	var specKeySize int
@@ -626,15 +657,29 @@ func SignatureAlgorithm(crt *v1.Certificate) (x509.PublicKeyAlgorithm, x509.Sign
 			sigAlgoArg = specKeySize
 		}
 	case x509.ECDSA:
-		switch specKeySize {
-		case 521:
+		keySize := specKeySize
+		if keySize == 0 {
+			// spec.privateKey.size is unset, so the implicit default applies.
+			// Where the signing key is known, follow its curve instead: a key
+			// generated under a previous default still matches such a spec
+			// and is reused as-is when rotationPolicy is Never, and pairing
+			// its curve with the hash for the current default would produce a
+			// mismatched signature algorithm.
+			keySize = DefaultECDSAKeySize
+			if ecdsaPub, ok := pub.(*ecdsa.PublicKey); ok {
+				keySize = ecdsaPub.Curve.Params().BitSize
+			}
+		}
+
+		switch keySize {
+		case ECCurve521:
 			sigAlgoArg = elliptic.P521()
-		case 384:
+		case ECCurve384:
 			sigAlgoArg = elliptic.P384()
-		case 256, 0:
+		case ECCurve256:
 			sigAlgoArg = elliptic.P256()
 		default:
-			return x509.UnknownPublicKeyAlgorithm, x509.UnknownSignatureAlgorithm, fmt.Errorf("unsupported ecdsa keysize specified: %d", crt.Spec.PrivateKey.Size)
+			return x509.UnknownPublicKeyAlgorithm, x509.UnknownSignatureAlgorithm, fmt.Errorf("unsupported ecdsa keysize specified: %d", keySize)
 		}
 	case x509.MLDSA:
 		params, err := MLDSAParametersForSize(specKeySize)

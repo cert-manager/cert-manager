@@ -98,6 +98,30 @@ func TestPrivateKeyMatchesSpec(t *testing.T) {
 			expectedSize: pki.ECCurve521,
 			violations:   []string{"spec.privateKey.size"},
 		},
+		"should match a P-384 key, the current default, if ECDSA keySize is not set": {
+			key:          mustGenerateECDSA(t, pki.ECCurve384),
+			expectedAlgo: cmapi.ECDSAKeyAlgorithm,
+		},
+		// Raising the default must not invalidate keys already stored in the
+		// cluster; see previousDefaultECDSAKeySizes.
+		"should match a P-256 key, a previous default, if ECDSA keySize is not set": {
+			key:          mustGenerateECDSA(t, pki.ECCurve256),
+			expectedAlgo: cmapi.ECDSAKeyAlgorithm,
+		},
+		// Only the defaults are tolerated, not any curve at all.
+		"should not match a P-521 key, never a default, if ECDSA keySize is not set": {
+			key:          mustGenerateECDSA(t, pki.ECCurve521),
+			expectedAlgo: cmapi.ECDSAKeyAlgorithm,
+			violations:   []string{"spec.privateKey.size"},
+		},
+		// A pinned size is still matched exactly, so it remains the way to
+		// move a Certificate onto a particular curve.
+		"should not match a P-384 key if ECDSA keySize is pinned to 256": {
+			key:          mustGenerateECDSA(t, pki.ECCurve384),
+			expectedAlgo: cmapi.ECDSAKeyAlgorithm,
+			expectedSize: pki.ECCurve256,
+			violations:   []string{"spec.privateKey.size"},
+		},
 		"should not match if keyAlgorithm is incorrect": {
 			key:          mustGenerateECDSA(t, pki.ECCurve256),
 			expectedAlgo: cmapi.RSAKeyAlgorithm,

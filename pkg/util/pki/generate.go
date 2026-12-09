@@ -47,6 +47,28 @@ const (
 	// ECCurve521 represents a secp521r1 / NIST P-521 ECDSA key.
 	ECCurve521 = 521
 
+	// DefaultECDSAKeySize is the curve used for ECDSA keys when
+	// spec.privateKey.size is not set. It is the only place that default is
+	// defined: key generation, key matching and CSR signature algorithm
+	// selection all read it.
+	//
+	// P-384 is the ECDSA curve of the NSA's Commercial National Security
+	// Algorithm Suite 1.0, which admits no smaller curve. The CNSA 1.0
+	// profiles for the artefacts cert-manager produces are RFC 8603, for X.509
+	// certificates and CRLs, and RFC 9151, for TLS; both require ECDSA on
+	// P-384 with SHA-384.
+	//
+	// CNSA 2.0 does not name ECDSA at all. Its replacement for ECDSA
+	// signatures is ML-DSA, which cert-manager offers behind the
+	// MLDSAPrivateKeys feature gate. This default is therefore an interim
+	// step within ECC rather than a post-quantum one: do not read it as
+	// following CNSA 2.0, and do not lower it without revisiting CNSA 1.0.
+	// Users who need P-256 can request it explicitly via spec.privateKey.size.
+	//
+	// When changing this value, add the old one to
+	// previousDefaultECDSAKeySizes.
+	DefaultECDSAKeySize = ECCurve384
+
 	// MLDSA44 represents an ML-DSA-44 key.
 	MLDSA44 = 44
 	// MLDSA65 represents an ML-DSA-65 key.
@@ -54,6 +76,24 @@ const (
 	// MLDSA87 represents an ML-DSA-87 key.
 	MLDSA87 = 87
 )
+
+// previousDefaultECDSAKeySizes lists earlier values of DefaultECDSAKeySize.
+//
+// A Certificate that leaves spec.privateKey.size unset does not record which
+// default its stored key was generated under. A key on one of these curves is
+// therefore still treated as matching such a spec, so that upgrading
+// cert-manager does not by itself re-key Certificates (rotationPolicy Always)
+// or block their renewal (rotationPolicy Never). New keys are always generated
+// with DefaultECDSAKeySize, so with rotationPolicy Always a Certificate moves
+// to the current default at its next issuance.
+//
+// Without this, raising the default would mark every affected Certificate in
+// the cluster as mismatching its spec the moment the new controller rolled
+// out, which both the trigger and readiness policy chains act on: they would
+// all be re-issued at once, however much life their certificates had left.
+//
+// Pin spec.privateKey.size to opt out of the default, in either direction.
+var previousDefaultECDSAKeySizes = []int{ECCurve256}
 
 // GeneratePrivateKeyForCertificate will generate a private key suitable for
 // the provided cert-manager Certificate resource, taking into account the
@@ -74,7 +114,7 @@ func GeneratePrivateKeyForCertificate(crt *v1.Certificate) (crypto.Signer, error
 
 		return GenerateRSAPrivateKey(keySize)
 	case v1.ECDSAKeyAlgorithm:
-		keySize := ECCurve256
+		keySize := DefaultECDSAKeySize
 
 		if crt.Spec.PrivateKey.Size > 0 {
 			keySize = crt.Spec.PrivateKey.Size

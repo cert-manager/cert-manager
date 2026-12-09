@@ -762,9 +762,22 @@ func Test_SecretPrivateKeyMismatchesSpec(t *testing.T) {
 		}
 		return pkData
 	}
+	ecdsaPEMPrivateKey := func(t *testing.T, keySize int) []byte {
+		pk, err := pki.GenerateECPrivateKey(keySize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkData, err := pki.EncodePKCS8PrivateKey(pk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pkData
+	}
 	rsaKey := testcrypto.MustCreatePEMPrivateKey(t)
 	mldsa44Key := mldsaPEMPrivateKey(t, mldsa.MLDSA44())
 	mldsa65Key := mldsaPEMPrivateKey(t, mldsa.MLDSA65())
+	ecdsaP256Key := ecdsaPEMPrivateKey(t, pki.ECCurve256)
+	ecdsaP384Key := ecdsaPEMPrivateKey(t, pki.ECCurve384)
 
 	tests := map[string]struct {
 		key        []byte
@@ -808,6 +821,33 @@ func Test_SecretPrivateKeyMismatchesSpec(t *testing.T) {
 		"do nothing if an ML-DSA-44 key is stored and size is unset": {
 			key:        mldsa44Key,
 			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.MLDSAKeyAlgorithm},
+		},
+		"do nothing if a P-384 key is stored and ECDSA size is unset": {
+			key:        ecdsaP384Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm},
+		},
+		// This function is in both the trigger and the readiness policy
+		// chains, so were a P-256 key to be reported as mismatching here,
+		// raising the implicit default for ECDSA would re-issue every
+		// affected Certificate in the cluster as soon as the new controller
+		// rolled out, and mark them all not Ready in the meantime. See
+		// previousDefaultECDSAKeySizes in pkg/util/pki.
+		"do nothing if a P-256 key, a previous default, is stored and ECDSA size is unset": {
+			key:        ecdsaP256Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm},
+		},
+		"do nothing if a P-256 key is stored and ECDSA size is pinned to 256": {
+			key:        ecdsaP256Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm, Size: 256},
+		},
+		// Pinning a size is how a user moves an existing Certificate onto a
+		// particular curve, so it must still trigger issuance.
+		"trigger issuance when a P-256 key is stored and ECDSA size is pinned to 384": {
+			key:        ecdsaP256Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm, Size: 384},
+			reason:     SecretMismatch,
+			message:    "Existing private key is not up to date for spec: [spec.privateKey.size]",
+			reissue:    true,
 		},
 	}
 	for name, test := range tests {
