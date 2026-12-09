@@ -225,9 +225,10 @@ const (
 	// health-check logins for the same issuer. Kubernetes, AppRole,
 	// client-certificate, and AWS logins are cached for the auth lease, ending
 	// one minute early when the lease is longer than that. A token from
-	// tokenSecretRef is not cached. Rotating or deleting a Secret the login
-	// reads takes effect on the next sign. A Vault 403 during sign drops that
-	// entry and the sign is tried once more. The gate is off by default.
+	// tokenSecretRef is not cached. A token with auth.num_uses above zero is
+	// not cached. Rotating or deleting a Secret the login reads takes effect
+	// on the next sign. A Vault 403 during sign drops that entry and the sign
+	// is tried once more. The gate is off by default.
 	VaultTokenCache featuregate.Feature = "VaultTokenCache"
 )
 

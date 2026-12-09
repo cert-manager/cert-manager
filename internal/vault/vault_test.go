@@ -1116,8 +1116,8 @@ func TestRequestTokenWithAWSAuthAmbientCredentialsGate(t *testing.T) {
 		canUseAmbientCredentials: false,
 	}
 
-	// The fake client errors on any Write call; the gate must fire before the
-	// login request is ever sent, so a Write error would indicate the gate was
+	// The fake client errors on any RawRequest; the gate must fire before the
+	// login request is ever sent, so that error would indicate the gate was
 	// bypassed.
 	_, _, err := v.requestTokenWithAWSAuth(t.Context(), &vaultfake.FakeClient{T: t}, awsIssuer.GetSpec().Vault.Auth.AWS)
 	require.Error(t, err)
@@ -1137,9 +1137,9 @@ func TestRequestTokenWithAWSAuthLoginPath(t *testing.T) {
 		mountPath string
 		wantPath  string
 	}{
-		"default mount path":               {mountPath: "", wantPath: "auth/aws/login"},
-		"custom mount path with v1 prefix": {mountPath: "/v1/auth/foo", wantPath: "auth/foo/login"},
-		"mount path without v1 prefix":     {mountPath: "auth/foo", wantPath: "auth/foo/login"},
+		"default mount path":               {mountPath: "", wantPath: "/v1/auth/aws/login"},
+		"custom mount path with v1 prefix": {mountPath: "/v1/auth/foo", wantPath: "/v1/auth/foo/login"},
+		"mount path without v1 prefix":     {mountPath: "auth/foo", wantPath: "/v1/auth/foo/login"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -1163,9 +1163,13 @@ func TestRequestTokenWithAWSAuthLoginPath(t *testing.T) {
 			var gotPath string
 			client := &vaultfake.FakeClient{
 				T: t,
-				WriteFn: func(path string, _ map[string]any) (*vault.Secret, error) {
-					gotPath = path
-					return &vault.Secret{Auth: &vault.SecretAuth{ClientToken: "token", LeaseDuration: 90}}, nil
+				RawRequestFn: func(r *vault.Request) (*vault.Response, error) {
+					gotPath = r.URL.Path
+					return &vault.Response{Response: &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader(`{"auth":{"client_token":"token","lease_duration":90}}`)),
+						Header:     make(http.Header),
+					}}, nil
 				},
 			}
 

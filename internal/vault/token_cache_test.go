@@ -96,8 +96,9 @@ func appRoleVault(iss cmapiv1.GenericIssuer, secret *corev1.Secret) *Vault {
 // scriptedClient counts Vault logins. next chooses the token, lease, and error
 // for each login. SetToken records the token cachedToken handed back.
 type scriptedClient struct {
-	logins *atomic.Int64
-	next   func() (token string, leaseSeconds int, err error)
+	logins  *atomic.Int64
+	numUses int
+	next    func() (token string, leaseSeconds int, err error)
 
 	mu  sync.Mutex
 	got string
@@ -113,7 +114,7 @@ func (c *scriptedClient) RawRequest(*vaultapi.Request) (*vaultapi.Response, erro
 	if err != nil {
 		return nil, err
 	}
-	body := fmt.Sprintf(`{"auth":{"client_token":%q,"lease_duration":%d}}`, token, lease)
+	body := fmt.Sprintf(`{"auth":{"client_token":%q,"lease_duration":%d,"num_uses":%d}}`, token, lease, c.numUses)
 	return &vaultapi.Response{Response: &http.Response{
 		StatusCode: http.StatusOK,
 		Body:       io.NopCloser(strings.NewReader(body)),
@@ -398,6 +399,24 @@ func TestTokenCacheIgnoresTokenSecretRef(t *testing.T) {
 	secret.Data["token"] = []byte("token-b")
 	require.Equal(t, "token-b", read())
 	require.Zero(t, logins.Load())
+}
+
+func TestTokenCacheDoesNotStoreUseLimitedToken(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+
+	var logins atomic.Int64
+	next := numberedTokens(3600)
+	signIn := func() string {
+		t.Helper()
+		client := &scriptedClient{logins: &logins, numUses: 1, next: next}
+		require.NoError(t, v.setToken(t.Context(), client))
+		return client.Token()
+	}
+
+	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-2", signIn())
+	require.Equal(t, int64(2), logins.Load())
 }
 
 func TestTokenCacheRelogsWhenCredentialSecretChanges(t *testing.T) {

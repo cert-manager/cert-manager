@@ -514,23 +514,74 @@ func (v *Vault) appRoleRef(appRole *v1.VaultAppRole) (roleId, secretId string, e
 	return roleId, secretId, nil
 }
 
+// vaultLogin is a Vault login response. api.SecretAuth has no num_uses field,
+// so the JSON is decoded here instead of into api.Secret.
+type vaultLogin struct {
+	Auth *vaultLoginAuth `json:"auth"`
+	Data map[string]any  `json:"data"`
+}
+
+type vaultLoginAuth struct {
+	ClientToken   string `json:"client_token"`
+	LeaseDuration int    `json:"lease_duration"`
+	// NumUses is how many requests Vault will still accept with this token.
+	// Zero means the token has no use limit.
+	NumUses int `json:"num_uses"`
+}
+
 // vaultToken reads the client token and its TTL from a Vault login response.
 // The TTL is auth.lease_duration, in seconds. The top-level lease_duration is
 // the TTL of a dynamic secret, not of the token, so it is not used. A missing
-// auth block or a non-positive TTL returns a zero lease.
-func vaultToken(secret *vault.Secret) (string, time.Duration, error) {
-	if secret == nil {
+// auth block or a non-positive TTL returns a zero lease. A token with num_uses
+// above zero is returned with a zero lease so it is not cached: Vault revokes
+// it after that many requests.
+func vaultToken(login *vaultLogin) (string, time.Duration, error) {
+	if login == nil {
 		return "", 0, nil
 	}
 
-	token, err := secret.TokenID()
+	token, err := login.token()
 	if err != nil {
 		return "", 0, err
 	}
-	if secret.Auth == nil || secret.Auth.LeaseDuration <= 0 {
+	if login.Auth != nil && login.Auth.NumUses > 0 {
 		return token, 0, nil
 	}
-	return token, time.Duration(secret.Auth.LeaseDuration) * time.Second, nil
+	if login.Auth == nil || login.Auth.LeaseDuration <= 0 {
+		return token, 0, nil
+	}
+	return token, time.Duration(login.Auth.LeaseDuration) * time.Second, nil
+}
+
+func (l *vaultLogin) token() (string, error) {
+	if l.Auth != nil && l.Auth.ClientToken != "" {
+		return l.Auth.ClientToken, nil
+	}
+	if l.Data == nil || l.Data["id"] == nil {
+		return "", nil
+	}
+	id, ok := l.Data["id"].(string)
+	if !ok {
+		return "", fmt.Errorf("token found but in the wrong format")
+	}
+	return id, nil
+}
+
+// readLogin decodes a Vault login response and returns the client token and
+// the lease that may be cached. A nil response is an empty secret.
+func readLogin(resp *vault.Response) (string, time.Duration, error) {
+	if resp == nil {
+		return "", 0, fmt.Errorf("vault returned empty secret")
+	}
+	var login vaultLogin
+	if err := resp.DecodeJSON(&login); err != nil {
+		return "", 0, fmt.Errorf("unable to decode JSON payload: %s", err.Error())
+	}
+	token, lease, err := vaultToken(&login)
+	if err != nil {
+		return "", 0, fmt.Errorf("unable to read token: %s", err.Error())
+	}
+	return token, lease, nil
 }
 
 func (v *Vault) requestTokenWithAppRoleRef(client Client, appRole *v1.VaultAppRole) (string, time.Duration, error) {
@@ -566,14 +617,9 @@ func (v *Vault) requestTokenWithAppRoleRef(client Client, appRole *v1.VaultAppRo
 		return "", 0, fmt.Errorf("error logging in to Vault server: %w", err)
 	}
 
-	vaultResult := vault.Secret{}
-	if err := resp.DecodeJSON(&vaultResult); err != nil {
-		return "", 0, fmt.Errorf("unable to decode JSON payload: %s", err.Error())
-	}
-
-	token, lease, err := vaultToken(&vaultResult)
+	token, lease, err := readLogin(resp)
 	if err != nil {
-		return "", 0, fmt.Errorf("unable to read token: %s", err.Error())
+		return "", 0, err
 	}
 
 	if token == "" {
@@ -645,15 +691,9 @@ func (v *Vault) requestTokenWithClientCertificate(client Client, clientCertifica
 		return "", 0, fmt.Errorf("error calling Vault server: %w", err)
 	}
 
-	vaultResult := vault.Secret{}
-	err = resp.DecodeJSON(&vaultResult)
+	token, lease, err := readLogin(resp)
 	if err != nil {
-		return "", 0, fmt.Errorf("unable to decode JSON payload: %s", err.Error())
-	}
-
-	token, lease, err := vaultToken(&vaultResult)
-	if err != nil {
-		return "", 0, fmt.Errorf("unable to read token: %s", err.Error())
+		return "", 0, err
 	}
 
 	return token, lease, nil
@@ -748,15 +788,9 @@ func (v *Vault) requestTokenWithKubernetesAuth(ctx context.Context, client Clien
 		return "", 0, fmt.Errorf("error calling Vault server: %w", err)
 	}
 
-	vaultResult := vault.Secret{}
-	err = resp.DecodeJSON(&vaultResult)
+	token, lease, err := readLogin(resp)
 	if err != nil {
-		return "", 0, fmt.Errorf("unable to decode JSON payload: %s", err.Error())
-	}
-
-	token, lease, err := vaultToken(&vaultResult)
-	if err != nil {
-		return "", 0, fmt.Errorf("unable to read token: %s", err.Error())
+		return "", 0, err
 	}
 
 	return token, lease, nil
@@ -842,20 +876,24 @@ func (v *Vault) requestTokenWithAWSAuth(ctx context.Context, client Client, awsA
 	}
 	loginData["role"] = awsAuth.Role
 
-	// Send the signed request to Vault's AWS auth endpoint using logical write
-	secret, err := client.Write(awsLoginPath(mountPath), loginData)
+	// Logical Write parses the body into api.Secret and drops auth.num_uses.
+	// RawRequest keeps the body so a use-limited token is not cached. PUT
+	// matches Write.
+	request := client.NewRequest("PUT", path.Join("/v1", awsLoginPath(mountPath)))
+	if err := request.SetJSONBody(loginData); err != nil {
+		return "", 0, fmt.Errorf("error encoding Vault parameters: %s", err.Error())
+	}
+	resp, err := client.RawRequest(request)
+	if resp != nil {
+		defer resp.Body.Close()
+	}
 	if err != nil {
 		return "", 0, fmt.Errorf("error calling Vault server: %w", err)
 	}
 
-	// Guard against empty secret
-	if secret == nil {
-		return "", 0, fmt.Errorf("vault returned empty secret")
-	}
-
-	token, lease, err := vaultToken(secret)
+	token, lease, err := readLogin(resp)
 	if err != nil {
-		return "", 0, fmt.Errorf("unable to read token: %s", err.Error())
+		return "", 0, err
 	}
 
 	return token, lease, nil

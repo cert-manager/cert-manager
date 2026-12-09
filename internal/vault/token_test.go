@@ -21,7 +21,6 @@ import (
 	"testing"
 	"time"
 
-	vaultapi "github.com/hashicorp/vault/api"
 	"github.com/stretchr/testify/require"
 )
 
@@ -46,6 +45,15 @@ func TestVaultToken(t *testing.T) {
 			body:      `{"auth":{"client_token":"hvs.token","lease_duration":-1}}`,
 			wantToken: "hvs.token",
 		},
+		"num_uses zero is unlimited": {
+			body:      `{"auth":{"client_token":"hvs.token","lease_duration":3600,"num_uses":0}}`,
+			wantToken: "hvs.token",
+			wantLease: time.Hour,
+		},
+		"a use-limited token is not given a cacheable lease": {
+			body:      `{"auth":{"client_token":"hvs.token","lease_duration":3600,"num_uses":1}}`,
+			wantToken: "hvs.token",
+		},
 		"top-level lease_duration is not the token ttl": {
 			body:      `{"lease_duration":60,"data":{"id":"legacy-token"}}`,
 			wantToken: "legacy-token",
@@ -64,13 +72,13 @@ func TestVaultToken(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			var secret *vaultapi.Secret
+			var login *vaultLogin
 			if !test.nilSecret {
-				secret = &vaultapi.Secret{}
-				require.NoError(t, json.Unmarshal([]byte(test.body), secret))
+				login = &vaultLogin{}
+				require.NoError(t, json.Unmarshal([]byte(test.body), login))
 			}
 
-			token, lease, err := vaultToken(secret)
+			token, lease, err := vaultToken(login)
 			if test.wantErr != "" {
 				require.ErrorContains(t, err, test.wantErr)
 				return
