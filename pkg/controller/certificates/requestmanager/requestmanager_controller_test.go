@@ -97,36 +97,32 @@ func nextPrivateKeySecretMeta(crt *cmapi.Certificate, name string) metav1.Object
 
 func TestProcessItem(t *testing.T) {
 	bundle1 := mustCreateCryptoBundle(t, &cmapi.Certificate{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "testns",
-			Name:      "test",
-			UID:       "test",
-		},
-		Spec: cmapi.CertificateSpec{CommonName: "test-bundle-1"}},
+		Namespace: "testns",
+		Name:      "test",
+		UID:       "test",
+		Spec:      cmapi.CertificateSpec{CommonName: "test-bundle-1"},
+	},
 	)
 	bundle2 := mustCreateCryptoBundle(t, &cmapi.Certificate{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "testns",
-			Name:      "test",
-			UID:       "test",
-		},
-		Spec: cmapi.CertificateSpec{CommonName: "test-bundle-2"}},
+		Namespace: "testns",
+		Name:      "test",
+		UID:       "test",
+		Spec:      cmapi.CertificateSpec{CommonName: "test-bundle-2"},
+	},
 	)
 	bundle3 := mustCreateCryptoBundle(t, &cmapi.Certificate{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "testns",
-			Name:      "test",
-			UID:       "test",
-		},
-		Spec: cmapi.CertificateSpec{CommonName: "test-bundle-3"}},
+		Namespace: "testns",
+		Name:      "test",
+		UID:       "test",
+		Spec:      cmapi.CertificateSpec{CommonName: "test-bundle-3"},
+	},
 	)
 	bundle4 := mustCreateCryptoBundle(t, &cmapi.Certificate{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "testns",
-			Name:      strings.Repeat("a", 167) + "b" + strings.Repeat("c", 85),
-			UID:       "test",
-		},
-		Spec: cmapi.CertificateSpec{CommonName: "test-bundle-4"}},
+		Namespace: "testns",
+		Name:      strings.Repeat("a", 167) + "b" + strings.Repeat("c", 85),
+		UID:       "test",
+		Spec:      cmapi.CertificateSpec{CommonName: "test-bundle-4"},
+	},
 	)
 	fixedNow := metav1.NewTime(time.Now())
 	fixedClock := fakeclock.NewFakeClock(fixedNow.Time)
@@ -675,6 +671,81 @@ func TestProcessItem(t *testing.T) {
 					)), relaxedCertificateRequestMatcher),
 			},
 		},
+		// The request in bundle1 has no NameConstraints extension, which is what
+		// the controller generates for a Certificate with nameConstraints when the
+		// feature gate is off.
+		"should do nothing if the NameConstraints feature gate is off and the CertificateRequest has no NameConstraints extension": {
+			featuresFlags: map[featuregate.Feature]bool{
+				feature.NameConstraints: false,
+			},
+			secrets: []runtime.Object{
+				&corev1.Secret{
+					ObjectMeta: nextPrivateKeySecretMeta(bundle1.certificate, "exists"),
+					Data:       map[string][]byte{corev1.TLSPrivateKeyKey: bundle1.privateKeyBytes},
+				},
+			},
+			certificate: gen.CertificateFrom(bundle1.certificate,
+				gen.SetCertificateNextPrivateKeySecretName("exists"),
+				gen.SetCertificateStatusCondition(cmapi.CertificateCondition{Type: cmapi.CertificateConditionIssuing, Status: cmmeta.ConditionTrue}),
+				gen.SetCertificateRevision(5),
+				func(crt *cmapi.Certificate) {
+					crt.Spec.NameConstraints = &cmapi.NameConstraints{
+						Permitted: &cmapi.NameConstraintItem{DNSDomains: []string{"example.com"}},
+					}
+				},
+			),
+			requests: []runtime.Object{
+				gen.CertificateRequestFrom(bundle1.certificateRequest,
+					gen.SetCertificateRequestName("random-value"),
+					gen.SetCertificateRequestAnnotations(map[string]string{
+						cmapi.CertificateRequestPrivateKeyAnnotationKey: "exists",
+						cmapi.CertificateRequestRevisionAnnotationKey:   "6",
+					}),
+				),
+			},
+		},
+		"should recreate the CertificateRequest if the NameConstraints feature gate is on and the CertificateRequest has no NameConstraints extension": {
+			featuresFlags: map[featuregate.Feature]bool{
+				feature.NameConstraints: true,
+			},
+			secrets: []runtime.Object{
+				&corev1.Secret{
+					ObjectMeta: nextPrivateKeySecretMeta(bundle1.certificate, "exists"),
+					Data:       map[string][]byte{corev1.TLSPrivateKeyKey: bundle1.privateKeyBytes},
+				},
+			},
+			certificate: gen.CertificateFrom(bundle1.certificate,
+				gen.SetCertificateNextPrivateKeySecretName("exists"),
+				gen.SetCertificateStatusCondition(cmapi.CertificateCondition{Type: cmapi.CertificateConditionIssuing, Status: cmmeta.ConditionTrue}),
+				gen.SetCertificateRevision(5),
+				func(crt *cmapi.Certificate) {
+					crt.Spec.NameConstraints = &cmapi.NameConstraints{
+						Permitted: &cmapi.NameConstraintItem{DNSDomains: []string{"example.com"}},
+					}
+				},
+			),
+			requests: []runtime.Object{
+				gen.CertificateRequestFrom(bundle1.certificateRequest,
+					gen.SetCertificateRequestName("test-6"),
+					gen.SetCertificateRequestAnnotations(map[string]string{
+						cmapi.CertificateRequestPrivateKeyAnnotationKey: "exists",
+						cmapi.CertificateRequestRevisionAnnotationKey:   "6",
+					}),
+				),
+			},
+			expectedEvents: []string{`Normal Requested Created new CertificateRequest resource "test-6"`},
+			expectedActions: []testpkg.Action{
+				testpkg.NewAction(coretesting.NewDeleteAction(cmapi.SchemeGroupVersion.WithResource("certificaterequests"), "testns", "test-6")),
+				testpkg.NewCustomMatch(coretesting.NewCreateAction(cmapi.SchemeGroupVersion.WithResource("certificaterequests"), "testns",
+					gen.CertificateRequestFrom(bundle1.certificateRequest,
+						gen.SetCertificateRequestName("test-6"),
+						gen.SetCertificateRequestAnnotations(map[string]string{
+							cmapi.CertificateRequestPrivateKeyAnnotationKey: "exists",
+							cmapi.CertificateRequestRevisionAnnotationKey:   "6",
+						}),
+					)), relaxedCertificateRequestMatcher),
+			},
+		},
 		"should do nothing if request has an up to date CSR and it is still pending": {
 			secrets: []runtime.Object{
 				&corev1.Secret{
@@ -730,6 +801,92 @@ func TestProcessItem(t *testing.T) {
 			},
 			expectedEvents: []string{
 				`Warning RequestConflict Multiple matching CertificateRequest resources exist (random-value-1, random-value-2), delete all but one of them to allow issuance to continue`,
+			},
+		},
+		"should recreate the CertificateRequest if the current 'next' CertificateRequest failed during previous issuance cycle with no failureTime set": {
+			secrets: []runtime.Object{
+				&corev1.Secret{
+					ObjectMeta: nextPrivateKeySecretMeta(bundle1.certificate, "exists"),
+					Data:       map[string][]byte{corev1.TLSPrivateKeyKey: bundle1.privateKeyBytes},
+				},
+			},
+			certificate: gen.CertificateFrom(bundle1.certificate,
+				gen.SetCertificateNextPrivateKeySecretName("exists"),
+				gen.SetCertificateStatusCondition(cmapi.CertificateCondition{Type: cmapi.CertificateConditionIssuing, Status: cmmeta.ConditionTrue, LastTransitionTime: &fixedNow}),
+				gen.SetCertificateRevision(5),
+			),
+			requests: []runtime.Object{
+				// An external issuer can write the Ready condition
+				// without failureTime; the condition's
+				// lastTransitionTime dates the failure.
+				gen.CertificateRequestFrom(bundle1.certificateRequest,
+					gen.SetCertificateRequestName("test-6"),
+					gen.SetCertificateRequestAnnotations(map[string]string{
+						cmapi.CertificateRequestPrivateKeyAnnotationKey: "exists",
+						cmapi.CertificateRequestRevisionAnnotationKey:   "6",
+					}),
+					gen.AddCertificateRequestStatusCondition(failedCRConditionPreviousIssuance),
+					func(cr *cmapi.CertificateRequest) {
+						cr.CreationTimestamp = metav1.Time{Time: fixedNow.Time.Add(time.Hour * -2)}
+					},
+				),
+			},
+			expectedEvents: []string{`Normal Requested Created new CertificateRequest resource "test-6"`},
+			expectedActions: []testpkg.Action{
+				testpkg.NewAction(coretesting.NewDeleteAction(cmapi.SchemeGroupVersion.WithResource("certificaterequests"), "testns", "test-6")),
+				testpkg.NewCustomMatch(coretesting.NewCreateAction(cmapi.SchemeGroupVersion.WithResource("certificaterequests"), "testns",
+					gen.CertificateRequestFrom(bundle1.certificateRequest,
+						gen.SetCertificateRequestName("test-6"),
+						gen.SetCertificateRequestAnnotations(map[string]string{
+							cmapi.CertificateRequestPrivateKeyAnnotationKey: "exists",
+							cmapi.CertificateRequestRevisionAnnotationKey:   "6",
+						}),
+					)), relaxedCertificateRequestMatcher),
+			},
+		},
+		"should recreate the CertificateRequest if the current 'next' CertificateRequest was created before the Issuing transition but has no failureTime and no Ready lastTransitionTime": {
+			secrets: []runtime.Object{
+				&corev1.Secret{
+					ObjectMeta: nextPrivateKeySecretMeta(bundle1.certificate, "exists"),
+					Data:       map[string][]byte{corev1.TLSPrivateKeyKey: bundle1.privateKeyBytes},
+				},
+			},
+			certificate: gen.CertificateFrom(bundle1.certificate,
+				gen.SetCertificateNextPrivateKeySecretName("exists"),
+				gen.SetCertificateStatusCondition(cmapi.CertificateCondition{Type: cmapi.CertificateConditionIssuing, Status: cmmeta.ConditionTrue, LastTransitionTime: &fixedNow}),
+				gen.SetCertificateRevision(5),
+			),
+			requests: []runtime.Object{
+				// Neither failureTime nor a Ready lastTransitionTime:
+				// creationTimestamp is the only date left.
+				gen.CertificateRequestFrom(bundle1.certificateRequest,
+					gen.SetCertificateRequestName("test-6"),
+					gen.SetCertificateRequestAnnotations(map[string]string{
+						cmapi.CertificateRequestPrivateKeyAnnotationKey: "exists",
+						cmapi.CertificateRequestRevisionAnnotationKey:   "6",
+					}),
+					gen.AddCertificateRequestStatusCondition(cmapi.CertificateRequestCondition{
+						Type:    cmapi.CertificateRequestConditionReady,
+						Status:  cmmeta.ConditionFalse,
+						Reason:  cmapi.CertificateRequestReasonFailed,
+						Message: "The certificate request failed because of reasons",
+					}),
+					func(cr *cmapi.CertificateRequest) {
+						cr.CreationTimestamp = metav1.Time{Time: fixedNow.Time.Add(time.Hour * -2)}
+					},
+				),
+			},
+			expectedEvents: []string{`Normal Requested Created new CertificateRequest resource "test-6"`},
+			expectedActions: []testpkg.Action{
+				testpkg.NewAction(coretesting.NewDeleteAction(cmapi.SchemeGroupVersion.WithResource("certificaterequests"), "testns", "test-6")),
+				testpkg.NewCustomMatch(coretesting.NewCreateAction(cmapi.SchemeGroupVersion.WithResource("certificaterequests"), "testns",
+					gen.CertificateRequestFrom(bundle1.certificateRequest,
+						gen.SetCertificateRequestName("test-6"),
+						gen.SetCertificateRequestAnnotations(map[string]string{
+							cmapi.CertificateRequestPrivateKeyAnnotationKey: "exists",
+							cmapi.CertificateRequestRevisionAnnotationKey:   "6",
+						}),
+					)), relaxedCertificateRequestMatcher),
 			},
 		},
 		"should recreate the CertificateRequest if the current 'next' CertificateRequest failed during previous issuance cycle": {
@@ -1029,8 +1186,10 @@ func TestCreateNewCertificateRequestWaitTimeout(t *testing.T) {
 	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, feature.StableCertificateRequestName, false)
 
 	bundle := mustCreateCryptoBundle(t, &cmapi.Certificate{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "testns", Name: "test", UID: "test"},
-		Spec:       cmapi.CertificateSpec{CommonName: "test-wait-timeout"},
+		Namespace: "testns",
+		Name:      "test",
+		UID:       "test",
+		Spec:      cmapi.CertificateSpec{CommonName: "test-wait-timeout"},
 	})
 	pk, err := pki.DecodePrivateKeyBytes(bundle.privateKeyBytes)
 	if err != nil {

@@ -4,11 +4,7 @@ metadata:
   name: {{ template "cert-manager.fullname" . }}
   namespace: {{ include "cert-manager.namespace" . }}
   labels:
-    app: {{ template "cert-manager.name" . }}
-    app.kubernetes.io/name: {{ template "cert-manager.name" . }}
-    app.kubernetes.io/instance: {{ .Release.Name }}
-    app.kubernetes.io/component: "controller"
-    {{- include "labels" . | nindent 4 }}
+    {{- include "cert-manager.controllerLabels" . | nindent 4 }}
   {{- with .Values.deploymentAnnotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -31,14 +27,14 @@ spec:
   template:
     metadata:
       labels:
-        app: {{ template "cert-manager.name" . }}
-        app.kubernetes.io/name: {{ template "cert-manager.name" . }}
-        app.kubernetes.io/instance: {{ .Release.Name }}
-        app.kubernetes.io/component: "controller"
-        {{- include "labels" . | nindent 8 }}
-        {{- with .Values.podLabels }}
-        {{- toYaml . | nindent 8 }}
-        {{- end }}
+        {{- $podLabels := mergeOverwrite
+              (include "cert-manager.controllerLabels" . | fromYaml)
+              (.Values.podLabels | default dict)
+              (dict "app.kubernetes.io/name" (include "cert-manager.name" .)
+                    "app.kubernetes.io/instance" .Release.Name
+                    "app.kubernetes.io/component" "controller")
+        -}}
+        {{- toYaml $podLabels | nindent 8 }}
       {{- with .Values.podAnnotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
@@ -115,6 +111,17 @@ spec:
           {{- end }}
           {{- end }}
           - --acme-http01-solver-image={{ template "cert-manager.image" (tuple .Values.acmesolver.image .Values.imageRegistry .Values.imageNamespace (printf ":%s" .Chart.AppVersion)) }}
+          {{- $disabledControllers := list }}
+          {{- range $name, $enabled := .Values.externalIssuers }}
+          {{- if $enabled }}
+          {{- $disabledControllers = append $disabledControllers (printf "-certificaterequests-issuer-%s" $name) }}
+          {{- $disabledControllers = append $disabledControllers (printf "-certificatesigningrequests-issuer-%s" $name) }}
+          {{- end }}
+          {{- end }}
+          {{- if $disabledControllers }}
+          - --controllers={{ join "," $disabledControllers }}
+          {{- end }}
+          {{- include "cert-manager.external-issuers-check" . }}
           {{- with .Values.extraArgs }}
           {{- toYaml . | nindent 10 }}
           {{- end }}
@@ -186,15 +193,15 @@ spec:
           {{- end }}
           {{- with .Values.http_proxy }}
           - name: HTTP_PROXY
-            value: {{ . }}
+            value: {{ . | quote }}
           {{- end }}
           {{- with .Values.https_proxy }}
           - name: HTTPS_PROXY
-            value: {{ . }}
+            value: {{ . | quote }}
           {{- end }}
           {{- with .Values.no_proxy }}
           - name: NO_PROXY
-            value: {{ . }}
+            value: {{ . | quote }}
           {{- end }}
           {{- with .Values.resources }}
           resources:

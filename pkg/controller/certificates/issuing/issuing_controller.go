@@ -259,7 +259,9 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 
 	// Verify the CSR options match what is requested in certificate.spec.
 	// If there are violations in the spec, then the requestmanager will handle this.
-	requestViolations, err := utilpki.RequestMatchesSpec(req, crt.Spec)
+	requestViolations, err := utilpki.RequestMatchesSpec(req, crt.Spec,
+		utilpki.WithNameConstraints(utilfeature.DefaultFeatureGate.Enabled(feature.NameConstraints)),
+	)
 	if err != nil {
 		return err
 	}
@@ -292,13 +294,12 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 		log.V(logf.ErrorLevel).Info("Certificate does not have an issuing condition")
 		return nil
 	}
-	// If the CertificateRequest for this revision failed before the
-	// Issuing condition was last updated on the Certificate, then it must be a
-	// failed CertificateRequest from the previous issuance for the same
+	// If the CertificateRequest for this revision reports Reason=Failed before
+	// the Issuing condition was last updated on the Certificate, then it must
+	// be a failed CertificateRequest from the previous issuance for the same
 	// revision. Leave it to the certificate-requests controller to delete the
 	// CertificateRequest and create a new one.
-	if req.Status.FailureTime != nil && crReadyCond != nil &&
-		req.Status.FailureTime.Before(certIssuingCond.LastTransitionTime) && crReadyCond.Reason == cmapi.CertificateRequestReasonFailed {
+	if internalcertificates.FailedRequestIsFromPreviousIssuance(req, certIssuingCond) {
 		log.V(logf.InfoLevel).Info("Found a failed CertificateRequest from previous issuance, waiting for it to be deleted...")
 		return nil
 	}
@@ -542,7 +543,8 @@ func (c *controller) updateOrApplyStatus(ctx context.Context, crt *cmapi.Certifi
 		}
 
 		return internalcertificates.ApplyStatus(ctx, c.client, c.fieldManager, &cmapi.Certificate{
-			ObjectMeta: metav1.ObjectMeta{Namespace: crt.Namespace, Name: crt.Name},
+			Namespace: crt.Namespace,
+			Name:      crt.Name,
 			Status: cmapi.CertificateStatus{
 				Revision:               crt.Status.Revision,
 				LastFailureTime:        crt.Status.LastFailureTime,

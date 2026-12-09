@@ -3,7 +3,7 @@ apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    controller-gen.kubebuilder.io/version: v0.22.0
+    controller-gen.kubebuilder.io/version: v0.23.0
   name: challenges.acme.cert-manager.io
 spec:
   group: acme.cert-manager.io
@@ -677,7 +677,7 @@ spec:
                               When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute.
                               cert-manager needs to know which parentRefs should be used when creating
                               the HTTPRoute. Usually, the parentRef references a Gateway. See:
-                              https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways
+                              https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways
                             items:
                               description: |-
                                 ParentReference identifies an API object (usually a Gateway) that can be considered

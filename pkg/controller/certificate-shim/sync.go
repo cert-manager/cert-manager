@@ -141,6 +141,14 @@ func SyncFnFor(
 
 		extraAnnotations := extractExtraAnnotations(ingLike, defaults.ExtraCertificateAnnotations)
 		newCrts, updateCrts, err := buildCertificates(rec, log, cmLister, ingLike, issuerName, issuerKind, issuerGroup, extraAnnotations, defaults)
+		if errors.Is(err, errInvalidIngressAnnotation) {
+			// Retrying won't help. Fixing an invalid annotation means changing
+			// the annotation, which triggers a new sync, or changing a feature
+			// gate, which restarts the controller and resyncs everything.
+			log.Error(err, "not creating or updating Certificates because of an invalid annotation")
+			rec.Eventf(ingLikeObj, corev1.EventTypeWarning, reasonBadConfig, "%s", err.Error())
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -406,13 +414,11 @@ func buildCertificates(
 		// annotations is one map shared by every Certificate built in this loop,
 		// so clone it: setIssuerSpecificConfig below writes into crt.Annotations.
 		crt := &cmapi.Certificate{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:            secretRef.Name,
-				Namespace:       secretRef.Namespace,
-				Labels:          labels,
-				Annotations:     maps.Clone(annotations),
-				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(ingLike, controllerGVK)},
-			},
+			Name:            secretRef.Name,
+			Namespace:       secretRef.Namespace,
+			Labels:          labels,
+			Annotations:     maps.Clone(annotations),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(ingLike, controllerGVK)},
 			Spec: cmapi.CertificateSpec{
 				DNSNames:    dnsNames,
 				IPAddresses: ipAddress,
@@ -440,11 +446,10 @@ func buildCertificates(
 			return nil, nil, err
 		}
 
-		// translateAnnotations appends the alt-names and ip-sans annotation
-		// values without checking against the hosts already collected by
-		// splitHosts above, so the merged spec can contain duplicates again.
-		// Normalize the assembled spec once, after all sources are merged.
-		dedupeSANs(crt)
+		// Hosts and annotation values can repeat each other.
+		crt.Spec.DNSNames = dedupeSANs(crt.Spec.DNSNames, nil)
+		crt.Spec.IPAddresses = dedupeSANs(crt.Spec.IPAddresses, ipSANKey)
+		crt.Spec.EmailAddresses = dedupeSANs(crt.Spec.EmailAddresses, nil)
 
 		// check if a Certificate for this TLS entry already exists, and if it
 		// does then skip this entry
@@ -533,11 +538,17 @@ func handleGatewayAPIListeners[L gwapi.Listener | gwapi.ListenerEntry](listeners
 	}
 }
 
-// splitHosts splits hosts into DNS names and IP addresses, preserving
-// first-seen order. Any duplicates are left in place; dedupeSANs removes
-// them once the full spec, including annotation-derived SANs, is assembled.
+// splitHosts de-duplicates hosts and splits them into DNS names and IP
+// addresses, preserving first-seen order. Duplicates arise when several
+// listeners reference the same Secret and hostname; dropping them keeps the
+// Certificate's SAN count in sync with the ACME order's identifiers.
 func splitHosts(hosts []string) (dnsNames, ipAddresses []string) {
+	seen := sets.New[string]()
 	for _, h := range hosts {
+		if seen.Has(h) {
+			continue
+		}
+		seen.Insert(h)
 		if ip := net.ParseIP(h); ip != nil {
 			ipAddresses = append(ipAddresses, h)
 		} else {
@@ -547,29 +558,34 @@ func splitHosts(hosts []string) (dnsNames, ipAddresses []string) {
 	return dnsNames, ipAddresses
 }
 
-// uniqBy returns in with duplicate elements removed, preserving first-seen
-// order. Two elements are duplicates if key returns the same value for both.
-func uniqBy(in []string, key func(string) string) []string {
-	var out []string
-	seen := sets.New[string]()
-	for _, v := range in {
-		k := key(v)
-		if seen.Has(k) {
-			continue
-		}
-		seen.Insert(k)
-		out = append(out, v)
+// dedupeSANs returns sans without the values whose key repeats the key of an
+// earlier value, keeping first-seen order. A nil key compares values as they are.
+func dedupeSANs(sans []string, key func(string) string) []string {
+	if len(sans) == 0 {
+		return sans
 	}
-	return out
+	seen := sets.New[string]()
+	unique := make([]string, 0, len(sans))
+	for _, san := range sans {
+		k := san
+		if key != nil {
+			k = key(san)
+		}
+		if !seen.Has(k) {
+			seen.Insert(k)
+			unique = append(unique, san)
+		}
+	}
+	return unique
 }
 
-// dedupeSANs removes duplicate values from crt.Spec.DNSNames and
-// crt.Spec.IPAddresses in place, preserving first-seen order. IP addresses
-// are compared by parsed value, so two different spellings of the same
-// address (e.g. "2001:db8::1" and "2001:0db8::1") are treated as duplicates.
-func dedupeSANs(crt *cmapi.Certificate) {
-	crt.Spec.DNSNames = uniqBy(crt.Spec.DNSNames, func(name string) string { return name })
-	crt.Spec.IPAddresses = uniqBy(crt.Spec.IPAddresses, func(ipStr string) string { return net.ParseIP(ipStr).String() })
+// ipSANKey keys an IP address by its parsed value, so two spellings of one
+// address are one SAN.
+func ipSANKey(san string) string {
+	if ip := net.ParseIP(san); ip != nil {
+		return ip.String()
+	}
+	return san
 }
 
 func findCertificatesToBeRemoved(certs []*cmapi.Certificate, ingLike metav1.Object) []string {
@@ -656,16 +672,6 @@ func certNeedsUpdate(a, b *cmapi.Certificate) bool {
 
 	for i := range a.Spec.DNSNames {
 		if a.Spec.DNSNames[i] != b.Spec.DNSNames[i] {
-			return true
-		}
-	}
-
-	if len(a.Spec.IPAddresses) != len(b.Spec.IPAddresses) {
-		return true
-	}
-
-	for i := range a.Spec.IPAddresses {
-		if a.Spec.IPAddresses[i] != b.Spec.IPAddresses[i] {
 			return true
 		}
 	}
