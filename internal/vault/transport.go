@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // sharedVaultTransports reuses one *http.Transport for every Vault client that
@@ -36,15 +37,25 @@ import (
 //
 // unix:// addresses are not pooled. Vault's client writes DialContext on the
 // transport to pin the socket, which races if that transport is shared.
+//
+// An entry idle for vaultTransportIdleTTL is dropped on the next lookup.
 var sharedVaultTransports = &vaultTransportPool{
-	transports: make(map[vaultTransportKey]*http.Transport),
+	transports: make(map[vaultTransportKey]*vaultTransportEntry),
 }
+
+// vaultTransportIdleTTL is how long a pooled transport stays after a client
+// last took it. The next lookup drops an entry idle for this long and closes
+// its idle connections. That releases a client private key left by a
+// certificate rotation or a deleted issuer.
+const vaultTransportIdleTTL = 15 * time.Minute
 
 // vaultTransportKey identifies a pooled transport. The server address is part
 // of the key even though an https address is not stored on the transport:
 // unix sockets must not share, and two Vault servers should not share a pool.
-// caBundle and clientCert are hashes of the PEM and the parsed certificate,
-// so the map does not retain a second copy of a private key.
+// caBundle and clientCert are hashes of the PEM and the parsed certificate.
+// The pooled transport holds the TLS config, including a client private key
+// when one is configured, until the entry has been idle for
+// vaultTransportIdleTTL.
 type vaultTransportKey struct {
 	server     string
 	serverName string
@@ -52,22 +63,69 @@ type vaultTransportKey struct {
 	clientCert string
 }
 
+type vaultTransportEntry struct {
+	transport *http.Transport
+	lastUsed  time.Time
+}
+
 type vaultTransportPool struct {
 	mu         sync.Mutex
-	transports map[vaultTransportKey]*http.Transport
+	transports map[vaultTransportKey]*vaultTransportEntry
+	// now is the clock. Tests set it. A nil now uses time.Now.
+	now func() time.Time
 }
 
 // getOrStore returns the transport already stored for key, or stores candidate
 // and returns it. candidate must already carry its final TLS config.
+// Taking a transport counts as use, including one that was about to expire.
+// Other entries idle for vaultTransportIdleTTL are dropped, and their idle
+// connections are closed after the pool lock is released.
 func (p *vaultTransportPool) getOrStore(key vaultTransportKey, candidate *http.Transport) *http.Transport {
+	transport, idle := p.reuseOrStore(key, candidate)
+	for _, old := range idle {
+		old.CloseIdleConnections()
+	}
+	return transport
+}
+
+// reuseOrStore records a use of key and returns the pooled transport plus
+// any other transports that have been idle for vaultTransportIdleTTL.
+func (p *vaultTransportPool) reuseOrStore(key vaultTransportKey, candidate *http.Transport) (*http.Transport, []*http.Transport) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if existing, ok := p.transports[key]; ok {
-		return existing
+	now := p.currentTime()
+	idle := p.dropIdle(now, key)
+	if entry, ok := p.transports[key]; ok {
+		entry.lastUsed = now
+		return entry.transport, idle
 	}
-	p.transports[key] = candidate
-	return candidate
+	p.transports[key] = &vaultTransportEntry{
+		transport: candidate,
+		lastUsed:  now,
+	}
+	return candidate, idle
+}
+
+// dropIdle removes entries other than keep that have been idle for
+// vaultTransportIdleTTL. The caller holds p.mu.
+func (p *vaultTransportPool) dropIdle(now time.Time, keep vaultTransportKey) []*http.Transport {
+	var idle []*http.Transport
+	for key, entry := range p.transports {
+		if key == keep || now.Sub(entry.lastUsed) < vaultTransportIdleTTL {
+			continue
+		}
+		idle = append(idle, entry.transport)
+		delete(p.transports, key)
+	}
+	return idle
+}
+
+func (p *vaultTransportPool) currentTime() time.Time {
+	if p.now != nil {
+		return p.now()
+	}
+	return time.Now()
 }
 
 // reuseVaultTransport reports whether clients for server can share a transport.

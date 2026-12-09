@@ -24,6 +24,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -199,6 +200,116 @@ func TestVaultTransportClientCertificateLoginDoesNotMutateSharedTransport(t *tes
 	again, err := v.newConfig()
 	require.NoError(t, err)
 	require.Same(t, shared, again.HttpClient.Transport)
+}
+
+func TestVaultTransportPoolExpiresAfterIdle(t *testing.T) {
+	start := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	keyA := vaultTransportKey{server: "https://a.example.com"}
+	keyB := vaultTransportKey{server: "https://b.example.com"}
+
+	t.Run("kept until the idle time has passed", func(t *testing.T) {
+		now := start
+		p := newTestTransportPool(func() time.Time { return now })
+		a := &http.Transport{}
+		require.Same(t, a, p.getOrStore(keyA, a))
+
+		now = now.Add(vaultTransportIdleTTL - time.Nanosecond)
+		p.getOrStore(keyB, &http.Transport{})
+		require.Same(t, a, p.transports[keyA].transport)
+		require.Same(t, a, p.getOrStore(keyA, &http.Transport{}))
+		require.Len(t, p.transports, 2)
+	})
+
+	t.Run("dropped once idle for the ttl", func(t *testing.T) {
+		now := start
+		p := newTestTransportPool(func() time.Time { return now })
+		a := &http.Transport{}
+		require.Same(t, a, p.getOrStore(keyA, a))
+
+		now = now.Add(vaultTransportIdleTTL)
+		b := &http.Transport{}
+		require.Same(t, b, p.getOrStore(keyB, b))
+		require.Len(t, p.transports, 1)
+
+		replacement := &http.Transport{}
+		require.Same(t, replacement, p.getOrStore(keyA, replacement))
+	})
+
+	t.Run("taking a transport counts as use", func(t *testing.T) {
+		now := start
+		p := newTestTransportPool(func() time.Time { return now })
+		a := &http.Transport{}
+		require.Same(t, a, p.getOrStore(keyA, a))
+
+		now = now.Add(vaultTransportIdleTTL)
+		require.Same(t, a, p.getOrStore(keyA, &http.Transport{}))
+		require.Len(t, p.transports, 1)
+	})
+
+	t.Run("a use restarts the idle time", func(t *testing.T) {
+		now := start
+		p := newTestTransportPool(func() time.Time { return now })
+		a := &http.Transport{}
+		require.Same(t, a, p.getOrStore(keyA, a))
+
+		now = now.Add(14 * time.Minute)
+		require.Same(t, a, p.getOrStore(keyA, &http.Transport{}))
+
+		now = now.Add(vaultTransportIdleTTL - time.Nanosecond)
+		p.getOrStore(keyB, &http.Transport{})
+		require.Same(t, a, p.transports[keyA].transport)
+
+		now = now.Add(time.Nanosecond)
+		p.getOrStore(keyB, &http.Transport{})
+		_, ok := p.transports[keyA]
+		require.False(t, ok)
+	})
+}
+
+func TestVaultTransportPoolClosesIdleConnections(t *testing.T) {
+	var mu sync.Mutex
+	var addrs []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		addrs = append(addrs, r.RemoteAddr)
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	p := newTestTransportPool(func() time.Time { return now })
+	key := vaultTransportKey{server: srv.URL}
+	transport := &http.Transport{}
+	require.Same(t, transport, p.getOrStore(key, transport))
+
+	get := func() string {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
+		require.NoError(t, err)
+		resp, err := transport.RoundTrip(req)
+		require.NoError(t, err)
+		_, err = io.Copy(io.Discard, resp.Body)
+		require.NoError(t, err)
+		require.NoError(t, resp.Body.Close())
+		mu.Lock()
+		defer mu.Unlock()
+		return addrs[len(addrs)-1]
+	}
+
+	first := get()
+	require.Equal(t, first, get())
+
+	now = now.Add(vaultTransportIdleTTL)
+	p.getOrStore(vaultTransportKey{server: "https://other.example.com"}, &http.Transport{})
+	require.NotEqual(t, first, get())
+}
+
+func newTestTransportPool(now func() time.Time) *vaultTransportPool {
+	return &vaultTransportPool{
+		transports: make(map[vaultTransportKey]*vaultTransportEntry),
+		now:        now,
+	}
 }
 
 func TestVaultTransportConcurrentReuse(t *testing.T) {
