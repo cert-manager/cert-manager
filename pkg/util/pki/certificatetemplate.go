@@ -317,8 +317,8 @@ func CertificateTemplateFromCertificateRequest(cr *v1.CertificateRequest) (*x509
 	}
 
 	certDuration := apiutil.DefaultCertDuration(cr.Spec.Duration)
-	// The default key usages depend on the CSR's public key algorithm.
-	keyUsage, extKeyUsage, err := KeyUsagesForPublicKeyAlgorithm(cr.Spec.Usages, cr.Spec.IsCA, csr.PublicKeyAlgorithm)
+	// The default key usages depend on the CSR.
+	keyUsage, extKeyUsage, err := KeyUsagesForCSR(cr.Spec.Usages, cr.Spec.IsCA, csr)
 	if err != nil {
 		return nil, err
 	}

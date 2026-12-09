@@ -315,7 +315,9 @@ const (
 	KeystorePassword = "keystorePassword"
 )
 
-// DefaultKeyUsages contains the default list of key usages
+// DefaultKeyUsages contains the default list of key usages for RSA keys. Other
+// key algorithms have their own defaults; see
+// pki.DefaultKeyUsagesForPublicKeyAlgorithm.
 func DefaultKeyUsages() []KeyUsage {
 	// The serverAuth EKU is required as of Mac OS Catalina: https://support.apple.com/en-us/HT210176
 	// Without this usage, certificates will _always_ flag a warning in newer Mac OS browsers.

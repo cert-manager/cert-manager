@@ -34,6 +34,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 
 	apiutil "github.com/cert-manager/cert-manager/pkg/api/util"
 	v1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
@@ -91,11 +92,11 @@ func SubjectForCertificate(crt *v1.Certificate) v1.X509Subject {
 }
 
 // KeyUsagesForCertificateOrCertificateRequest returns the key usages and
-// extended key usages for the given usages, using the default usages for RSA,
-// ECDSA and Ed25519 keys if no usages are specified.
+// extended key usages for the given usages, using v1.DefaultKeyUsages if no
+// usages are specified. Those are the correct defaults for RSA keys only.
 //
-// Deprecated: Use KeyUsagesForPublicKeyAlgorithm instead, which uses the
-// correct default usages for ML-DSA keys.
+// Deprecated: Use KeyUsagesForPublicKeyAlgorithm or KeyUsagesForCSR instead,
+// which use the correct default usages for ECDSA, Ed25519 and ML-DSA keys.
 func KeyUsagesForCertificateOrCertificateRequest(usages []v1.KeyUsage, isCA bool) (ku x509.KeyUsage, eku []x509.ExtKeyUsage, err error) {
 	return KeyUsagesForPublicKeyAlgorithm(usages, isCA, x509.UnknownPublicKeyAlgorithm)
 }
@@ -110,8 +111,8 @@ func KeyUsagesForPublicKeyAlgorithm(usages []v1.KeyUsage, isCA bool, pubKeyAlgo 
 		ku |= x509.KeyUsageCertSign
 	}
 
-	// If no usages are specified, default to the ones specified in the
-	// Kubernetes API, or to the ML-DSA defaults for ML-DSA keys.
+	// If no usages are specified, default to the ones for the public key
+	// algorithm.
 	if len(usages) == 0 {
 		usages = DefaultKeyUsagesForPublicKeyAlgorithm(pubKeyAlgo)
 	}
@@ -129,6 +130,49 @@ func KeyUsagesForPublicKeyAlgorithm(usages []v1.KeyUsage, isCA bool, pubKeyAlgo 
 		err = fmt.Errorf("unknown key usages: %v", unk)
 	}
 	return
+}
+
+// KeyUsagesForCSR returns the key usages and extended key usages for a request
+// with the given usages and CSR. If no usages are specified, the defaults for
+// the CSR's public key algorithm are used (see
+// DefaultKeyUsagesForPublicKeyAlgorithm).
+//
+// A CSR which encodes v1.DefaultKeyUsages is the exception: it keeps those
+// usages when no usages are specified, if its public key algorithm allows them.
+// Clients which do not choose the defaults by public key algorithm encode
+// v1.DefaultKeyUsages for every key, and their requests must remain valid.
+func KeyUsagesForCSR(usages []v1.KeyUsage, isCA bool, csr *x509.CertificateRequest) (ku x509.KeyUsage, eku []x509.ExtKeyUsage, err error) {
+	if len(usages) == 0 && csrEncodesDefaultKeyUsages(csr, isCA) {
+		usages = v1.DefaultKeyUsages()
+	}
+
+	return KeyUsagesForPublicKeyAlgorithm(usages, isCA, csr.PublicKeyAlgorithm)
+}
+
+// csrEncodesDefaultKeyUsages reports whether the CSR has a key usage extension
+// which encodes exactly v1.DefaultKeyUsages, and whether those usages are
+// allowed for the CSR's public key algorithm.
+func csrEncodesDefaultKeyUsages(csr *x509.CertificateRequest, isCA bool) bool {
+	for _, usage := range v1.DefaultKeyUsages() {
+		if !KeyUsageAllowedForPublicKeyAlgorithm(usage, csr.PublicKeyAlgorithm) {
+			return false
+		}
+	}
+
+	want, _, err := KeyUsagesForPublicKeyAlgorithm(v1.DefaultKeyUsages(), isCA, csr.PublicKeyAlgorithm)
+	if err != nil {
+		return false
+	}
+
+	for _, ext := range slices.Concat(csr.Extensions, csr.ExtraExtensions) {
+		if !ext.Id.Equal(OIDExtensionKeyUsage) {
+			continue
+		}
+		got, err := UnmarshalKeyUsage(ext.Value)
+		return err == nil && got == want
+	}
+
+	return false
 }
 
 // DefaultKeyUsagesForPublicKeyAlgorithm returns the key usages which are used

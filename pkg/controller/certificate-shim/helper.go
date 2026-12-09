@@ -270,6 +270,8 @@ func translateAnnotations(crt *cmapi.Certificate, ingLikeAnnotations map[string]
 			// keys.
 			crt.Spec.Usages = pki.DefaultKeyUsagesForPublicKeyAlgorithm(pubKeyAlgo)
 		} else {
+			// Only ML-DSA keys have forbidden usages. Explicit usages for
+			// other keys are used as given, including key encipherment.
 			var forbidden []cmapi.KeyUsage
 			for _, u := range crt.Spec.Usages {
 				if !pki.KeyUsageAllowedForPublicKeyAlgorithm(u, pubKeyAlgo) {

@@ -206,11 +206,11 @@ func Test_translateAnnotations(t *testing.T) {
 			crt: gen.Certificate("example-cert", gen.SetCertificateKeyUsages(cmapi.DefaultKeyUsages()...)),
 			annotations: map[string]string{
 				cmapi.PrivateKeyAlgorithmAnnotationKey: "ECDSA",
-				cmapi.UsagesAnnotationKey:              "digital signature,server auth",
+				cmapi.UsagesAnnotationKey:              "digital signature,key encipherment",
 			},
 			check: func(a *assert.Assertions, crt *cmapi.Certificate) {
 				a.Equal(cmapi.ECDSAKeyAlgorithm, crt.Spec.PrivateKey.Algorithm)
-				a.Equal([]cmapi.KeyUsage{cmapi.UsageDigitalSignature, cmapi.UsageServerAuth}, crt.Spec.Usages)
+				a.Equal([]cmapi.KeyUsage{cmapi.UsageDigitalSignature, cmapi.UsageKeyEncipherment}, crt.Spec.Usages)
 			},
 		},
 		"nil annotations": {
