@@ -979,7 +979,7 @@ func TestValidateCertificateRequest_UnknownExtKeyUsage(t *testing.T) {
 		// Admission can't know which issuer will sign the request, so unknown
 		// EKU OIDs are admitted here. The built-in CA and SelfSigned signers
 		// reject them when building the certificate template.
-		"built-in cert-manager.io issuer admits CSR with unknown extended key usage OID": {
+		"admits a CSR with an unknown extended key usage OID": {
 			spec: cminternal.CertificateRequestSpec{
 				Request: csrWithCustomEKU(serverAuthOID, clientAuthOID, mongoDBOID),
 				IssuerRef: cminternalmeta.IssuerReference{
@@ -991,50 +991,13 @@ func TestValidateCertificateRequest_UnknownExtKeyUsage(t *testing.T) {
 			},
 			wantE: []*field.Error{},
 		},
-		"empty issuerRef.group defaults to cert-manager.io and admits CSR with unknown extended key usage OID": {
-			spec: cminternal.CertificateRequestSpec{
-				Request: csrWithCustomEKU(serverAuthOID, mongoDBOID),
-				IssuerRef: cminternalmeta.IssuerReference{
-					Name: "ca-issuer",
-					Kind: "Issuer",
-				},
-				Usages: []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth},
-			},
-			wantE: []*field.Error{},
-		},
-		"external issuer admits CSR with matching known usages and unknown extended key usage OID": {
-			spec: cminternal.CertificateRequestSpec{
-				Request: csrWithCustomEKU(serverAuthOID, clientAuthOID, mongoDBOID),
-				IssuerRef: cminternalmeta.IssuerReference{
-					Name:  "aws-pca",
-					Kind:  "AWSPCAClusterIssuer",
-					Group: "awspca.cert-manager.io",
-				},
-				Usages: []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth, cminternal.UsageClientAuth},
-			},
-			wantE: []*field.Error{},
-		},
-		"built-in issuer still rejects mismatched known extended key usage when unknown OID is present": {
+		"rejects a mismatch in the known extended key usages when an unknown OID is present": {
 			spec: cminternal.CertificateRequestSpec{
 				Request: csrWithCustomEKU(serverAuthOID, clientAuthOID, mongoDBOID),
 				IssuerRef: cminternalmeta.IssuerReference{
 					Name:  "ca-issuer",
 					Kind:  "Issuer",
 					Group: certmanager.GroupName,
-				},
-				Usages: []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth},
-			},
-			wantE: []*field.Error{
-				field.Invalid(fldPath.Child("request"), nil, "encoded CSR error: the ExtKeyUsages [ 'server auth', 'client auth' ] do not match the expected ExtKeyUsages [ 'server auth' ]"),
-			},
-		},
-		"external issuer still rejects mismatched known extended key usage when unknown OID is present": {
-			spec: cminternal.CertificateRequestSpec{
-				Request: csrWithCustomEKU(serverAuthOID, clientAuthOID, mongoDBOID),
-				IssuerRef: cminternalmeta.IssuerReference{
-					Name:  "aws-pca",
-					Kind:  "AWSPCAClusterIssuer",
-					Group: "awspca.cert-manager.io",
 				},
 				Usages: []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth},
 			},

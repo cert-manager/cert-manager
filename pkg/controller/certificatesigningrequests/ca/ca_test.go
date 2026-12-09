@@ -847,33 +847,6 @@ func TestCA_Sign_MLDSA(t *testing.T) {
 			wantFailedReason:  "MLDSAPrivateKeysDisabled",
 			wantFailedMessage: "Refusing to sign a certificate involving an ML-DSA key: the MLDSAPrivateKeys feature gate is disabled",
 		},
-		"an ECDSA CSR with an unknown extended key usage OID should fail": {
-			givenCASecretData: ecdsaCASecretData,
-			givenCSR: func() []byte {
-				kuVal, err := asn1.Marshal(asn1.BitString{Bytes: []byte{0x80}, BitLength: 1})
-				require.NoError(t, err)
-				ekuVal, err := asn1.Marshal([]asn1.ObjectIdentifier{
-					{1, 3, 6, 1, 5, 5, 7, 3, 1}, // serverAuth
-					{1, 2, 3, 4, 5},             // unknown OID
-				})
-				require.NoError(t, err)
-				csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
-					Subject: pkix.Name{CommonName: "example.com"},
-					ExtraExtensions: []pkix.Extension{
-						{Id: pki.OIDExtensionKeyUsage, Value: kuVal, Critical: true},
-						{Id: pki.OIDExtensionExtendedKeyUsage, Value: ekuVal},
-					},
-				}, testECDSAPK)
-				require.NoError(t, err)
-				return pem.EncodeToMemory(&pem.Block{
-					Type:  "CERTIFICATE REQUEST",
-					Bytes: csrDER,
-				})
-			}(),
-			givenUsages:       []certificatesv1.KeyUsage{certificatesv1.UsageDigitalSignature, certificatesv1.UsageServerAuth},
-			wantFailedReason:  "SigningError",
-			wantFailedMessage: "Error generating certificate template: encoded CSR error: the UnknownExtKeyUsages [1.2.3.4.5] are not permitted",
-		},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -929,6 +902,75 @@ func TestCA_Sign_MLDSA(t *testing.T) {
 			test.assertSignedCert(t, gotCert)
 		})
 	}
+}
+
+func TestCA_Sign_UnknownExtKeyUsage(t *testing.T) {
+	caKey, err := pki.GenerateECPrivateKey(256)
+	require.NoError(t, err)
+	_, caCertPEM := generateSelfSignedCACert(t, caKey, "ecdsa-root")
+	caKeyPEM, err := pki.EncodePKCS8PrivateKey(caKey)
+	require.NoError(t, err)
+
+	keyUsageVal, err := asn1.Marshal(asn1.BitString{Bytes: []byte{0x80}, BitLength: 1})
+	require.NoError(t, err)
+	extKeyUsageVal, err := asn1.Marshal([]asn1.ObjectIdentifier{
+		{1, 3, 6, 1, 5, 5, 7, 3, 1}, // server auth
+		{1, 2, 3, 4, 5},             // unrecognized OID
+	})
+	require.NoError(t, err)
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject: pkix.Name{CommonName: "example.com"},
+		ExtraExtensions: []pkix.Extension{
+			{Id: pki.OIDExtensionKeyUsage, Value: keyUsageVal, Critical: true},
+			{Id: pki.OIDExtensionExtendedKeyUsage, Value: extKeyUsageVal},
+		},
+	}, caKey)
+	require.NoError(t, err)
+
+	caSecret := gen.SecretFrom(gen.Secret("secret-1"),
+		gen.SetSecretNamespace("default"),
+		gen.SetSecretData(map[string][]byte{"tls.key": caKeyPEM, "tls.crt": caCertPEM}),
+	)
+	caIssuer := gen.Issuer("issuer-1", gen.SetIssuerCA(cmapi.CAIssuer{SecretName: "secret-1"}))
+	csr := gen.CertificateSigningRequest("csr-1",
+		gen.SetCertificateSigningRequestRequest(pem.EncodeToMemory(&pem.Block{
+			Type:  "CERTIFICATE REQUEST",
+			Bytes: csrDER,
+		})),
+		gen.SetCertificateSigningRequestUsages([]certificatesv1.KeyUsage{certificatesv1.UsageDigitalSignature, certificatesv1.UsageServerAuth}),
+		gen.SetCertificateSigningRequestSignerName("issuers.cert-manager.io/"+gen.DefaultTestNamespace+".issuer-1"),
+	)
+
+	builder := &testpkg.Builder{
+		KubeObjects:        []runtime.Object{csr, caSecret},
+		CertManagerObjects: []runtime.Object{caIssuer},
+	}
+	builder.T = t
+	builder.Init()
+	defer builder.Stop()
+	builder.Start()
+
+	c := &CA{
+		certClient: builder.Client.CertificatesV1().CertificateSigningRequests(),
+		recorder:   new(testpkg.FakeRecorder),
+		secretsLister: testlisters.FakeSecretListerFrom(testlisters.NewFakeSecretLister(),
+			testlisters.SetFakeSecretNamespaceListerGet(caSecret, nil),
+		),
+		templateGenerator: pki.CertificateTemplateFromCertificateSigningRequest,
+		signingFn:         pki.SignCSRTemplate,
+	}
+
+	require.NoError(t, c.Sign(t.Context(), csr, caIssuer))
+	builder.Sync()
+
+	got, err := builder.Client.CertificatesV1().CertificateSigningRequests().Get(t.Context(), csr.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+
+	assert.Empty(t, got.Status.Certificate)
+	require.Len(t, got.Status.Conditions, 1)
+	assert.Equal(t, certificatesv1.CertificateFailed, got.Status.Conditions[0].Type)
+	assert.Equal(t, "SigningError", got.Status.Conditions[0].Reason)
+	assert.Equal(t, "Error generating certificate template: encoded CSR error: the UnknownExtKeyUsages [1.2.3.4.5] are not permitted", got.Status.Conditions[0].Message)
 }
 
 // Returns a map that is meant to be used for creating a certificate Secret

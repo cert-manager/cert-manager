@@ -135,8 +135,8 @@ func validateCertificateRequestSpecRequest(crSpec *cmapi.CertificateRequestSpec,
 	// Admission cannot know which issuer will actually sign the request, so
 	// unrecognized EKU OIDs are not rejected here: the built-in CA and
 	// SelfSigned signers reject them when building the certificate template,
-	// while external issuers and Vault/ACME may interpret OIDs that
-	// spec.usages cannot express.
+	// while external issuers and issuers which delegate signing (Vault, Venafi,
+	// ACME) may interpret OIDs that spec.usages cannot express.
 	_, err = pki.CertificateTemplateFromCSR(
 		csr,
 		pki.CertificateTemplateValidateAndOverrideBasicConstraints(crSpec.IsCA, nil),

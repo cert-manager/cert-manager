@@ -95,15 +95,21 @@ func CertificateTemplateValidateAndOverrideBasicConstraints(isCA bool, maxPathLe
 }
 
 // CertificateTemplateValidateAndOverrideKeyUsages returns a CertificateTemplateValidatorMutator that validates
-// CSR key usages (rejecting unrecognized extended key usage OIDs) and overrides the certificate key usages.
+// CSR key usages and overrides the certificate key usages. A CSR that carries an unrecognized extended key usage
+// OID is rejected, and the OID never reaches the signed certificate.
+//
+// Code which imports this package to build a certificate template for an issuer that understands custom EKU OIDs
+// should use CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage instead, which passes
+// unrecognized OIDs through.
 func CertificateTemplateValidateAndOverrideKeyUsages(keyUsage x509.KeyUsage, extKeyUsage []x509.ExtKeyUsage) CertificateTemplateValidatorMutator {
 	return certificateTemplateValidateAndOverrideKeyUsages(keyUsage, extKeyUsage, false)
 }
 
 // CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage returns a CertificateTemplateValidatorMutator
 // that validates known CSR key usages and overrides the certificate key usages while permitting unrecognized
-// extended key usage OIDs. Used at CertificateRequest admission, where the signing issuer is not known and
-// custom EKU OIDs may be interpreted by an external issuer.
+// extended key usage OIDs. It is used at CertificateRequest admission, where the signing issuer is not known and
+// custom EKU OIDs may be interpreted by an external issuer or by an issuer which delegates signing (for example
+// Vault, Venafi or ACME).
 func CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage(keyUsage x509.KeyUsage, extKeyUsage []x509.ExtKeyUsage) CertificateTemplateValidatorMutator {
 	return certificateTemplateValidateAndOverrideKeyUsages(keyUsage, extKeyUsage, true)
 }
@@ -135,6 +141,10 @@ func certificateTemplateValidateAndOverrideKeyUsages(keyUsage x509.KeyUsage, ext
 		cert.KeyUsage = keyUsage
 		cert.ExtKeyUsage = extKeyUsage
 		if !allowUnknownExtKeyUsage {
+			// CertificateTemplateFromCSR has already rejected a non-empty
+			// UnknownExtKeyUsage when the CSR carries an EKU extension, so this only
+			// matters for callers which invoke the mutator with a template they built
+			// themselves.
 			cert.UnknownExtKeyUsage = nil
 		}
 		return nil

@@ -23,6 +23,7 @@ import (
 	"encoding/asn1"
 	"encoding/pem"
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -192,8 +193,8 @@ func TestCertificateTemplateValidateAndOverrideKeyUsages_UnknownExtKeyUsage(t *t
 		req,
 		CertificateTemplateValidateAndOverrideKeyUsages(0, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}),
 	)
-	if err == nil {
-		t.Fatal("expected error for unknown extended key usage OID in CSR, got nil")
+	if err == nil || !strings.Contains(err.Error(), "UnknownExtKeyUsages") {
+		t.Fatalf("expected an unknown EKU OID error, got: %v", err)
 	}
 
 	// Ensure mutator also clears any UnknownExtKeyUsage on direct invocation when no EKU extension is encoded.
@@ -231,8 +232,8 @@ func TestCertificateTemplateValidateAndOverrideKeyUsages_UnknownExtKeyUsage(t *t
 	}
 
 	// The certificate template built when signing a CertificateRequest (used by
-	// the CA and SelfSigned issuers) must reject unknown EKU OIDs, since these
-	// are no longer rejected at admission.
+	// the CA and SelfSigned issuers) must reject unknown EKU OIDs, because
+	// admission does not reject them, so the signing template must.
 	key, err := GenerateECPrivateKey(256)
 	if err != nil {
 		t.Fatal(err)
@@ -258,7 +259,7 @@ func TestCertificateTemplateValidateAndOverrideKeyUsages_UnknownExtKeyUsage(t *t
 			Usages:  []v1.KeyUsage{v1.UsageDigitalSignature, v1.UsageServerAuth},
 		},
 	})
-	if err == nil {
-		t.Fatal("expected error for unknown extended key usage OID when building a CertificateRequest template, got nil")
+	if err == nil || !strings.Contains(err.Error(), "UnknownExtKeyUsages") {
+		t.Fatalf("expected an unknown EKU OID error when building a CertificateRequest template, got: %v", err)
 	}
 }
