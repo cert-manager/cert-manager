@@ -28,9 +28,12 @@ import (
 
 func ValidateOrderUpdate(a *admissionv1.AdmissionRequest, oldObj, newObj runtime.Object) (field.ErrorList, []string) {
 	oldOrder, ok := oldObj.(*cmacme.Order)
-	newOrder := newObj.(*cmacme.Order)
+	newOrder, newOk := newObj.(*cmacme.Order)
 	// if oldObj is not set, the Update operation is always valid.
 	if !ok || oldOrder == nil {
+		return nil, nil
+	}
+	if !newOk || newOrder == nil {
 		return nil, nil
 	}
 
