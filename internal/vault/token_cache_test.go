@@ -44,6 +44,7 @@ import (
 
 	cmapiv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
+	cmerrors "github.com/cert-manager/cert-manager/pkg/util/errors"
 	"github.com/cert-manager/cert-manager/test/unit/gen"
 	"github.com/cert-manager/cert-manager/test/unit/listers"
 )
@@ -902,6 +903,73 @@ func TestTokenCacheSignForbiddenTwiceReturnsTheSecondError(t *testing.T) {
 	require.NoError(t, v.setToken(t.Context(), client))
 	require.Equal(t, "token-2", client.Token())
 	require.Equal(t, 2, client.logins)
+}
+
+func TestTokenCacheSignForbiddenLoginErrorIsRetryable(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	csrPEM := generateCSR(t, generateRSAPrivateKey(t))
+	v, client := newSigningVault("uid-login-fail")
+	next := numberedTokens(3600)
+	client.login = next
+	require.NoError(t, v.setToken(t.Context(), client))
+
+	counter, resp, signErr := countedBody(`{"errors":["permission denied"]}`)
+	client.sign = func(string) (*vaultapi.Response, error) {
+		return resp, signErr
+	}
+	client.login = func() (string, int, error) {
+		return "", 0, errors.New("vault unavailable")
+	}
+
+	_, _, err := v.Sign(csrPEM, time.Minute)
+	cause, ok := TokenRefreshCause(err)
+	require.True(t, ok)
+	require.ErrorContains(t, cause, "error logging in to Vault server: vault unavailable")
+	require.Equal(t, []string{"token-1"}, client.signTokens)
+	require.Equal(t, 2, client.logins)
+	require.Equal(t, 1, counter.n)
+
+	// The rejected token was dropped and the failed login was not stored.
+	client.login = next
+	require.NoError(t, v.setToken(t.Context(), client))
+	require.Equal(t, "token-2", client.Token())
+	require.Equal(t, 3, client.logins)
+}
+
+func TestTokenCacheSignForbiddenLoginErrorHidesResponseBody(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	csrPEM := generateCSR(t, generateRSAPrivateKey(t))
+	v, client := newSigningVault("uid-login-body")
+	require.NoError(t, v.setToken(t.Context(), client))
+
+	const sentinel = "secret-from-the-vault-proxy"
+	client.sign = func(string) (*vaultapi.Response, error) {
+		_, resp, err := countedBody(`{"errors":["permission denied"]}`)
+		return resp, err
+	}
+	client.login = func() (string, int, error) {
+		return "", 0, &vaultapi.ResponseError{
+			StatusCode: http.StatusBadGateway,
+			RawError:   true,
+			Errors:     []string{sentinel},
+		}
+	}
+
+	_, _, err := v.Sign(csrPEM, time.Minute)
+	cause, ok := TokenRefreshCause(err)
+	require.True(t, ok)
+	require.NotContains(t, err.Error(), sentinel)
+	require.NotContains(t, cause.Error(), sentinel)
+	require.ErrorContains(t, cause, "HTTP 502")
+	var respErr *vaultapi.ResponseError
+	require.ErrorAs(t, cause, &respErr)
+}
+
+func TestTokenRefreshCauseKeepsInvalidData(t *testing.T) {
+	err := sanitizeError(NewTokenRefreshError(cmerrors.NewInvalidData("bad %s", "issuer")))
+	cause, ok := TokenRefreshCause(err)
+	require.True(t, ok)
+	require.True(t, cmerrors.IsInvalidData(cause))
 }
 
 func TestTokenCacheSignForbiddenWithoutCacheDoesNotRetry(t *testing.T) {

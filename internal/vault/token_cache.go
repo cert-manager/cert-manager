@@ -157,6 +157,37 @@ func (v *Vault) tokenWithAWSAuth(ctx context.Context, client Client, auth *v1.Va
 	})
 }
 
+// tokenRefreshError is a login failure while replacing a cached token Vault
+// rejected. Callers retry it the way they retry a failure from New. A sign
+// error is final.
+type tokenRefreshError struct {
+	err error
+}
+
+func (e *tokenRefreshError) Error() string { return e.err.Error() }
+
+func (e *tokenRefreshError) Unwrap() error { return e.err }
+
+// NewTokenRefreshError marks err as a login failure during a cached-token
+// retry. A nil err returns nil.
+func NewTokenRefreshError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &tokenRefreshError{err: err}
+}
+
+// TokenRefreshCause returns the login error when err is a token refresh
+// failure. The cause is what a caller classifies, so an InvalidData or
+// NotFound error keeps the type the existing checks expect.
+func TokenRefreshCause(err error) (error, bool) {
+	refresh, ok := errors.AsType[*tokenRefreshError](err)
+	if !ok {
+		return nil, false
+	}
+	return refresh.err, true
+}
+
 // refreshTokenAfterAuthFailure reports whether err is a Vault 403 for an
 // auth method whose token is cached. The entry is deleted so the caller can
 // log in once and sign once more. Vault uses 403 both when a token is

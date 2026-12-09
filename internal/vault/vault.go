@@ -220,14 +220,16 @@ func (v *Vault) sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []b
 
 	// A cached token can be revoked before its lease is up. Vault reports
 	// that, and a policy denial, as a 403. When the cache is on, drop the
-	// entry, log in once, and post the sign once more.
+	// entry, log in once, and post the sign once more. A login error is
+	// returned as a token refresh error so the caller retries it the way it
+	// retries a failure from New. A second 403 stays a sign error.
 	resp, err := v.rawSign(parameters)
 	if v.refreshTokenAfterAuthFailure(err) {
 		if resp != nil {
 			_ = resp.Body.Close()
 		}
 		if err := v.setToken(v.requestContext(), v.client); err != nil {
-			return nil, nil, err
+			return nil, nil, &tokenRefreshError{err: err}
 		}
 		resp, err = v.rawSign(parameters)
 	}
