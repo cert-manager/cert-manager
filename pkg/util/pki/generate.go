@@ -52,10 +52,17 @@ const (
 	// defined: key generation, key matching and CSR signature algorithm
 	// selection all read it.
 	//
-	// P-384 is the smallest curve endorsed for ECDSA by CNSA 2.0, whose
-	// transition guidance is to "verify the use of RSA 3K or P-384 as the base
-	// size for roots when updating infrastructure"; 256-bit curves are
-	// excluded. Do not lower this value without revisiting that guidance.
+	// P-384 is the ECDSA curve of the NSA's Commercial National Security
+	// Algorithm Suite 1.0, which admits no smaller curve. The CNSA 1.0
+	// profiles for the artefacts cert-manager produces are RFC 8603, for X.509
+	// certificates and CRLs, and RFC 9151, for TLS; both require ECDSA on
+	// P-384 with SHA-384.
+	//
+	// CNSA 2.0 does not name ECDSA at all. Its replacement for ECDSA
+	// signatures is ML-DSA, which cert-manager offers behind the
+	// MLDSAPrivateKeys feature gate. This default is therefore an interim
+	// step within ECC rather than a post-quantum one: do not read it as
+	// following CNSA 2.0, and do not lower it without revisiting CNSA 1.0.
 	// Users who need P-256 can request it explicitly via spec.privateKey.size.
 	//
 	// When changing this value, add the old one to

@@ -87,6 +87,12 @@ record_ecdsa_default_cert() {
 verify_ecdsa_default_cert_unchanged() {
 	echo "+++ Checking that upgrading does not re-issue ${ECDSA_CERT}..."
 
+	# The controller, not the webhook, is what would re-issue the Certificate,
+	# so the poll below only tests anything once the new controller is running.
+	# Callers wait for the webhook before reaching here, which on the static
+	# manifest path is the only thing they wait for.
+	$kubectl rollout status deployment/cert-manager --namespace "${NAMESPACE}" --timeout=180s
+
 	# Poll for a window rather than checking once, both to give the upgraded
 	# controller time to reconcile every Certificate at least once and so that
 	# a re-issue which then settles still fails the test.

@@ -476,7 +476,7 @@ func TestProcessItem(t *testing.T) {
 				Name:      "output",
 				Data:      map[string][]byte{"tls.key": mustGenerateECDSA(t, pki.ECCurve256)},
 			}},
-			expectedEvents: []string{`Warning CannotRegenerateKey User intervention required: existing private key in Secret "output" does not match requirements on Certificate resource, mismatching fields: [spec.privateKey.algorithm], but cert-manager cannot create new private key as the Certificate's .spec.privateKey.rotationPolicy is unset or set to Never. To allow cert-manager to create a new private key you can set .spec.privateKey.rotationPolicy to 'Always' (this will result in the private key being regenerated every time a cert is renewed) `},
+			expectedEvents: []string{`Warning CannotRegenerateKey User intervention required: existing private key in Secret "output" does not match requirements on Certificate resource, mismatching fields: [spec.privateKey.algorithm], but cert-manager cannot create new private key as the Certificate's .spec.privateKey.rotationPolicy is set to 'Never'. To allow cert-manager to create a new private key you can set .spec.privateKey.rotationPolicy to 'Always' (this will result in the private key being regenerated every time a cert is renewed) `},
 			expectedActions: []testpkg.Action{
 				testpkg.NewAction(coretesting.NewUpdateSubresourceAction(
 					cmapi.SchemeGroupVersion.WithResource("certificates"),
@@ -533,7 +533,7 @@ func TestProcessItem(t *testing.T) {
 			}},
 			expectedEvents: []string{
 				`Normal Reused Reusing private key stored in existing Secret resource "output"`,
-				`Normal ReusedLegacyKey The private key in Secret "output" is a P-256 key, generated under a previous default for spec.privateKey.size; a new Certificate would get a P-384 key. It is still valid and cert-manager will keep using it, but will not replace it because spec.privateKey.rotationPolicy is unset or set to 'Never'. To move to P-384, set spec.privateKey.rotationPolicy to 'Always', or set spec.privateKey.size explicitly to choose a curve`,
+				`Normal ReusedLegacyKey The private key in Secret "output" is a P-256 key, generated under a previous default for spec.privateKey.size; a new Certificate would get a P-384 key. It is still valid and cert-manager will keep using it, but will not replace it because spec.privateKey.rotationPolicy is 'Never'. To move to P-384, set spec.privateKey.rotationPolicy to 'Always'; the next renewal will then generate a new key. To stay on P-256, record that by setting spec.privateKey.size to 256`,
 			},
 			expectedActions: []testpkg.Action{
 				testpkg.NewAction(coretesting.NewGetAction(
@@ -674,7 +674,7 @@ func TestProcessItem(t *testing.T) {
 				Name:      "output",
 				Data:      map[string][]byte{"tls.key": mustGenerateECDSA(t, pki.ECCurve256)},
 			}},
-			expectedEvents: []string{`Warning CannotRegenerateKey User intervention required: existing private key in Secret "output" does not match requirements on Certificate resource, mismatching fields: [spec.privateKey.size], but cert-manager cannot create new private key as the Certificate's .spec.privateKey.rotationPolicy is unset or set to Never. To allow cert-manager to create a new private key you can set .spec.privateKey.rotationPolicy to 'Always' (this will result in the private key being regenerated every time a cert is renewed) `},
+			expectedEvents: []string{`Warning CannotRegenerateKey User intervention required: existing private key in Secret "output" does not match requirements on Certificate resource, mismatching fields: [spec.privateKey.size], but cert-manager cannot create new private key as the Certificate's .spec.privateKey.rotationPolicy is set to 'Never'. To allow cert-manager to create a new private key you can set .spec.privateKey.rotationPolicy to 'Always' (this will result in the private key being regenerated every time a cert is renewed) `},
 			expectedActions: []testpkg.Action{
 				testpkg.NewAction(coretesting.NewUpdateSubresourceAction(
 					cmapi.SchemeGroupVersion.WithResource("certificates"),

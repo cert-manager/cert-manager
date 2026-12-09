@@ -454,8 +454,7 @@ func TestTriggerController_PreviousDefaultECDSAKeySizeRenewsOnSchedule(t *testin
 	}
 
 	// 1. The key is on a superseded default, but the certificate is nowhere
-	// near expiry, so nothing should happen. This is the assertion that would
-	// have failed before previousDefaultECDSAKeySizes existed.
+	// near expiry, so nothing should happen.
 	t.Logf("Ensuring a Certificate with a P-%d key does not have the Issuing condition for 2s...", previousDefault)
 	ensureCertificateDoesNotHaveIssuingCondition(t, t.Context(), cmCl, namespace, certName)
 

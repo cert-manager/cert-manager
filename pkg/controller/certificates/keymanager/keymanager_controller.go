@@ -259,7 +259,7 @@ func (c *controller) createNextPrivateKeyRotationPolicyNever(ctx context.Context
 	}
 	violations := pki.PrivateKeyMatchesSpec(pk, crt.Spec)
 	if len(violations) > 0 {
-		c.recorder.Eventf(crt, corev1.EventTypeWarning, reasonCannotRegenerateKey, "User intervention required: existing private key in Secret %q does not match requirements on Certificate resource, mismatching fields: %v, but cert-manager cannot create new private key as the Certificate's .spec.privateKey.rotationPolicy is unset or set to Never. To allow cert-manager to create a new private key you can set .spec.privateKey.rotationPolicy to 'Always' (this will result in the private key being regenerated every time a cert is renewed) ", crt.Spec.SecretName, violations)
+		c.recorder.Eventf(crt, corev1.EventTypeWarning, reasonCannotRegenerateKey, "User intervention required: existing private key in Secret %q does not match requirements on Certificate resource, mismatching fields: %v, but cert-manager cannot create new private key as the Certificate's .spec.privateKey.rotationPolicy is set to 'Never'. To allow cert-manager to create a new private key you can set .spec.privateKey.rotationPolicy to 'Always' (this will result in the private key being regenerated every time a cert is renewed) ", crt.Spec.SecretName, violations)
 		// There is no next private key, so do not leave a stale or untrusted
 		// name in the status field while we wait for the user.
 		return c.setNextPrivateKeySecretName(ctx, crt, nil)
@@ -280,8 +280,8 @@ func (c *controller) createNextPrivateKeyRotationPolicyNever(ctx context.Context
 	// get.
 	if keySize, ok := pki.UsesPreviousDefaultECDSAKeySize(pk, crt.Spec); ok {
 		c.recorder.Eventf(crt, corev1.EventTypeNormal, reasonReusedLegacyKey,
-			"The private key in Secret %q is a P-%d key, generated under a previous default for spec.privateKey.size; a new Certificate would get a P-%d key. It is still valid and cert-manager will keep using it, but will not replace it because spec.privateKey.rotationPolicy is unset or set to 'Never'. To move to P-%d, set spec.privateKey.rotationPolicy to 'Always', or set spec.privateKey.size explicitly to choose a curve",
-			s.Name, keySize, pki.DefaultECDSAKeySize, pki.DefaultECDSAKeySize)
+			"The private key in Secret %q is a P-%d key, generated under a previous default for spec.privateKey.size; a new Certificate would get a P-%d key. It is still valid and cert-manager will keep using it, but will not replace it because spec.privateKey.rotationPolicy is 'Never'. To move to P-%d, set spec.privateKey.rotationPolicy to 'Always'; the next renewal will then generate a new key. To stay on P-%d, record that by setting spec.privateKey.size to %d",
+			s.Name, keySize, pki.DefaultECDSAKeySize, pki.DefaultECDSAKeySize, keySize, keySize)
 	}
 
 	return c.setNextPrivateKeySecretName(ctx, crt, &nextPkSecret.Name)
