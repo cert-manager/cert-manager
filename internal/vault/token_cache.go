@@ -41,6 +41,13 @@ import (
 // cached for the whole lease. A missing or non-positive lease is not cached.
 const vaultTokenCacheSlack = time.Minute
 
+// unshareableTokenLease is the lease readLogin returns for a token that
+// must not be presented by another caller. vaultToken turns a non-positive
+// auth lease into zero, which an unlimited token may still share, so this
+// sentinel is the only negative lease the cache sees. tokenCacheTTL treats
+// both as do-not-store.
+const unshareableTokenLease time.Duration = -1
+
 // tokenCache stores Vault client tokens.
 // The goal is avoiding 1:1 relationship between token acquisition and signing
 // operations
@@ -95,9 +102,11 @@ func tokenCacheTTL(lease time.Duration) (time.Duration, bool) {
 
 // cachedTokenResult is the value shared by singleflight. hit is true when the
 // token was already in the cache, including when another caller stored it
-// before this login started.
+// before this login started. lease is unshareableTokenLease when the token
+// must not be presented by another caller.
 type cachedTokenResult struct {
 	token string
+	lease time.Duration
 	hit   bool
 }
 
@@ -105,6 +114,8 @@ type cachedTokenResult struct {
 // cache is on. login runs on a miss. The returned token is not stored when
 // login fails, the token is empty, or the lease is non-positive. A hit is
 // recorded on v so a later 403 retries only a token that came from the cache.
+// When a use-limited token was handed to more than one caller, each caller
+// logs in again outside the group and keeps only the token from that login.
 func (v *Vault) cachedToken(key string, login func() (string, time.Duration, error)) (string, error) {
 	c := activeTokenCache.Load()
 	if c == nil {
@@ -116,7 +127,7 @@ func (v *Vault) cachedToken(key string, login func() (string, time.Duration, err
 		return token, nil
 	}
 
-	got, err, _ := c.group.Do(key, func() (any, error) {
+	got, err, shared := c.group.Do(key, func() (any, error) {
 		if token, ok := c.get(key); ok {
 			return cachedTokenResult{token: token, hit: true}, nil
 		}
@@ -128,12 +139,26 @@ func (v *Vault) cachedToken(key string, login func() (string, time.Duration, err
 		if store {
 			c.set(key, token, ttl)
 		}
-		return cachedTokenResult{token: token}, nil
+		return cachedTokenResult{token: token, lease: lease}, nil
 	})
 	if err != nil {
 		return "", err
 	}
 	result := got.(cachedTokenResult)
+	if shared && result.lease == unshareableTokenLease && result.token != "" {
+		// The login inside Do already ran. Calling it again here is this
+		// caller's own login, and it must stay outside the group or the
+		// waiters would share the new token too.
+		token, lease, err := login()
+		v.tokenFromCache.Store(false)
+		if err != nil || token == "" {
+			return token, err
+		}
+		if ttl, store := tokenCacheTTL(lease); store {
+			c.set(key, token, ttl)
+		}
+		return token, nil
+	}
 	v.tokenFromCache.Store(result.hit)
 	return result.token, nil
 }

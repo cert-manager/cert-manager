@@ -340,6 +340,51 @@ func TestTokenCacheIgnoresTokenSecretRef(t *testing.T) {
 	require.Zero(t, logins.Load())
 }
 
+func TestTokenCacheUseLimitedTokenIsNotSharedAcrossWaiters(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	v := appRoleVault(newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"), nil)
+
+	var logins atomic.Int64
+	const n = 8
+	tokens := make([]string, n)
+	errs := make([]error, n)
+	synctest.Test(t, func(t *testing.T) {
+		// The channel has to be created in the bubble. A receive on a
+		// channel created outside it does not count as durably blocked,
+		// and synctest.Wait would never return.
+		release := make(chan struct{})
+		next := numberedTokens(3600)
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Go(func() {
+				// One client per goroutine. FakeClient rewrites one shared request.
+				client := loginClient(&logins, 1, func() (string, int, error) {
+					<-release
+					return next()
+				})
+				errs[i] = v.setToken(t.Context(), client)
+				tokens[i] = client.GotToken
+			})
+		}
+		// The leader is blocked inside the shared login. The other callers
+		// are blocked on that same login. After it returns, each caller logs
+		// in again, and a receive on the closed channel returns at once.
+		synctest.Wait()
+		close(release)
+		wg.Wait()
+	})
+
+	require.Equal(t, int64(n+1), logins.Load())
+	seen := make(map[string]struct{}, n)
+	for i := range n {
+		require.NoError(t, errs[i])
+		require.NotEmpty(t, tokens[i])
+		_, dup := seen[tokens[i]]
+		require.False(t, dup, "token %s was handed to more than one caller", tokens[i])
+		seen[tokens[i]] = struct{}{}
+	}
+}
+
 func TestTokenCacheDoesNotStoreUseLimitedToken(t *testing.T) {
 	useTokenCache(t, newTestClock())
 	v := appRoleVault(newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"), nil)

@@ -30,25 +30,30 @@ func TestVaultToken(t *testing.T) {
 		nilSecret bool
 		wantToken string
 		wantLease time.Duration
+		wantShare bool
 		wantErr   string
 	}{
 		"auth lease is the token ttl": {
 			body:      `{"auth":{"client_token":"hvs.token","lease_duration":3600}}`,
 			wantToken: "hvs.token",
 			wantLease: time.Hour,
+			wantShare: true,
 		},
 		"a zero auth lease is not cached later": {
 			body:      `{"auth":{"client_token":"hvs.token","lease_duration":0}}`,
 			wantToken: "hvs.token",
+			wantShare: true,
 		},
 		"a negative auth lease is ignored": {
 			body:      `{"auth":{"client_token":"hvs.token","lease_duration":-1}}`,
 			wantToken: "hvs.token",
+			wantShare: true,
 		},
 		"num_uses zero is unlimited": {
 			body:      `{"auth":{"client_token":"hvs.token","lease_duration":3600,"num_uses":0}}`,
 			wantToken: "hvs.token",
 			wantLease: time.Hour,
+			wantShare: true,
 		},
 		"a use-limited token is not given a cacheable lease": {
 			body:      `{"auth":{"client_token":"hvs.token","lease_duration":3600,"num_uses":1}}`,
@@ -57,12 +62,15 @@ func TestVaultToken(t *testing.T) {
 		"top-level lease_duration is not the token ttl": {
 			body:      `{"lease_duration":60,"data":{"id":"legacy-token"}}`,
 			wantToken: "legacy-token",
+			wantShare: true,
 		},
 		"no token": {
-			body: `{"auth":{}}`,
+			body:      `{"auth":{}}`,
+			wantShare: true,
 		},
 		"nil secret": {
 			nilSecret: true,
+			wantShare: true,
 		},
 		"token in the wrong format": {
 			body:    `{"data":{"id":1}}`,
@@ -78,7 +86,7 @@ func TestVaultToken(t *testing.T) {
 				require.NoError(t, json.Unmarshal([]byte(test.body), login))
 			}
 
-			token, lease, err := vaultToken(login)
+			token, lease, share, err := vaultToken(login)
 			if test.wantErr != "" {
 				require.ErrorContains(t, err, test.wantErr)
 				return
@@ -86,6 +94,7 @@ func TestVaultToken(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, test.wantToken, token)
 			require.Equal(t, test.wantLease, lease)
+			require.Equal(t, test.wantShare, share)
 		})
 	}
 }

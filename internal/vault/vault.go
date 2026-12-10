@@ -569,27 +569,28 @@ type vaultLoginAuth struct {
 // vaultToken reads the client token and its TTL from a Vault login response.
 // The TTL is auth.lease_duration, in seconds. The top-level lease_duration is
 // the TTL of a dynamic secret, not of the token, so it is not used. A missing
-// auth block or a non-positive TTL returns a zero lease. A token with num_uses
-// above zero is returned with a zero lease so it is not cached: Vault revokes
-// it after that many requests.
-func vaultToken(login *vaultLogin) (string, time.Duration, error) {
+// auth block or a non-positive TTL returns a zero lease. share is false when
+// auth.num_uses is above zero: Vault revokes that token after that many
+// requests, so another caller must log in for its own. The lease stays zero.
+// readLogin turns share false into a sentinel a normal zero lease never uses.
+func vaultToken(login *vaultLogin) (string, time.Duration, bool, error) {
 	// Nil is an empty login. TestVaultToken passes nil. readLogin rejects
 	// a nil response and passes &login.
 	if login == nil {
-		return "", 0, nil
+		return "", 0, true, nil
 	}
 
 	token, err := login.token()
 	if err != nil {
-		return "", 0, err
+		return "", 0, false, err
 	}
 	if login.Auth != nil && login.Auth.NumUses > 0 {
-		return token, 0, nil
+		return token, 0, false, nil
 	}
 	if login.Auth == nil || login.Auth.LeaseDuration <= 0 {
-		return token, 0, nil
+		return token, 0, true, nil
 	}
-	return token, time.Duration(login.Auth.LeaseDuration) * time.Second, nil
+	return token, time.Duration(login.Auth.LeaseDuration) * time.Second, true, nil
 }
 
 func (l *vaultLogin) token() (string, error) {
@@ -616,9 +617,15 @@ func readLogin(resp *vault.Response) (string, time.Duration, error) {
 	if err := resp.DecodeJSON(&login); err != nil {
 		return "", 0, fmt.Errorf("unable to decode JSON payload: %s", err.Error())
 	}
-	token, lease, err := vaultToken(&login)
+	token, lease, share, err := vaultToken(&login)
 	if err != nil {
 		return "", 0, fmt.Errorf("unable to read token: %s", err.Error())
+	}
+	// A zero lease is an unlimited token that is safe to hand to every
+	// singleflight waiter. A use-limited token must not be, and the sentinel
+	// is how the cache tells those two results apart.
+	if !share {
+		lease = unshareableTokenLease
 	}
 	return token, lease, nil
 }
