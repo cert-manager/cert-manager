@@ -691,14 +691,10 @@ func (v *Vault) requestTokenWithClientCertificate(client Client, clientCertifica
 			return "", 0, fmt.Errorf("error reading client certificate: %s", err.Error())
 		}
 
-		// Setting up a short lived client with a configured client certificate.
-		// It is only meant to be used for requesting a Vault token. We clone
-		// http.Client's Transport separately as it has to be adjusted and does
-		// not seem to be cloned by CloneConfig.
+		// The login certificate is only for this token request. CloneConfig copies
+		// the http.Client and leaves the shared transport in place.
 		cfg := client.CloneConfig()
-		tmpTransport := cfg.HttpClient.Transport.(*http.Transport).Clone()
-		tmpTransport.TLSClientConfig.Certificates = append(tmpTransport.TLSClientConfig.Certificates, clientCertificate)
-		cfg.HttpClient.Transport = tmpTransport
+		cfg.HttpClient.Transport = clientCertLoginTransport(cfg.HttpClient.Transport.(*http.Transport), clientCertificate)
 		rawClient, err := vault.NewClient(cfg)
 		if err != nil {
 			return "", 0, fmt.Errorf("error initializing intermediary Vault client: %s", err.Error())
@@ -736,6 +732,21 @@ func (v *Vault) requestTokenWithClientCertificate(client Client, clientCertifica
 	}
 
 	return token, lease, nil
+}
+
+// clientCertLoginTransport is a one-login transport that presents
+// clientCertificate. tls.Config.Clone shares the Certificates backing
+// array, so appending the login certificate writes into the pooled
+// transport when that slice has spare capacity. The slice is copied first.
+func clientCertLoginTransport(base *http.Transport, clientCertificate tls.Certificate) *http.Transport {
+	cloned := base.Clone()
+	if cloned.TLSClientConfig == nil {
+		cloned.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	certs := append([]tls.Certificate{}, cloned.TLSClientConfig.Certificates...)
+	certs = append(certs, clientCertificate)
+	cloned.TLSClientConfig.Certificates = certs
+	return cloned
 }
 
 func (v *Vault) requestTokenWithKubernetesAuth(ctx context.Context, client Client, kubernetesAuth *v1.VaultKubernetesAuth) (string, time.Duration, error) {

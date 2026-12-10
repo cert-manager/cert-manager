@@ -20,6 +20,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -182,6 +183,11 @@ func TestVaultTransportClientCertificateLoginDoesNotMutateSharedTransport(t *tes
 	shared := cfg.HttpClient.Transport.(*http.Transport)
 	require.Len(t, shared.TLSClientConfig.Certificates, 1)
 	leafBefore := append([]byte(nil), shared.TLSClientConfig.Certificates[0].Certificate[0]...)
+	// Spare capacity makes an aliased append visible. tls.Config.Clone shares
+	// the slice header, so a write into the extra slot changes this transport.
+	padded := make([]tls.Certificate, 1, 2)
+	padded[0] = shared.TLSClientConfig.Certificates[0]
+	shared.TLSClientConfig.Certificates = padded
 	tlsConfig := shared.TLSClientConfig
 
 	client, err := vaultapi.NewClient(cfg)
@@ -196,10 +202,82 @@ func TestVaultTransportClientCertificateLoginDoesNotMutateSharedTransport(t *tes
 	require.Same(t, tlsConfig, shared.TLSClientConfig)
 	require.Len(t, shared.TLSClientConfig.Certificates, 1)
 	require.Equal(t, leafBefore, shared.TLSClientConfig.Certificates[0].Certificate[0])
+	require.Empty(t, shared.TLSClientConfig.Certificates[:2][1].Certificate)
 
 	again, err := v.newConfig()
 	require.NoError(t, err)
 	require.Same(t, shared, again.HttpClient.Transport)
+}
+
+// TestVaultTransportClientCertificateLoginKeepsItsHTTP2Conn checks that the
+// login certificate is presented on the token request and that a later
+// request on the shared client is not. Transport.Clone on Go 1.27 leaves
+// TLSNextProto nil, so the login connection is not inserted into the pool
+// the issuer client keeps using.
+func TestVaultTransportClientCertificateLoginKeepsItsHTTP2Conn(t *testing.T) {
+	authCert, authKey := mustSelfSignedPEM(t, "auth.example.com")
+
+	type seenRequest struct {
+		proto string
+		cn    string
+	}
+	var mu sync.Mutex
+	var seen []seenRequest
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cn := ""
+		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+			cn = r.TLS.PeerCertificates[0].Subject.CommonName
+		}
+		mu.Lock()
+		seen = append(seen, seenRequest{proto: r.Proto, cn: cn})
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if _, err := io.WriteString(w, `{"auth":{"client_token":"token-1","lease_duration":60}}`); err != nil {
+			return
+		}
+	}))
+	srv.EnableHTTP2 = true
+	srv.TLS = &tls.Config{ClientAuth: tls.RequestClientCert}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+	v := &Vault{
+		namespace: "test-namespace",
+		secretsLister: secretDataLister(map[string]map[string][]byte{
+			"auth-client": {
+				corev1.TLSCertKey:       []byte(authCert),
+				corev1.TLSPrivateKeyKey: []byte(authKey),
+			},
+		}),
+		issuer: gen.Issuer("vault-issuer", gen.SetIssuerVault(cmapiv1.VaultIssuer{
+			Server:   srv.URL,
+			CABundle: caPEM,
+		})),
+	}
+
+	cfg, err := v.newConfig()
+	require.NoError(t, err)
+	cfg.MaxRetries = 0
+	client, err := vaultapi.NewClient(cfg)
+	require.NoError(t, err)
+
+	_, _, err = v.requestTokenWithClientCertificate(&vaultClientWrapper{Client: client}, &cmapiv1.VaultClientCertificateAuth{
+		SecretName: "auth-client",
+		Name:       "role",
+	})
+	require.NoError(t, err)
+
+	resp, err := client.Logical().ReadRaw("sys/health")
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.Equal(t, []seenRequest{
+		{proto: "HTTP/2.0", cn: "auth.example.com"},
+		{proto: "HTTP/2.0", cn: ""},
+	}, seen)
 }
 
 func TestVaultTransportPoolExpiresAfterIdle(t *testing.T) {
