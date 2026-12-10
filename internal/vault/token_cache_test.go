@@ -42,6 +42,7 @@ import (
 	"k8s.io/utils/clock"
 	fakeclock "k8s.io/utils/clock/testing"
 
+	vaultfake "github.com/cert-manager/cert-manager/internal/vault/fake"
 	cmapiv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
 	cmerrors "github.com/cert-manager/cert-manager/pkg/util/errors"
@@ -94,54 +95,32 @@ func appRoleVault(iss cmapiv1.GenericIssuer, secret *corev1.Secret) *Vault {
 	}
 }
 
-// scriptedClient counts Vault logins. next chooses the token, lease, and error
-// for each login. SetToken records the token cachedToken handed back.
-// Each call gets its own request, because vaultfake.FakeClient rewrites one
-// shared *vault.Request.
-type scriptedClient struct {
-	logins  *atomic.Int64
-	numUses int
-	next    func() (token string, leaseSeconds int, err error)
-
-	mu  sync.Mutex
-	got string
-}
-
-func (c *scriptedClient) NewRequest(method, requestPath string) *vaultapi.Request {
-	return &vaultapi.Request{}
-}
-
-func (c *scriptedClient) RawRequest(*vaultapi.Request) (*vaultapi.Response, error) {
-	c.logins.Add(1)
-	token, lease, err := c.next()
-	if err != nil {
-		return nil, err
+// loginClient counts Vault logins. next chooses the token, lease, and error
+// for each login. GotToken records the token setToken handed back. Each call
+// gets its own client, because FakeClient rewrites one shared request.
+func loginClient(logins *atomic.Int64, numUses int, next func() (token string, leaseSeconds int, err error)) *vaultfake.FakeClient {
+	client := vaultfake.NewFakeClient()
+	client.RawRequestFn = func(*vaultapi.Request) (*vaultapi.Response, error) {
+		logins.Add(1)
+		token, lease, err := next()
+		if err != nil {
+			return nil, err
+		}
+		body := fmt.Sprintf(`{"auth":{"client_token":%q,"lease_duration":%d,"num_uses":%d}}`, token, lease, numUses)
+		return &vaultapi.Response{Response: &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}}, nil
 	}
-	body := fmt.Sprintf(`{"auth":{"client_token":%q,"lease_duration":%d,"num_uses":%d}}`, token, lease, c.numUses)
-	return &vaultapi.Response{Response: &http.Response{
-		StatusCode: http.StatusOK,
-		Body:       io.NopCloser(strings.NewReader(body)),
-	}}, nil
+	return client
 }
 
-func (c *scriptedClient) SetToken(v string) {
-	c.mu.Lock()
-	c.got = v
-	c.mu.Unlock()
-}
-
-func (c *scriptedClient) Token() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.got
-}
-
-func (c *scriptedClient) CloneConfig() *vaultapi.Config {
-	return vaultapi.DefaultConfig()
-}
-
-func (c *scriptedClient) Write(path string, data map[string]any) (*vaultapi.Secret, error) {
-	return nil, errors.New("unexpected Write")
+// signIn logs v in through a fresh client and returns the token it stored.
+func signIn(t *testing.T, v *Vault, logins *atomic.Int64, next func() (token string, leaseSeconds int, err error)) string {
+	t.Helper()
+	client := loginClient(logins, 0, next)
+	require.NoError(t, v.setToken(t.Context(), client))
+	return client.GotToken
 }
 
 func numberedTokens(leaseSeconds int) func() (string, int, error) {
@@ -161,9 +140,7 @@ func TestTokenCacheDisabledLogsInEveryTime(t *testing.T) {
 
 	var tokens []string
 	for range 3 {
-		client := &scriptedClient{logins: &logins, next: next}
-		require.NoError(t, v.setToken(t.Context(), client))
-		tokens = append(tokens, client.Token())
+		tokens = append(tokens, signIn(t, v, &logins, next))
 	}
 
 	require.Equal(t, int64(3), logins.Load())
@@ -193,9 +170,9 @@ func TestTokenCacheBurstUsesOneLogin(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				client := &scriptedClient{logins: &logins, next: next}
+				client := loginClient(&logins, 0, next)
 				errs[i] = v.setToken(t.Context(), client)
-				tokens[i] = client.Token()
+				tokens[i] = client.GotToken
 			}()
 		}
 		// The leader is blocked inside the login. The other callers are
@@ -224,20 +201,14 @@ func TestTokenCacheExpiresOneMinuteBeforeLease(t *testing.T) {
 
 	var logins atomic.Int64
 	next := numberedTokens(int((2 * time.Hour).Seconds()))
-	signIn := func() string {
-		t.Helper()
-		client := &scriptedClient{logins: &logins, next: next}
-		require.NoError(t, v.setToken(t.Context(), client))
-		return client.Token()
-	}
 
-	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-1", signIn(t, v, &logins, next))
 	clk.Step(2*time.Hour - time.Minute - time.Nanosecond)
-	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-1", signIn(t, v, &logins, next))
 	require.Equal(t, int64(1), logins.Load())
 
 	clk.Step(time.Nanosecond)
-	require.Equal(t, "token-2", signIn())
+	require.Equal(t, "token-2", signIn(t, v, &logins, next))
 	require.Equal(t, int64(2), logins.Load())
 }
 
@@ -248,21 +219,15 @@ func TestTokenCacheKeepsShortLeaseForItsWholeLife(t *testing.T) {
 
 	var logins atomic.Int64
 	next := numberedTokens(30)
-	signIn := func() string {
-		t.Helper()
-		client := &scriptedClient{logins: &logins, next: next}
-		require.NoError(t, v.setToken(t.Context(), client))
-		return client.Token()
-	}
 
-	require.Equal(t, "token-1", signIn())
-	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-1", signIn(t, v, &logins, next))
+	require.Equal(t, "token-1", signIn(t, v, &logins, next))
 	clk.Step(30*time.Second - time.Nanosecond)
-	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-1", signIn(t, v, &logins, next))
 	require.Equal(t, int64(1), logins.Load())
 
 	clk.Step(time.Nanosecond)
-	require.Equal(t, "token-2", signIn())
+	require.Equal(t, "token-2", signIn(t, v, &logins, next))
 	require.Equal(t, int64(2), logins.Load())
 }
 
@@ -273,21 +238,15 @@ func TestTokenCacheKeepsLeaseEqualToSlack(t *testing.T) {
 
 	var logins atomic.Int64
 	next := numberedTokens(int(time.Minute.Seconds()))
-	signIn := func() string {
-		t.Helper()
-		client := &scriptedClient{logins: &logins, next: next}
-		require.NoError(t, v.setToken(t.Context(), client))
-		return client.Token()
-	}
 
-	require.Equal(t, "token-1", signIn())
-	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-1", signIn(t, v, &logins, next))
+	require.Equal(t, "token-1", signIn(t, v, &logins, next))
 	clk.Step(time.Minute - time.Nanosecond)
-	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-1", signIn(t, v, &logins, next))
 	require.Equal(t, int64(1), logins.Load())
 
 	clk.Step(time.Nanosecond)
-	require.Equal(t, "token-2", signIn())
+	require.Equal(t, "token-2", signIn(t, v, &logins, next))
 	require.Equal(t, int64(2), logins.Load())
 }
 
@@ -295,19 +254,13 @@ func TestTokenCacheDoesNotShareAcrossIssuers(t *testing.T) {
 	useTokenCache(t, newTestClock())
 	var logins atomic.Int64
 	next := numberedTokens(3600)
-	signIn := func(v *Vault) string {
-		t.Helper()
-		client := &scriptedClient{logins: &logins, next: next}
-		require.NoError(t, v.setToken(t.Context(), client))
-		return client.Token()
-	}
 
 	first := appRoleVault(newAppRoleIssuer("issuer-a", "ns", "uid-a", "", "pki/sign/role"), nil)
 	second := appRoleVault(newAppRoleIssuer("issuer-b", "ns", "uid-b", "", "pki/sign/role"), nil)
 
-	require.Equal(t, "token-1", signIn(first))
-	require.Equal(t, "token-2", signIn(second))
-	require.Equal(t, "token-1", signIn(first))
+	require.Equal(t, "token-1", signIn(t, first, &logins, next))
+	require.Equal(t, "token-2", signIn(t, second, &logins, next))
+	require.Equal(t, "token-1", signIn(t, first, &logins, next))
 	require.Equal(t, int64(2), logins.Load())
 }
 
@@ -324,16 +277,11 @@ func TestTokenCacheDoesNotReuseLoginError(t *testing.T) {
 		return "token-ok", 3600, nil
 	}
 
-	client := &scriptedClient{logins: &logins, next: next}
+	client := loginClient(&logins, 0, next)
 	require.EqualError(t, v.setToken(t.Context(), client), "error logging in to Vault server: vault unavailable")
 
-	client = &scriptedClient{logins: &logins, next: next}
-	require.NoError(t, v.setToken(t.Context(), client))
-	require.Equal(t, "token-ok", client.Token())
-
-	client = &scriptedClient{logins: &logins, next: next}
-	require.NoError(t, v.setToken(t.Context(), client))
-	require.Equal(t, "token-ok", client.Token())
+	require.Equal(t, "token-ok", signIn(t, v, &logins, next))
+	require.Equal(t, "token-ok", signIn(t, v, &logins, next))
 	require.Equal(t, int64(2), logins.Load())
 }
 
@@ -345,9 +293,7 @@ func TestTokenCacheSkipsZeroLeaseAndEmptyToken(t *testing.T) {
 		var logins atomic.Int64
 		next := numberedTokens(0)
 		for i := 1; i <= 2; i++ {
-			client := &scriptedClient{logins: &logins, next: next}
-			require.NoError(t, v.setToken(t.Context(), client))
-			require.Equal(t, fmt.Sprintf("token-%d", i), client.Token())
+			require.Equal(t, fmt.Sprintf("token-%d", i), signIn(t, v, &logins, next))
 		}
 		require.Equal(t, int64(2), logins.Load())
 	})
@@ -365,9 +311,7 @@ func TestTokenCacheSkipsZeroLeaseAndEmptyToken(t *testing.T) {
 			return "", 3600, nil
 		}
 		for range 2 {
-			client := &scriptedClient{logins: &logins, next: next}
-			require.NoError(t, v.setToken(t.Context(), client))
-			require.Empty(t, client.Token())
+			require.Empty(t, signIn(t, v, &logins, next))
 		}
 		require.Equal(t, int64(2), logins.Load())
 	})
@@ -387,20 +331,14 @@ func TestTokenCacheIgnoresTokenSecretRef(t *testing.T) {
 	}))
 	v := appRoleVault(iss, secret)
 	var logins atomic.Int64
-
-	read := func() string {
-		t.Helper()
-		client := &scriptedClient{logins: &logins, next: func() (string, int, error) {
-			t.Fatal("tokenSecretRef authenticated to Vault")
-			return "", 0, nil
-		}}
-		require.NoError(t, v.setToken(t.Context(), client))
-		return client.Token()
+	next := func() (string, int, error) {
+		t.Fatal("tokenSecretRef authenticated to Vault")
+		return "", 0, nil
 	}
 
-	require.Equal(t, "token-a", read())
+	require.Equal(t, "token-a", signIn(t, v, &logins, next))
 	secret.Data["token"] = []byte("token-b")
-	require.Equal(t, "token-b", read())
+	require.Equal(t, "token-b", signIn(t, v, &logins, next))
 	require.Zero(t, logins.Load())
 }
 
@@ -410,15 +348,11 @@ func TestTokenCacheDoesNotStoreUseLimitedToken(t *testing.T) {
 
 	var logins atomic.Int64
 	next := numberedTokens(3600)
-	signIn := func() string {
-		t.Helper()
-		client := &scriptedClient{logins: &logins, numUses: 1, next: next}
+	for _, want := range []string{"token-1", "token-2"} {
+		client := loginClient(&logins, 1, next)
 		require.NoError(t, v.setToken(t.Context(), client))
-		return client.Token()
+		require.Equal(t, want, client.GotToken)
 	}
-
-	require.Equal(t, "token-1", signIn())
-	require.Equal(t, "token-2", signIn())
 	require.Equal(t, int64(2), logins.Load())
 }
 
@@ -432,18 +366,12 @@ func TestTokenCacheRelogsWhenCredentialSecretChanges(t *testing.T) {
 
 	var logins atomic.Int64
 	next := numberedTokens(3600)
-	signIn := func() string {
-		t.Helper()
-		client := &scriptedClient{logins: &logins, next: next}
-		require.NoError(t, v.setToken(t.Context(), client))
-		return client.Token()
-	}
 
-	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-1", signIn(t, v, &logins, next))
 	// The apiserver bumps resourceVersion when the Secret data changes.
 	secret.ResourceVersion = "2"
 	secret.Data["secret-id"] = []byte("rotated")
-	require.Equal(t, "token-2", signIn())
+	require.Equal(t, "token-2", signIn(t, v, &logins, next))
 	require.Equal(t, int64(2), logins.Load())
 }
 
@@ -472,12 +400,12 @@ func TestTokenCacheDoesNotUseTokenWhenCredentialSecretIsGone(t *testing.T) {
 	}
 
 	var logins atomic.Int64
-	client := &scriptedClient{logins: &logins, next: numberedTokens(3600)}
+	client := loginClient(&logins, 0, numberedTokens(3600))
 	require.NoError(t, v.setToken(t.Context(), client))
-	require.Equal(t, "token-1", client.Token())
+	require.Equal(t, "token-1", client.GotToken)
 
 	getErr = apierrors.NewNotFound(corev1.Resource("secrets"), "approle")
-	err := v.setToken(t.Context(), &scriptedClient{logins: &logins, next: numberedTokens(3600)})
+	err := v.setToken(t.Context(), loginClient(&logins, 0, numberedTokens(3600)))
 	require.True(t, apierrors.IsNotFound(err))
 	require.Equal(t, int64(1), logins.Load())
 }
@@ -489,22 +417,16 @@ func TestTokenCacheKeyIgnoresPKIPathAndDefaultMount(t *testing.T) {
 
 	var logins atomic.Int64
 	next := numberedTokens(3600)
-	signIn := func() string {
-		t.Helper()
-		client := &scriptedClient{logins: &logins, next: next}
-		require.NoError(t, v.setToken(t.Context(), client))
-		return client.Token()
-	}
 
-	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-1", signIn(t, v, &logins, next))
 	iss.Spec.Vault.Path = "pki/sign/b"
-	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-1", signIn(t, v, &logins, next))
 	iss.Spec.Vault.Auth.AppRole.Path = "approle"
-	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-1", signIn(t, v, &logins, next))
 	require.Equal(t, int64(1), logins.Load())
 
 	iss.Spec.Vault.Auth.AppRole.Path = "custom"
-	require.Equal(t, "token-2", signIn())
+	require.Equal(t, "token-2", signIn(t, v, &logins, next))
 	require.Equal(t, int64(2), logins.Load())
 }
 
@@ -536,20 +458,14 @@ func TestTokenCacheKubernetesAuthReusesVaultToken(t *testing.T) {
 
 	var logins atomic.Int64
 	next := numberedTokens(3600)
-	signIn := func() string {
-		t.Helper()
-		client := &scriptedClient{logins: &logins, next: next}
-		require.NoError(t, v.setToken(t.Context(), client))
-		return client.Token()
-	}
 
-	require.Equal(t, "token-1", signIn())
-	require.Equal(t, "token-1", signIn())
+	require.Equal(t, "token-1", signIn(t, v, &logins, next))
+	require.Equal(t, "token-1", signIn(t, v, &logins, next))
 	require.Equal(t, int64(1), created.Load())
 	require.Equal(t, int64(1), logins.Load())
 
 	clk.Step(3600*time.Second - time.Minute)
-	require.Equal(t, "token-2", signIn())
+	require.Equal(t, "token-2", signIn(t, v, &logins, next))
 	require.Equal(t, int64(2), created.Load())
 	require.Equal(t, int64(2), logins.Load())
 }
