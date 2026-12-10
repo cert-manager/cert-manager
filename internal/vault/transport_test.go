@@ -285,7 +285,7 @@ func TestVaultTransportPoolClosesIdleConnections(t *testing.T) {
 
 	get := func() string {
 		t.Helper()
-		req, err := http.NewRequest(http.MethodGet, srv.URL, nil)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL, nil)
 		require.NoError(t, err)
 		resp, err := transport.RoundTrip(req)
 		require.NoError(t, err)

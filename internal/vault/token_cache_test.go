@@ -60,7 +60,7 @@ func newTestClock() *fakeclock.FakeClock {
 	return fakeclock.NewFakeClock(time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC))
 }
 
-func newAppRoleIssuer(name, namespace, uid, authPath, pkiPath string) *cmapiv1.Issuer {
+func newAppRoleIssuer(name, uid, authPath, pkiPath string) *cmapiv1.Issuer {
 	iss := gen.Issuer(name, gen.SetIssuerVault(cmapiv1.VaultIssuer{
 		Server:    "https://vault.example.com:8200",
 		Path:      pkiPath,
@@ -76,7 +76,7 @@ func newAppRoleIssuer(name, namespace, uid, authPath, pkiPath string) *cmapiv1.I
 			},
 		},
 	}))
-	iss.Namespace = namespace
+	iss.Namespace = "ns"
 	iss.UID = types.UID(uid)
 	return iss
 }
@@ -134,7 +134,7 @@ func TestTokenCacheDisabledLogsInEveryTime(t *testing.T) {
 	DisableTokenCache()
 	t.Cleanup(DisableTokenCache)
 
-	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+	v := appRoleVault(newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"), nil)
 	var logins atomic.Int64
 	next := numberedTokens(3600)
 
@@ -149,7 +149,7 @@ func TestTokenCacheDisabledLogsInEveryTime(t *testing.T) {
 
 func TestTokenCacheBurstUsesOneLogin(t *testing.T) {
 	useTokenCache(t, newTestClock())
-	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+	v := appRoleVault(newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"), nil)
 
 	var logins atomic.Int64
 
@@ -161,19 +161,17 @@ func TestTokenCacheBurstUsesOneLogin(t *testing.T) {
 		// channel created outside it does not count as durably blocked,
 		// and synctest.Wait would never return.
 		release := make(chan struct{})
-		next := func() (string, int, error) {
-			<-release
-			return "token-1", 3600, nil
-		}
+		next := numberedTokens(3600)
 		var wg sync.WaitGroup
 		for i := range n {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				client := loginClient(&logins, 0, next)
+			wg.Go(func() {
+				client := loginClient(&logins, 0, func() (string, int, error) {
+					<-release
+					return next()
+				})
 				errs[i] = v.setToken(t.Context(), client)
 				tokens[i] = client.GotToken
-			}()
+			})
 		}
 		// The leader is blocked inside the login. The other callers are
 		// blocked on that same login. Wait until every goroutine is there
@@ -197,7 +195,7 @@ func TestTokenCacheExpiresOneMinuteBeforeLease(t *testing.T) {
 	}
 	clk := newTestClock()
 	useTokenCache(t, clk)
-	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+	v := appRoleVault(newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"), nil)
 
 	var logins atomic.Int64
 	next := numberedTokens(int((2 * time.Hour).Seconds()))
@@ -215,7 +213,7 @@ func TestTokenCacheExpiresOneMinuteBeforeLease(t *testing.T) {
 func TestTokenCacheKeepsShortLeaseForItsWholeLife(t *testing.T) {
 	clk := newTestClock()
 	useTokenCache(t, clk)
-	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+	v := appRoleVault(newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"), nil)
 
 	var logins atomic.Int64
 	next := numberedTokens(30)
@@ -234,7 +232,7 @@ func TestTokenCacheKeepsShortLeaseForItsWholeLife(t *testing.T) {
 func TestTokenCacheKeepsLeaseEqualToSlack(t *testing.T) {
 	clk := newTestClock()
 	useTokenCache(t, clk)
-	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+	v := appRoleVault(newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"), nil)
 
 	var logins atomic.Int64
 	next := numberedTokens(int(time.Minute.Seconds()))
@@ -255,8 +253,8 @@ func TestTokenCacheDoesNotShareAcrossIssuers(t *testing.T) {
 	var logins atomic.Int64
 	next := numberedTokens(3600)
 
-	first := appRoleVault(newAppRoleIssuer("issuer-a", "ns", "uid-a", "", "pki/sign/role"), nil)
-	second := appRoleVault(newAppRoleIssuer("issuer-b", "ns", "uid-b", "", "pki/sign/role"), nil)
+	first := appRoleVault(newAppRoleIssuer("issuer-a", "uid-a", "", "pki/sign/role"), nil)
+	second := appRoleVault(newAppRoleIssuer("issuer-b", "uid-b", "", "pki/sign/role"), nil)
 
 	require.Equal(t, "token-1", signIn(t, first, &logins, next))
 	require.Equal(t, "token-2", signIn(t, second, &logins, next))
@@ -266,7 +264,7 @@ func TestTokenCacheDoesNotShareAcrossIssuers(t *testing.T) {
 
 func TestTokenCacheDoesNotReuseLoginError(t *testing.T) {
 	useTokenCache(t, newTestClock())
-	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+	v := appRoleVault(newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"), nil)
 
 	var logins atomic.Int64
 	var attempt atomic.Int64
@@ -289,7 +287,7 @@ func TestTokenCacheSkipsZeroLeaseAndEmptyToken(t *testing.T) {
 	useTokenCache(t, newTestClock())
 
 	t.Run("zero lease", func(t *testing.T) {
-		v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+		v := appRoleVault(newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"), nil)
 		var logins atomic.Int64
 		next := numberedTokens(0)
 		for i := 1; i <= 2; i++ {
@@ -324,8 +322,8 @@ func TestTokenCacheIgnoresTokenSecretRef(t *testing.T) {
 		Server: "https://vault.example.com:8200",
 		Auth: cmapiv1.VaultAuth{
 			TokenSecretRef: &cmmeta.SecretKeySelector{
-				LocalObjectReference: cmmeta.LocalObjectReference{Name: "vault-token"},
-				Key:                  "token",
+				Name: "vault-token",
+				Key:  "token",
 			},
 		},
 	}))
@@ -344,7 +342,7 @@ func TestTokenCacheIgnoresTokenSecretRef(t *testing.T) {
 
 func TestTokenCacheDoesNotStoreUseLimitedToken(t *testing.T) {
 	useTokenCache(t, newTestClock())
-	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+	v := appRoleVault(newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"), nil)
 
 	var logins atomic.Int64
 	next := numberedTokens(3600)
@@ -359,10 +357,10 @@ func TestTokenCacheDoesNotStoreUseLimitedToken(t *testing.T) {
 func TestTokenCacheRelogsWhenCredentialSecretChanges(t *testing.T) {
 	useTokenCache(t, newTestClock())
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{ResourceVersion: "1"},
-		Data:       map[string][]byte{"secret-id": []byte("original")},
+		ResourceVersion: "1",
+		Data:            map[string][]byte{"secret-id": []byte("original")},
 	}
-	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), secret)
+	v := appRoleVault(newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"), secret)
 
 	var logins atomic.Int64
 	next := numberedTokens(3600)
@@ -378,13 +376,13 @@ func TestTokenCacheRelogsWhenCredentialSecretChanges(t *testing.T) {
 func TestTokenCacheDoesNotUseTokenWhenCredentialSecretIsGone(t *testing.T) {
 	useTokenCache(t, newTestClock())
 	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{ResourceVersion: "1"},
-		Data:       map[string][]byte{"secret-id": []byte("original")},
+		ResourceVersion: "1",
+		Data:            map[string][]byte{"secret-id": []byte("original")},
 	}
 	var getErr error
 	v := &Vault{
 		namespace: "test-namespace",
-		issuer:    newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"),
+		issuer:    newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"),
 		secretsLister: listers.FakeSecretListerFrom(listers.NewFakeSecretLister(), func(f *listers.FakeSecretLister) {
 			f.SecretsFn = func(string) clientcorev1.SecretNamespaceLister {
 				return &listers.FakeSecretNamespaceLister{
@@ -412,7 +410,7 @@ func TestTokenCacheDoesNotUseTokenWhenCredentialSecretIsGone(t *testing.T) {
 
 func TestTokenCacheKeyIgnoresPKIPathAndDefaultMount(t *testing.T) {
 	useTokenCache(t, newTestClock())
-	iss := newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/a")
+	iss := newAppRoleIssuer("issuer", "uid", "", "pki/sign/a")
 	v := appRoleVault(iss, nil)
 
 	var logins atomic.Int64
@@ -471,14 +469,14 @@ func TestTokenCacheKubernetesAuthReusesVaultToken(t *testing.T) {
 }
 
 func TestTokenCacheKey(t *testing.T) {
-	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{ResourceVersion: "1"}}
-	base := newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/a")
+	secret := &corev1.Secret{ResourceVersion: "1"}
+	base := newAppRoleIssuer("issuer", "uid", "", "pki/sign/a")
 	baseVault := appRoleVault(base, secret)
 	baseKey, err := baseVault.appRoleTokenCacheKey(base.Spec.Vault.Auth.AppRole)
 	require.NoError(t, err)
 
 	t.Run("empty approle path matches the default", func(t *testing.T) {
-		other := newAppRoleIssuer("issuer", "ns", "uid", "approle", "pki/sign/b")
+		other := newAppRoleIssuer("issuer", "uid", "approle", "pki/sign/b")
 		got, err := appRoleVault(other, secret).appRoleTokenCacheKey(other.Spec.Vault.Auth.AppRole)
 		require.NoError(t, err)
 		require.Equal(t, baseKey, got)
@@ -554,10 +552,10 @@ func TestTokenCacheKey(t *testing.T) {
 
 		// With no secretName, the login certificate is the issuer TLS material.
 		iss.Spec.Vault.ClientCertSecretRef = &cmmeta.SecretKeySelector{
-			LocalObjectReference: cmmeta.LocalObjectReference{Name: "mtls"},
+			Name: "mtls",
 		}
 		iss.Spec.Vault.ClientKeySecretRef = &cmmeta.SecretKeySelector{
-			LocalObjectReference: cmmeta.LocalObjectReference{Name: "mtls"},
+			Name: "mtls",
 		}
 		fromTLS, err := v.clientCertTokenCacheKey(&cmapiv1.VaultClientCertificateAuth{})
 		require.NoError(t, err)
@@ -731,7 +729,7 @@ func primeTokenCache(t *testing.T, v *Vault, client *signScript) {
 
 func newSigningVault(uid string) (*Vault, *signScript) {
 	client := &signScript{login: numberedTokens(3600)}
-	v := appRoleVault(newAppRoleIssuer("issuer", "ns", uid, "", "pki/sign/role"), nil)
+	v := appRoleVault(newAppRoleIssuer("issuer", uid, "", "pki/sign/role"), nil)
 	v.client = client
 	return v, client
 }
@@ -746,8 +744,8 @@ func (c *closeCounter) Close() error {
 	return nil
 }
 
-func countedBody(body string) (*closeCounter, *vaultapi.Response, error) {
-	counter := &closeCounter{Reader: strings.NewReader(body)}
+func countedBody() (*closeCounter, *vaultapi.Response, error) {
+	counter := &closeCounter{Reader: strings.NewReader(`{"errors":["permission denied"]}`)}
 	resp := &vaultapi.Response{Response: &http.Response{
 		StatusCode: http.StatusForbidden,
 		Body:       counter,
@@ -770,7 +768,7 @@ func TestTokenCacheSignForbiddenRetriesOnce(t *testing.T) {
 	v, client := newSigningVault("uid-retry")
 	primeTokenCache(t, v, client)
 
-	first, firstResp, firstErr := countedBody(`{"errors":["permission denied"]}`)
+	first, firstResp, firstErr := countedBody()
 	second := &closeCounter{Reader: bytes.NewReader(bundle)}
 	calls := 0
 	client.sign = func(string) (*vaultapi.Response, error) {
@@ -818,7 +816,7 @@ func TestTokenCacheSignForbiddenKeepsReplacementToken(t *testing.T) {
 
 	signWith := func(token string) (*vaultapi.Response, error) {
 		if token == "token-1" {
-			_, resp, err := countedBody(`{"errors":["permission denied"]}`)
+			_, resp, err := countedBody()
 			return resp, err
 		}
 		return &vaultapi.Response{Response: &http.Response{
@@ -850,7 +848,7 @@ func TestTokenCacheSignForbiddenKeepsReplacementToken(t *testing.T) {
 
 func TestTokenCacheLoginDoesNotOverwriteADifferentToken(t *testing.T) {
 	useTokenCache(t, newTestClock())
-	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+	v := appRoleVault(newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"), nil)
 	key, err := v.appRoleTokenCacheKey(v.issuer.GetSpec().Vault.Auth.AppRole)
 	require.NoError(t, err)
 
@@ -876,7 +874,7 @@ func TestTokenCacheSignForbiddenTwiceReturnsTheSecondError(t *testing.T) {
 
 	var bodies []*closeCounter
 	client.sign = func(string) (*vaultapi.Response, error) {
-		counter, resp, err := countedBody(`{"errors":["permission denied"]}`)
+		counter, resp, err := countedBody()
 		bodies = append(bodies, counter)
 		return resp, err
 	}
@@ -908,7 +906,7 @@ func TestTokenCacheSignForbiddenLoginErrorIsRetryable(t *testing.T) {
 	client.login = next
 	primeTokenCache(t, v, client)
 
-	counter, resp, signErr := countedBody(`{"errors":["permission denied"]}`)
+	counter, resp, signErr := countedBody()
 	client.sign = func(string) (*vaultapi.Response, error) {
 		return resp, signErr
 	}
@@ -939,7 +937,7 @@ func TestTokenCacheSignForbiddenLoginErrorHidesResponseBody(t *testing.T) {
 
 	const sentinel = "secret-from-the-vault-proxy"
 	client.sign = func(string) (*vaultapi.Response, error) {
-		_, resp, err := countedBody(`{"errors":["permission denied"]}`)
+		_, resp, err := countedBody()
 		return resp, err
 	}
 	client.login = func() (string, int, error) {
@@ -974,7 +972,7 @@ func TestTokenCacheSignForbiddenOnFreshTokenDoesNotRetry(t *testing.T) {
 	require.NoError(t, v.setToken(t.Context(), client))
 
 	client.sign = func(string) (*vaultapi.Response, error) {
-		_, resp, err := countedBody(`{"errors":["permission denied"]}`)
+		_, resp, err := countedBody()
 		return resp, err
 	}
 
@@ -1000,7 +998,7 @@ func TestTokenCacheSignForbiddenWithoutCacheDoesNotRetry(t *testing.T) {
 	client.SetToken("static")
 	sets := client.sets
 	client.sign = func(string) (*vaultapi.Response, error) {
-		_, resp, err := countedBody(`{"errors":["permission denied"]}`)
+		_, resp, err := countedBody()
 		return resp, err
 	}
 
@@ -1019,13 +1017,13 @@ func TestTokenCacheSignErrorDoesNotDropCachedToken(t *testing.T) {
 	t.Run("server error", func(t *testing.T) {
 		assertSignKeepsCachedToken(t, csrPEM, "uid-500", func(string) (*vaultapi.Response, error) {
 			return &vaultapi.Response{Response: &http.Response{
-					StatusCode: http.StatusInternalServerError,
-					Body:       io.NopCloser(strings.NewReader(`{"errors":["internal error"]}`)),
-					Header:     make(http.Header),
-				}}, &vaultapi.ResponseError{
-					StatusCode: http.StatusInternalServerError,
-					Errors:     []string{"internal error"},
-				}
+				StatusCode: http.StatusInternalServerError,
+				Body:       io.NopCloser(strings.NewReader(`{"errors":["internal error"]}`)),
+				Header:     make(http.Header),
+			}}, &vaultapi.ResponseError{
+				StatusCode: http.StatusInternalServerError,
+				Errors:     []string{"internal error"},
+			}
 		}, "internal error")
 	})
 
@@ -1063,8 +1061,8 @@ func TestTokenCacheSignForbiddenWithTokenSecretRefDoesNotRetry(t *testing.T) {
 		Path:   "pki/sign/role",
 		Auth: cmapiv1.VaultAuth{
 			TokenSecretRef: &cmmeta.SecretKeySelector{
-				LocalObjectReference: cmmeta.LocalObjectReference{Name: "vault-token"},
-				Key:                  "token",
+				Name: "vault-token",
+				Key:  "token",
 			},
 			AppRole: &cmapiv1.VaultAppRole{
 				RoleId: "role-1",
@@ -1080,7 +1078,7 @@ func TestTokenCacheSignForbiddenWithTokenSecretRefDoesNotRetry(t *testing.T) {
 	client := &signScript{
 		login: numberedTokens(3600),
 		sign: func(string) (*vaultapi.Response, error) {
-			_, resp, err := countedBody(`{"errors":["permission denied"]}`)
+			_, resp, err := countedBody()
 			return resp, err
 		},
 	}
