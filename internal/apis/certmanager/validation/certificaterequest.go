@@ -132,10 +132,12 @@ func validateCertificateRequestSpecRequest(crSpec *cmapi.CertificateRequestSpec,
 		return el
 	}
 
+	// Unknown EKU OIDs are allowed: CA and SelfSigned reject them at signing, but
+	// external and delegating issuers (Vault, Venafi, ACME) may accept them.
 	_, err = pki.CertificateTemplateFromCSR(
 		csr,
 		pki.CertificateTemplateValidateAndOverrideBasicConstraints(crSpec.IsCA, nil),
-		pki.CertificateTemplateValidateAndOverrideKeyUsages(keyUsage, extKeyUsage),
+		pki.CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage(keyUsage, extKeyUsage),
 	)
 	if err != nil {
 		// truncate the request to avoid creating a ridiculously long error message with the whole CSR in it

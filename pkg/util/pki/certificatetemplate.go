@@ -95,8 +95,20 @@ func CertificateTemplateValidateAndOverrideBasicConstraints(isCA bool, maxPathLe
 }
 
 // CertificateTemplateValidateAndOverrideKeyUsages returns a CertificateTemplateValidatorMutator that overrides the
-// certificate key usages.
+// certificate key usages. It rejects CSRs with unrecognized extended key usage OIDs; use
+// CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage to pass them through.
 func CertificateTemplateValidateAndOverrideKeyUsages(keyUsage x509.KeyUsage, extKeyUsage []x509.ExtKeyUsage) CertificateTemplateValidatorMutator {
+	return certificateTemplateValidateAndOverrideKeyUsages(keyUsage, extKeyUsage, false)
+}
+
+// CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage is like
+// CertificateTemplateValidateAndOverrideKeyUsages, but permits unrecognized extended key usage OIDs and keeps
+// them on the template.
+func CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage(keyUsage x509.KeyUsage, extKeyUsage []x509.ExtKeyUsage) CertificateTemplateValidatorMutator {
+	return certificateTemplateValidateAndOverrideKeyUsages(keyUsage, extKeyUsage, true)
+}
+
+func certificateTemplateValidateAndOverrideKeyUsages(keyUsage x509.KeyUsage, extKeyUsage []x509.ExtKeyUsage, allowUnknownExtKeyUsage bool) CertificateTemplateValidatorMutator {
 	return func(req *x509.CertificateRequest, cert *x509.Certificate) error {
 		if hasExtension(req, OIDExtensionKeyUsage) || hasExtension(req, OIDExtensionExtendedKeyUsage) {
 			if cert.KeyUsage != keyUsage {
@@ -112,10 +124,21 @@ func CertificateTemplateValidateAndOverrideKeyUsages(keyUsage x509.KeyUsage, ext
 					printKeyUsage(apiutil.ExtKeyUsageStrings(extKeyUsage)),
 				)
 			}
+
+			if !allowUnknownExtKeyUsage && len(cert.UnknownExtKeyUsage) > 0 {
+				return fmt.Errorf("encoded CSR error: the UnknownExtKeyUsages %v are not permitted",
+					cert.UnknownExtKeyUsage,
+				)
+			}
 		}
 
 		cert.KeyUsage = keyUsage
 		cert.ExtKeyUsage = extKeyUsage
+		if !allowUnknownExtKeyUsage {
+			// Only matters for a caller-built template: if req has a KeyUsage or
+			// ExtKeyUsage extension, the check above already rejected unknown OIDs.
+			cert.UnknownExtKeyUsage = nil
+		}
 		return nil
 	}
 }
