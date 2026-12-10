@@ -197,8 +197,9 @@ func newVault(ctx context.Context, namespace string, createTokenFn func(ns strin
 	return v, nil
 }
 
-// requestContext is the context New was called with, or Background when the
-// client was constructed without one.
+// requestContext is the context New was called with. New always sets ctx.
+// Sign tests build a Vault literal and leave it nil, and the 403 retry
+// reads this.
 func (v *Vault) requestContext() context.Context {
 	if v.ctx == nil {
 		return context.Background()
@@ -572,6 +573,8 @@ type vaultLoginAuth struct {
 // above zero is returned with a zero lease so it is not cached: Vault revokes
 // it after that many requests.
 func vaultToken(login *vaultLogin) (string, time.Duration, error) {
+	// Nil is an empty login. TestVaultToken passes nil. readLogin rejects
+	// a nil response and passes &login.
 	if login == nil {
 		return "", 0, nil
 	}
