@@ -17,11 +17,10 @@ limitations under the License.
 package validation
 
 import (
-	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
-	"encoding/pem"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,7 +32,6 @@ import (
 	cminternal "github.com/cert-manager/cert-manager/internal/apis/certmanager"
 	cminternalmeta "github.com/cert-manager/cert-manager/internal/apis/meta"
 	"github.com/cert-manager/cert-manager/internal/webhook/feature"
-	"github.com/cert-manager/cert-manager/pkg/apis/certmanager"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
 	utilpki "github.com/cert-manager/cert-manager/pkg/util/pki"
@@ -847,6 +845,42 @@ func TestValidateCertificateRequest(t *testing.T) {
 				field.Forbidden(fldPathConditions, `multiple "Denied" conditions present`),
 			},
 		},
+		"Test csr with unknown extended key usage OID, should admit": {
+			cr: &cminternal.CertificateRequest{
+				Spec: cminternal.CertificateRequestSpec{
+					Request: mustGenerateCSR(t,
+						gen.Certificate("test",
+							gen.SetCertificateDNSNames("example.com"),
+							gen.SetCertificateKeyUsages(cmapi.UsageDigitalSignature, cmapi.UsageServerAuth, cmapi.UsageClientAuth),
+						),
+						withUnknownExtKeyUsage(mongoDBExtKeyUsageOID),
+					),
+					IssuerRef: validIssuerRef,
+					Usages:    []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth, cminternal.UsageClientAuth},
+				},
+			},
+			a:     someAdmissionRequest,
+			wantE: []*field.Error{},
+		},
+		"Test csr with unknown extended key usage OID and mismatched known usages, should error": {
+			cr: &cminternal.CertificateRequest{
+				Spec: cminternal.CertificateRequestSpec{
+					Request: mustGenerateCSR(t,
+						gen.Certificate("test",
+							gen.SetCertificateDNSNames("example.com"),
+							gen.SetCertificateKeyUsages(cmapi.UsageDigitalSignature, cmapi.UsageServerAuth, cmapi.UsageClientAuth),
+						),
+						withUnknownExtKeyUsage(mongoDBExtKeyUsageOID),
+					),
+					IssuerRef: validIssuerRef,
+					Usages:    []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth},
+				},
+			},
+			a: someAdmissionRequest,
+			wantE: []*field.Error{
+				field.Invalid(fldPath.Child("request"), nil, "encoded CSR error: the ExtKeyUsages [ 'server auth', 'client auth' ] do not match the expected ExtKeyUsages [ 'server auth' ]"),
+			},
+		},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -935,91 +969,33 @@ func TestValidateCertificateRequestMLDSA(t *testing.T) {
 	}
 }
 
-func TestValidateCertificateRequest_UnknownExtKeyUsage(t *testing.T) {
-	fldPath := field.NewPath("spec")
-
-	csrWithCustomEKU := func(oids ...asn1.ObjectIdentifier) []byte {
-		t.Helper()
-		pk, err := utilpki.GenerateECPrivateKey(256)
-		if err != nil {
-			t.Fatal(err)
-		}
-		kuVal, err := asn1.Marshal(asn1.BitString{Bytes: []byte{0x80}, BitLength: 1})
-		if err != nil {
-			t.Fatal(err)
-		}
-		ekuVal, err := asn1.Marshal(oids)
-		if err != nil {
-			t.Fatal(err)
-		}
-		csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
-			Subject: pkix.Name{CommonName: "example.com"},
-			ExtraExtensions: []pkix.Extension{
-				{Id: utilpki.OIDExtensionKeyUsage, Value: kuVal, Critical: true},
-				{Id: utilpki.OIDExtensionExtendedKeyUsage, Value: ekuVal},
-			},
-		}, pk)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return pem.EncodeToMemory(&pem.Block{
-			Type:  "CERTIFICATE REQUEST",
-			Bytes: csrDER,
-		})
-	}
-
-	serverAuthOID := asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 3, 1}
-	clientAuthOID := asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 3, 2}
-	mongoDBOID := asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 34601, 2, 1, 1}
-
-	tests := map[string]struct {
-		spec  cminternal.CertificateRequestSpec
-		wantE field.ErrorList
-	}{
-		// Admission can't know which issuer will sign the request, so unknown
-		// EKU OIDs are admitted here. The built-in CA and SelfSigned signers
-		// reject them when building the certificate template.
-		"admits a CSR with an unknown extended key usage OID": {
-			spec: cminternal.CertificateRequestSpec{
-				Request: csrWithCustomEKU(serverAuthOID, clientAuthOID, mongoDBOID),
-				IssuerRef: cminternalmeta.IssuerReference{
-					Name:  "ca-issuer",
-					Kind:  "Issuer",
-					Group: certmanager.GroupName,
-				},
-				Usages: []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth, cminternal.UsageClientAuth},
-			},
-			wantE: []*field.Error{},
-		},
-		"rejects a mismatch in the known extended key usages when an unknown OID is present": {
-			spec: cminternal.CertificateRequestSpec{
-				Request: csrWithCustomEKU(serverAuthOID, clientAuthOID, mongoDBOID),
-				IssuerRef: cminternalmeta.IssuerReference{
-					Name:  "ca-issuer",
-					Kind:  "Issuer",
-					Group: certmanager.GroupName,
-				},
-				Usages: []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth},
-			},
-			wantE: []*field.Error{
-				field.Invalid(fldPath.Child("request"), nil, "encoded CSR error: the ExtKeyUsages [ 'server auth', 'client auth' ] do not match the expected ExtKeyUsages [ 'server auth' ]"),
-			},
-		},
-	}
-
-	for name, test := range tests {
-		t.Run(name, func(t *testing.T) {
-			gotE, gotW := ValidateCertificateRequest(someAdmissionRequest, &cminternal.CertificateRequest{Spec: test.spec})
-			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, test.wantE, gotE)
-			assert.Empty(t, gotW)
-		})
-	}
-}
-
 func mustGenerateCSR(t *testing.T, crt *cmapi.Certificate, modifiers ...gen.CSRModifier) []byte {
 	csrPEM, _, err := gen.CSRForCertificate(crt, modifiers...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return csrPEM
+}
+
+var mongoDBExtKeyUsageOID = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 34601, 2, 1, 1}
+
+func withUnknownExtKeyUsage(oids ...asn1.ObjectIdentifier) gen.CSRModifier {
+	return func(cr *x509.CertificateRequest) error {
+		for i, ext := range cr.ExtraExtensions {
+			if !ext.Id.Equal(utilpki.OIDExtensionExtendedKeyUsage) {
+				continue
+			}
+			extUsages, unknownUsages, err := utilpki.UnmarshalExtKeyUsage(ext.Value)
+			if err != nil {
+				return err
+			}
+			updated, err := utilpki.MarshalExtKeyUsage(extUsages, append(unknownUsages, oids...))
+			if err != nil {
+				return err
+			}
+			cr.ExtraExtensions[i] = updated
+			return nil
+		}
+		return fmt.Errorf("CSR has no %v extension", utilpki.OIDExtensionExtendedKeyUsage)
+	}
 }
