@@ -111,19 +111,24 @@ type cachedTokenResult struct {
 }
 
 // cachedToken returns a Vault client token, reusing a stored one when the
-// cache is on. login runs on a miss. The returned token is not stored when
-// login fails, the token is empty, or the lease is non-positive. A hit is
-// recorded on v so a later 403 retries only a token that came from the cache.
-// When a use-limited token was handed to more than one caller, the caller
-// whose login ran keeps that token. Each other caller logs in again outside
-// the group and keeps only the token from that login.
-func (v *Vault) cachedToken(key string, login func() (string, time.Duration, error)) (string, error) {
+// cache is on. key is built only then. login runs on a miss, and when the
+// cache is off. The returned token is not stored when login fails, the token
+// is empty, or the lease is non-positive. A hit is recorded on v so a later
+// 403 retries only a token that came from the cache. When a use-limited
+// token was handed to more than one caller, the caller whose login ran keeps
+// that token. Each other caller logs in again outside the group and keeps
+// only the token from that login.
+func (v *Vault) cachedToken(key func() (string, error), login func() (string, time.Duration, error)) (string, error) {
 	c := activeTokenCache.Load()
 	if c == nil {
 		token, _, err := login()
 		return token, err
 	}
-	if token, ok := c.get(key); ok {
+	cacheKey, err := key()
+	if err != nil {
+		return "", err
+	}
+	if token, ok := c.get(cacheKey); ok {
 		v.tokenFromCache.Store(true)
 		return token, nil
 	}
@@ -132,9 +137,9 @@ func (v *Vault) cachedToken(key string, login func() (string, time.Duration, err
 	// anyone else joined. leader is set only on that caller's stack, so
 	// that caller can keep the token it just minted.
 	leader := false
-	got, err, shared := c.group.Do(key, func() (any, error) {
+	got, err, shared := c.group.Do(cacheKey, func() (any, error) {
 		leader = true
-		if token, ok := c.get(key); ok {
+		if token, ok := c.get(cacheKey); ok {
 			return cachedTokenResult{token: token, hit: true}, nil
 		}
 		token, lease, err := login()
@@ -143,7 +148,7 @@ func (v *Vault) cachedToken(key string, login func() (string, time.Duration, err
 		}
 		ttl, store := tokenCacheTTL(lease)
 		if store {
-			c.set(key, token, ttl)
+			c.set(cacheKey, token, ttl)
 		}
 		return cachedTokenResult{token: token, lease: lease}, nil
 	})
@@ -161,7 +166,7 @@ func (v *Vault) cachedToken(key string, login func() (string, time.Duration, err
 			return token, err
 		}
 		if ttl, store := tokenCacheTTL(lease); store {
-			c.set(key, token, ttl)
+			c.set(cacheKey, token, ttl)
 		}
 		return token, nil
 	}
@@ -170,37 +175,33 @@ func (v *Vault) cachedToken(key string, login func() (string, time.Duration, err
 }
 
 func (v *Vault) tokenWithAppRole(client Client, appRole *v1.VaultAppRole) (string, error) {
-	key, err := v.appRoleTokenCacheKey(appRole)
-	if err != nil {
-		return "", err
-	}
-	return v.cachedToken(key, func() (string, time.Duration, error) {
+	return v.cachedToken(func() (string, error) {
+		return v.appRoleTokenCacheKey(appRole)
+	}, func() (string, time.Duration, error) {
 		return v.requestTokenWithAppRoleRef(client, appRole)
 	})
 }
 
 func (v *Vault) tokenWithClientCertificate(client Client, auth *v1.VaultClientCertificateAuth) (string, error) {
-	key, err := v.clientCertTokenCacheKey(auth)
-	if err != nil {
-		return "", err
-	}
-	return v.cachedToken(key, func() (string, time.Duration, error) {
+	return v.cachedToken(func() (string, error) {
+		return v.clientCertTokenCacheKey(auth)
+	}, func() (string, time.Duration, error) {
 		return v.requestTokenWithClientCertificate(client, auth)
 	})
 }
 
 func (v *Vault) tokenWithKubernetesAuth(ctx context.Context, client Client, auth *v1.VaultKubernetesAuth) (string, error) {
-	key, err := v.kubernetesTokenCacheKey(auth)
-	if err != nil {
-		return "", err
-	}
-	return v.cachedToken(key, func() (string, time.Duration, error) {
+	return v.cachedToken(func() (string, error) {
+		return v.kubernetesTokenCacheKey(auth)
+	}, func() (string, time.Duration, error) {
 		return v.requestTokenWithKubernetesAuth(ctx, client, auth)
 	})
 }
 
 func (v *Vault) tokenWithAWSAuth(ctx context.Context, client Client, auth *v1.VaultAWSAuth) (string, error) {
-	return v.cachedToken(awsTokenCacheKey(v, auth), func() (string, time.Duration, error) {
+	return v.cachedToken(func() (string, error) {
+		return awsTokenCacheKey(v, auth), nil
+	}, func() (string, time.Duration, error) {
 		return v.requestTokenWithAWSAuth(ctx, client, auth)
 	})
 }
