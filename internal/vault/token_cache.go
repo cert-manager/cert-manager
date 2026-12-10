@@ -88,9 +88,18 @@ func tokenCacheTTL(lease time.Duration) (time.Duration, bool) {
 	return lease - vaultTokenCacheSlack, true
 }
 
+// cachedTokenResult is the value shared by singleflight. hit is true when the
+// token was already in the cache, including when another caller stored it
+// before this login started.
+type cachedTokenResult struct {
+	token string
+	hit   bool
+}
+
 // cachedToken returns a Vault client token, reusing a stored one when the
 // cache is on. login runs on a miss. The returned token is not stored when
-// login fails, the token is empty, or the lease is non-positive.
+// login fails, the token is empty, or the lease is non-positive. A hit is
+// recorded on v so a later 403 retries only a token that came from the cache.
 func (v *Vault) cachedToken(key string, login func() (string, time.Duration, error)) (string, error) {
 	c := activeTokenCache.Load()
 	if c == nil {
@@ -98,27 +107,30 @@ func (v *Vault) cachedToken(key string, login func() (string, time.Duration, err
 		return token, err
 	}
 	if token, ok := c.get(key); ok {
+		v.tokenFromCache.Store(true)
 		return token, nil
 	}
 
 	got, err, _ := c.group.Do(key, func() (any, error) {
 		if token, ok := c.get(key); ok {
-			return token, nil
+			return cachedTokenResult{token: token, hit: true}, nil
 		}
 		token, lease, err := login()
 		if err != nil || token == "" {
-			return token, err
+			return cachedTokenResult{token: token}, err
 		}
 		ttl, store := tokenCacheTTL(lease)
 		if store {
 			c.store.Set(key, token, ttl)
 		}
-		return token, nil
+		return cachedTokenResult{token: token}, nil
 	})
 	if err != nil {
 		return "", err
 	}
-	return got.(string), nil
+	result := got.(cachedTokenResult)
+	v.tokenFromCache.Store(result.hit)
+	return result.token, nil
 }
 
 func (v *Vault) tokenWithAppRole(client Client, appRole *v1.VaultAppRole) (string, error) {
@@ -188,14 +200,15 @@ func TokenRefreshCause(err error) (error, bool) {
 	return refresh.err, true
 }
 
-// refreshTokenAfterAuthFailure reports whether err is a Vault 403 for an
-// auth method whose token is cached. The entry is deleted so the caller can
-// log in once and sign once more. Vault uses 403 both when a token is
-// rejected and when the policy denies the request, so a genuine denial pays
-// for one fresh login and then returns the second error. A closed cache, and
-// a token read from tokenSecretRef, leaves err with the caller.
+// refreshTokenAfterAuthFailure reports whether err is a Vault 403 for a token
+// that was read from the cache. The entry is deleted so the caller can log in
+// once and sign once more. A token just returned by a login is left alone: the
+// 403 is the answer for this sign. Vault uses 403 both when a token is
+// rejected and when the policy denies the request, so a genuine denial of a
+// cached token pays for one fresh login and then returns the second error. A
+// closed cache, and a token read from tokenSecretRef, leaves err with the caller.
 func (v *Vault) refreshTokenAfterAuthFailure(err error) bool {
-	if !vaultAuthRejected(err) {
+	if !v.tokenFromCache.Load() || !vaultAuthRejected(err) {
 		return false
 	}
 	c := activeTokenCache.Load()

@@ -802,6 +802,15 @@ func (c *signScript) Write(path string, data map[string]any) (*vaultapi.Secret, 
 	return nil, errors.New("unexpected Write")
 }
 
+// primeTokenCache logs in once and reads that token back. Sign then holds a
+// cached token, as a later reconcile does after New.
+func primeTokenCache(t *testing.T, v *Vault, client *signScript) {
+	t.Helper()
+	require.NoError(t, v.setToken(t.Context(), client))
+	require.NoError(t, v.setToken(t.Context(), client))
+	require.Equal(t, 1, client.logins)
+}
+
 func newSigningVault(uid string) (*Vault, *signScript) {
 	client := &signScript{login: numberedTokens(3600)}
 	v := appRoleVault(newAppRoleIssuer("issuer", "ns", uid, "", "pki/sign/role"), nil)
@@ -841,7 +850,7 @@ func TestTokenCacheSignForbiddenRetriesOnce(t *testing.T) {
 	require.NoError(t, err)
 
 	v, client := newSigningVault("uid-retry")
-	require.NoError(t, v.setToken(t.Context(), client))
+	primeTokenCache(t, v, client)
 
 	first, firstResp, firstErr := countedBody(`{"errors":["permission denied"]}`)
 	second := &closeCounter{Reader: bytes.NewReader(bundle)}
@@ -877,7 +886,7 @@ func TestTokenCacheSignForbiddenTwiceReturnsTheSecondError(t *testing.T) {
 	useTokenCache(t, newTestClock())
 	csrPEM := generateCSR(t, generateRSAPrivateKey(t))
 	v, client := newSigningVault("uid-twice")
-	require.NoError(t, v.setToken(t.Context(), client))
+	primeTokenCache(t, v, client)
 
 	var bodies []*closeCounter
 	client.sign = func(string) (*vaultapi.Response, error) {
@@ -911,7 +920,7 @@ func TestTokenCacheSignForbiddenLoginErrorIsRetryable(t *testing.T) {
 	v, client := newSigningVault("uid-login-fail")
 	next := numberedTokens(3600)
 	client.login = next
-	require.NoError(t, v.setToken(t.Context(), client))
+	primeTokenCache(t, v, client)
 
 	counter, resp, signErr := countedBody(`{"errors":["permission denied"]}`)
 	client.sign = func(string) (*vaultapi.Response, error) {
@@ -940,7 +949,7 @@ func TestTokenCacheSignForbiddenLoginErrorHidesResponseBody(t *testing.T) {
 	useTokenCache(t, newTestClock())
 	csrPEM := generateCSR(t, generateRSAPrivateKey(t))
 	v, client := newSigningVault("uid-login-body")
-	require.NoError(t, v.setToken(t.Context(), client))
+	primeTokenCache(t, v, client)
 
 	const sentinel = "secret-from-the-vault-proxy"
 	client.sign = func(string) (*vaultapi.Response, error) {
@@ -970,6 +979,30 @@ func TestTokenRefreshCauseKeepsInvalidData(t *testing.T) {
 	cause, ok := TokenRefreshCause(err)
 	require.True(t, ok)
 	require.True(t, cmerrors.IsInvalidData(cause))
+}
+
+func TestTokenCacheSignForbiddenOnFreshTokenDoesNotRetry(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	csrPEM := generateCSR(t, generateRSAPrivateKey(t))
+	v, client := newSigningVault("uid-fresh")
+	require.NoError(t, v.setToken(t.Context(), client))
+
+	client.sign = func(string) (*vaultapi.Response, error) {
+		_, resp, err := countedBody(`{"errors":["permission denied"]}`)
+		return resp, err
+	}
+
+	_, _, err := v.Sign(csrPEM, time.Minute)
+	require.ErrorContains(t, err, "failed to sign certificate by vault")
+	require.ErrorContains(t, err, "permission denied")
+	_, retry := TokenRefreshCause(err)
+	require.False(t, retry)
+	require.Equal(t, []string{"token-1"}, client.signTokens)
+	require.Equal(t, 1, client.logins)
+
+	require.NoError(t, v.setToken(t.Context(), client))
+	require.Equal(t, "token-1", client.Token())
+	require.Equal(t, 1, client.logins)
 }
 
 func TestTokenCacheSignForbiddenWithoutCacheDoesNotRetry(t *testing.T) {

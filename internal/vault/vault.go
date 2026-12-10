@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -109,6 +110,12 @@ type Vault struct {
 	// ctx is the context passed to New. Sign has no context parameter, so a
 	// rejected cached token logs in again with this one.
 	ctx context.Context
+
+	// tokenFromCache is true when the token setToken installed was read from
+	// the cache. A 403 during sign is retried only then. A token just returned
+	// by a login was not cached, so another login cannot help. The flag is
+	// atomic because tests log in through one Vault from many goroutines.
+	tokenFromCache atomic.Bool
 
 	// The pattern below, of namespaced and non-namespaced Vault clients, is copied from Hashicorp Nomad:
 	// https://github.com/hashicorp/nomad/blob/6e4410a9b13ce167bc7ef53da97c621b5c9dcd12/nomad/vault.go#L180-L190
@@ -219,10 +226,11 @@ func (v *Vault) sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []b
 	}
 
 	// A cached token can be revoked before its lease is up. Vault reports
-	// that, and a policy denial, as a 403. When the cache is on, drop the
-	// entry, log in once, and post the sign once more. A login error is
-	// returned as a token refresh error so the caller retries it the way it
-	// retries a failure from New. A second 403 stays a sign error.
+	// that, and a policy denial, as a 403. When this sign used a cached
+	// token, drop the entry, log in once, and post the sign once more. A
+	// token just returned by a login is left alone. A login error is returned
+	// as a token refresh error so the caller retries it the way it retries a
+	// failure from New. A second 403 stays a sign error.
 	resp, err := v.rawSign(parameters)
 	if v.refreshTokenAfterAuthFailure(err) {
 		if resp != nil {
@@ -288,6 +296,8 @@ func (v *Vault) rawSign(parameters map[string]string) (*vault.Response, error) {
 }
 
 func (v *Vault) setToken(ctx context.Context, client Client) error {
+	v.tokenFromCache.Store(false)
+
 	// IMPORTANT: Because of backwards compatibility with older versions that
 	// incorrectly allowed multiple authentication methods to be specified at
 	// the time of validation, we must still allow multiple authentication methods
