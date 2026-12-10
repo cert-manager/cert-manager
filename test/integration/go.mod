@@ -26,7 +26,7 @@ require (
 	k8s.io/component-base v0.37.4
 	k8s.io/kube-aggregator v0.37.4
 	k8s.io/kubectl v0.37.4
-	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3
+	k8s.io/utils v0.0.0-20261209134722-0fdc4ec4e9cd
 	sigs.k8s.io/controller-runtime v0.25.3
 	sigs.k8s.io/gateway-api v1.7.0
 	software.sslmate.com/src/go-pkcs12 v0.8.0
