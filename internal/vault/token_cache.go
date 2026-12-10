@@ -322,9 +322,9 @@ func (c *tokenCache) get(key string) (string, bool) {
 		return "", false
 	}
 	// The map is process-wide and stores interface{}. cachedToken writes a
-	// non-empty string. Any other value is a miss.
+	// string. Any other value is a miss.
 	token, ok := val.(string)
-	if !ok || token == "" {
+	if !ok {
 		return "", false
 	}
 	return token, true

@@ -27,7 +27,6 @@ import (
 func TestVaultToken(t *testing.T) {
 	tests := map[string]struct {
 		body      string
-		nilSecret bool
 		wantToken string
 		wantLease time.Duration
 		wantShare bool
@@ -68,10 +67,6 @@ func TestVaultToken(t *testing.T) {
 			body:      `{"auth":{}}`,
 			wantShare: true,
 		},
-		"nil secret": {
-			nilSecret: true,
-			wantShare: true,
-		},
 		"token in the wrong format": {
 			body:    `{"data":{"id":1}}`,
 			wantErr: "token found but in the wrong format",
@@ -80,11 +75,8 @@ func TestVaultToken(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			var login *vaultLogin
-			if !test.nilSecret {
-				login = &vaultLogin{}
-				require.NoError(t, json.Unmarshal([]byte(test.body), login))
-			}
+			login := &vaultLogin{}
+			require.NoError(t, json.Unmarshal([]byte(test.body), login))
 
 			token, lease, share, err := vaultToken(login)
 			if test.wantErr != "" {

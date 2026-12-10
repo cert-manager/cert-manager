@@ -192,16 +192,6 @@ func newVault(ctx context.Context, namespace string, createTokenFn func(ns strin
 	return v, nil
 }
 
-// requestContext is the context New was called with. New always sets ctx.
-// Sign tests build a Vault literal and leave it nil, and the 403 retry
-// reads this.
-func (v *Vault) requestContext() context.Context {
-	if v.ctx == nil {
-		return context.Background()
-	}
-	return v.ctx
-}
-
 // Sign will connect to a Vault instance to sign a certificate signing request.
 func (v *Vault) Sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []byte, err error) {
 	cert, ca, err = v.sign(csrPEM, duration)
@@ -239,7 +229,7 @@ func (v *Vault) sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []b
 		if resp != nil {
 			_ = resp.Body.Close()
 		}
-		if err := v.setToken(v.requestContext(), v.client); err != nil {
+		if err := v.setToken(v.ctx, v.client); err != nil {
 			return nil, nil, &tokenRefreshError{err: err}
 		}
 		resp, err = v.rawSign(parameters)
@@ -569,12 +559,6 @@ type vaultLoginAuth struct {
 // requests, so another caller must log in for its own. The lease stays zero.
 // readLogin turns share false into a sentinel a normal zero lease never uses.
 func vaultToken(login *vaultLogin) (string, time.Duration, bool, error) {
-	// Nil is an empty login. TestVaultToken passes nil. readLogin rejects
-	// a nil response and passes &login.
-	if login == nil {
-		return "", 0, true, nil
-	}
-
 	token, err := login.token()
 	if err != nil {
 		return "", 0, false, err
