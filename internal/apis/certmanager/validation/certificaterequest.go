@@ -125,8 +125,8 @@ func validateCertificateRequestSpecRequest(crSpec *cmapi.CertificateRequestSpec,
 		usages = append(usages, cmapiv1.KeyUsage(usage))
 	}
 
-	// The default key usages depend on the CSR's public key algorithm.
-	keyUsage, extKeyUsage, err := pki.KeyUsagesForPublicKeyAlgorithm(usages, crSpec.IsCA, csr.PublicKeyAlgorithm)
+	// The default key usages depend on the CSR.
+	keyUsage, extKeyUsage, err := pki.KeyUsagesForCSR(usages, crSpec.IsCA, csr)
 	if err != nil {
 		el = append(el, field.Invalid(fldPath.Child("usages"), crSpec.Usages, err.Error()))
 		return el
