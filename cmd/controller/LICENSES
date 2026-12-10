@@ -102,18 +102,10 @@ github.com/go-logr/stdr,Apache-2.0
 github.com/go-logr/zapr,Apache-2.0
 github.com/go-openapi/jsonpointer,Apache-2.0
 github.com/go-openapi/jsonreference,Apache-2.0
-github.com/go-openapi/swag,Apache-2.0
-github.com/go-openapi/swag/cmdutils,Apache-2.0
 github.com/go-openapi/swag/conv,Apache-2.0
-github.com/go-openapi/swag/fileutils,Apache-2.0
 github.com/go-openapi/swag/jsonutils,Apache-2.0
-github.com/go-openapi/swag/loading,Apache-2.0
-github.com/go-openapi/swag/mangling,Apache-2.0
-github.com/go-openapi/swag/netutils,Apache-2.0
 github.com/go-openapi/swag/pools,Apache-2.0
-github.com/go-openapi/swag/stringutils,Apache-2.0
 github.com/go-openapi/swag/typeutils,Apache-2.0
-github.com/go-openapi/swag/yamlutils,Apache-2.0
 github.com/go-ozzo/ozzo-validation/v4,MIT
 github.com/golang-jwt/jwt/v5,MIT
 github.com/golang/protobuf/proto,BSD-3-Clause
@@ -232,7 +224,6 @@ k8s.io/client-go,Apache-2.0
 k8s.io/component-base,Apache-2.0
 k8s.io/klog/v2,Apache-2.0
 k8s.io/kube-openapi/pkg,Apache-2.0
-k8s.io/kube-openapi/pkg/internal/third_party/go-json-experiment/json,BSD-3-Clause
 k8s.io/kube-openapi/pkg/internal/third_party/govalidator,MIT
 k8s.io/kube-openapi/pkg/validation/errors,Apache-2.0
 k8s.io/kube-openapi/pkg/validation/spec,Apache-2.0
@@ -247,6 +238,7 @@ sigs.k8s.io/json,Apache-2.0
 sigs.k8s.io/json,BSD-3-Clause
 sigs.k8s.io/randfill,Apache-2.0
 sigs.k8s.io/structured-merge-diff/v6,Apache-2.0
+sigs.k8s.io/structured-merge-diff/v7/schema,Apache-2.0
 sigs.k8s.io/yaml,MIT
 sigs.k8s.io/yaml,Apache-2.0
 sigs.k8s.io/yaml,BSD-3-Clause
