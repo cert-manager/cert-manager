@@ -129,7 +129,7 @@ func (v *Vault) cachedToken(key func() (string, error), login func() (string, ti
 		return "", err
 	}
 	if token, ok := c.get(cacheKey); ok {
-		v.tokenFromCache.Store(true)
+		v.tokenFromCache = true
 		return token, nil
 	}
 
@@ -161,7 +161,7 @@ func (v *Vault) cachedToken(key func() (string, error), login func() (string, ti
 		// here is its own login, and it must stay outside the group or the
 		// waiters would share the new token too.
 		token, lease, err := login()
-		v.tokenFromCache.Store(false)
+		v.tokenFromCache = false
 		if err != nil || token == "" {
 			return token, err
 		}
@@ -170,7 +170,7 @@ func (v *Vault) cachedToken(key func() (string, error), login func() (string, ti
 		}
 		return token, nil
 	}
-	v.tokenFromCache.Store(result.hit)
+	v.tokenFromCache = result.hit
 	return result.token, nil
 }
 
@@ -247,7 +247,7 @@ func TokenRefreshCause(err error) (error, bool) {
 // fresh login and then returns the second error. A closed cache, and a token
 // read from tokenSecretRef, leaves err with the caller.
 func (v *Vault) refreshTokenAfterAuthFailure(err error) bool {
-	if !v.tokenFromCache.Load() || !vaultAuthRejected(err) {
+	if !v.tokenFromCache || !vaultAuthRejected(err) {
 		return false
 	}
 	c := activeTokenCache.Load()

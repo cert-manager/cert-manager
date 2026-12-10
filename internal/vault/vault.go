@@ -29,7 +29,6 @@ import (
 	"net/http"
 	"path"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -108,14 +107,13 @@ type Vault struct {
 
 	// tokenFromCache is true when the token setToken installed was read from
 	// the cache. A 403 during sign is retried only then. A token just returned
-	// by a login was not cached, so another login cannot help. The flag is
-	// atomic because tests log in through one Vault from many goroutines.
-	tokenFromCache atomic.Bool
+	// by a login was not cached, so another login cannot help.
+	tokenFromCache bool
 
 	// tokenInUse is the token setToken installed on the client. A 403 removes
-	// the cache entry only when it still holds this token. The pointer is
-	// atomic because tests log in through one Vault from many goroutines.
-	tokenInUse atomic.Pointer[string]
+	// the cache entry only when it still holds this token. Empty means no
+	// token has been installed, and compare-and-delete then leaves the entry.
+	tokenInUse string
 
 	// The pattern below, of namespaced and non-namespaced Vault clients, is copied from Hashicorp Nomad:
 	// https://github.com/hashicorp/nomad/blob/6e4410a9b13ce167bc7ef53da97c621b5c9dcd12/nomad/vault.go#L180-L190
@@ -291,22 +289,17 @@ func (v *Vault) rawSign(parameters map[string]string) (*vault.Response, error) {
 // setClientToken installs token on the Vault client and remembers it. A later
 // 403 removes the cache entry only when the entry still holds this token.
 func (v *Vault) setClientToken(client Client, token string) {
-	v.tokenInUse.Store(&token)
+	v.tokenInUse = token
 	client.SetToken(token)
 }
 
-// presentedToken is the token the last setToken installed. An unset value is
-// empty, and compare-and-delete then leaves whatever the cache holds.
+// presentedToken is the token the last setToken installed.
 func (v *Vault) presentedToken() string {
-	token := v.tokenInUse.Load()
-	if token == nil {
-		return ""
-	}
-	return *token
+	return v.tokenInUse
 }
 
 func (v *Vault) setToken(ctx context.Context, client Client) error {
-	v.tokenFromCache.Store(false)
+	v.tokenFromCache = false
 
 	// IMPORTANT: Because of backwards compatibility with older versions that
 	// incorrectly allowed multiple authentication methods to be specified at

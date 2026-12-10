@@ -149,7 +149,7 @@ func TestTokenCacheDisabledLogsInEveryTime(t *testing.T) {
 
 func TestTokenCacheBurstUsesOneLogin(t *testing.T) {
 	useTokenCache(t, newTestClock())
-	v := appRoleVault(newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"), nil)
+	issuer := newAppRoleIssuer("issuer", "uid", "", "pki/sign/role")
 
 	var logins atomic.Int64
 
@@ -165,6 +165,9 @@ func TestTokenCacheBurstUsesOneLogin(t *testing.T) {
 		var wg sync.WaitGroup
 		for i := range n {
 			wg.Go(func() {
+				// One Vault per goroutine. tokenFromCache and tokenInUse
+				// belong to a single sign.
+				v := appRoleVault(issuer, nil)
 				client := loginClient(&logins, 0, func() (string, int, error) {
 					<-release
 					return next()
@@ -342,7 +345,7 @@ func TestTokenCacheIgnoresTokenSecretRef(t *testing.T) {
 
 func TestTokenCacheUseLimitedTokenIsNotSharedAcrossWaiters(t *testing.T) {
 	useTokenCache(t, newTestClock())
-	v := appRoleVault(newAppRoleIssuer("issuer", "uid", "", "pki/sign/role"), nil)
+	issuer := newAppRoleIssuer("issuer", "uid", "", "pki/sign/role")
 
 	var logins atomic.Int64
 	const n = 8
@@ -357,7 +360,9 @@ func TestTokenCacheUseLimitedTokenIsNotSharedAcrossWaiters(t *testing.T) {
 		var wg sync.WaitGroup
 		for i := range n {
 			wg.Go(func() {
-				// One client per goroutine. FakeClient rewrites one shared request.
+				// One Vault and one client per goroutine. FakeClient rewrites
+				// one shared request, and tokenFromCache belongs to one sign.
+				v := appRoleVault(issuer, nil)
 				client := loginClient(&logins, 1, func() (string, int, error) {
 					<-release
 					return next()
