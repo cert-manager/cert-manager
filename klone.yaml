@@ -43,9 +43,9 @@ targets:
       repo_hash: 2172f992369fcbc132c0038b91fc1aae6901c36a
       repo_path: modules/repository-base
     - folder_name: tools
-      repo_url: https://github.com/cert-manager/makefile-modules.git
-      repo_ref: main
-      repo_hash: 2172f992369fcbc132c0038b91fc1aae6901c36a
+      repo_url: https://github.com/wallrj/makefile-modules.git
+      repo_ref: aws-emulator-tool
+      repo_hash: 75f17a92dbabc7f6defbb17755fca1c355e4e841
       repo_path: modules/tools
   make/_shared_new:
     - folder_name: helm
