@@ -93,8 +93,8 @@ to renew certificates at an appropriate time before expiry.`,
 						return fmt.Errorf("failed to set feature gates from initial flags-based config: %w", err)
 					}
 
-					// internal/vault cannot import the controller feature package.
-					// So if this feature is eanbled it, we should pass it through here
+					// internal/vault does not import the controller feature package, so
+					// turn the token cache on here when the gate is enabled.
 					if utilfeature.DefaultMutableFeatureGate.Enabled(feature.VaultTokenCache) {
 						internalvault.EnableTokenCache(nil)
 					}
