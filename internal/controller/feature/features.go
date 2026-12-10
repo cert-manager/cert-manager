@@ -219,7 +219,7 @@ const (
 	MLDSAPrivateKeys featuregate.Feature = "MLDSAPrivateKeys"
 
 	// Owner: @tlwr
-	// Alpha: v1.22
+	// Alpha: v1.23
 	//
 	// VaultTokenCache reuses Vault client tokens across sign and issuer
 	// health-check logins for the same issuer. Kubernetes, AppRole,
