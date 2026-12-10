@@ -112,7 +112,7 @@ If a component-specific nodeSelector is also set, it will be merged and take pre
 Labels to apply to all resources.  
 These labels are also applied to dynamically-created ACME HTTP01 solver resources  
 (pods, services, ingresses, or Gateway API HTTPRoutes).  
-The following ACME identity label keys are reserved and will be silently ignored on dynamically-created resources: acme.cert-manager.io/http-domain, acme.cert-manager.io/http-token, acme.cert-manager.io/http01-solver. For per-Issuer-specific labels, use the HTTP01 ingress solver podTemplate and ingressTemplate fields for pod/ingress resources, or the gatewayHTTPRoute solver labels field for Gateway API HTTPRoute resources.
+The following ACME identity label keys are reserved and will be silently ignored on dynamically-created resources: acme.cert-manager.io/http-domain, acme.cert-manager.io/http-token, acme.cert-manager.io/http01-solver. For per-Issuer-specific labels, use the HTTP01 ingress solver podTemplate and ingressTemplate fields for pod/ingress resources, or the gatewayHTTPRoute solver labels field for Gateway API HTTPRoute resources. These override the chart's own labels but not podLabels, serviceLabels or serviceAccount.labels, and cannot change the selector labels on the Pods or on the Services the ServiceMonitor selects.
 #### **global.revisionHistoryLimit** ~ `number`
 
 The number of old ReplicaSets to retain to allow rollback (if not set, the default Kubernetes value is set to 10).
@@ -228,6 +228,39 @@ This option decides if the CRDs should be installed as part of the Helm installa
 
 This option makes it so that the "helm.sh/resource-policy": keep annotation is added to the CRD. This will prevent Helm from uninstalling the CRD when the Helm release is uninstalled. WARNING: when the CRDs are removed, all cert-manager custom resources  
 (Certificates, Issuers, ...) will be removed too by the garbage collector.
+### External Issuers
+
+#### **externalIssuers.vault** ~ `bool`
+> Default value:
+> ```yaml
+> false
+> ```
+
+Install the external vault-issuer (https://github.com/cert-manager/vault-issuer) and disable the in-tree Vault issuer controllers.
+#### **vault-issuer** ~ `object`
+> Default value:
+> ```yaml
+> {}
+> ```
+
+Values passed through to the vault-issuer sub-chart when  
+`externalIssuers.vault` is true. For the available options, see  
+https://github.com/cert-manager/vault-issuer/blob/main/deploy/charts/vault-issuer/README.md  
+  
+`vault-issuer.app.issuer.clusterResourceNamespace` must equal the namespace  
+cert-manager reads ClusterIssuer Secrets from: `clusterResourceNamespace` if set, otherwise the release namespace. The sub-chart defaults it to  
+`cert-manager`, so set it explicitly when installing anywhere else. The chart  
+refuses to render if the two disagree.  
+  
+For example:
+
+```yaml
+vault-issuer:
+  app:
+    logLevel: 2
+    issuer:
+      clusterResourceNamespace: my-cert-manager-namespace
+```
 ### Controller
 
 #### **replicaCount** ~ `number`
@@ -547,7 +580,7 @@ Extra containers to add to the pod spec in the deployment of the cert-manager co
 ```yaml
 extraEnv:
   - name: AWS_EC2_METADATA_SERVICE_ENDPOINT
-  - value: http://127.0.0.1:9911
+    value: http://127.0.0.1:9911
 extraContainers:
   - name: rolesanywhere-credential-helper
     image: public.ecr.aws/rolesanywhere/credential-helper:latest

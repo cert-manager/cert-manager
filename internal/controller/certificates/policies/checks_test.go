@@ -25,11 +25,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	fakeclock "k8s.io/utils/clock/testing"
 
+	"github.com/cert-manager/cert-manager/internal/controller/feature"
 	"github.com/cert-manager/cert-manager/internal/pem"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
+	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
 	"github.com/cert-manager/cert-manager/pkg/util/pki"
 	testcrypto "github.com/cert-manager/cert-manager/test/unit/crypto"
 	"github.com/cert-manager/cert-manager/test/unit/gen"
@@ -481,7 +484,7 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			},
 			reason:  Renewing,
-			message: "Renewing certificate as renewal was scheduled at 0001-01-01 00:00:00 +0000 UTC",
+			message: "Renewing certificate as renewal was scheduled at 0000-12-31 23:56:00 +0000 UTC",
 			reissue: true,
 		},
 		"trigger renewal if renewalTime is in the past": {
@@ -517,7 +520,40 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			},
 			reason:  Renewing,
-			message: "Renewing certificate as renewal was scheduled at 0000-12-31 23:59:00 +0000 UTC",
+			message: "Renewing certificate as renewal was scheduled at 0000-12-31 23:56:00 +0000 UTC",
+			reissue: true,
+		},
+		"trigger renewal if renewalTime is nil and certificate is nearing expiry": {
+			certificate: &cmapi.Certificate{
+				Spec: cmapi.CertificateSpec{
+					CommonName: "example.com",
+					IssuerRef: cmmeta.IssuerReference{
+						Name:  "testissuer",
+						Kind:  "IssuerKind",
+						Group: "group.example.com",
+					},
+					RenewBefore: &metav1.Duration{Duration: time.Minute * 5},
+				},
+			},
+			secret: &corev1.Secret{
+				Name: "something",
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey:  "testissuer",
+					cmapi.IssuerKindAnnotationKey:  "IssuerKind",
+					cmapi.IssuerGroupAnnotationKey: "group.example.com",
+				},
+				Data: map[string][]byte{
+					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
+					corev1.TLSCertKey: testcrypto.MustCreateCertWithNotBeforeAfter(t, staticFixedPrivateKey,
+						&cmapi.Certificate{Spec: cmapi.CertificateSpec{CommonName: "example.com"}},
+						clock.Now().Add(time.Minute*-30),
+						// expires in 1 minute time
+						clock.Now().Add(time.Minute*1),
+					),
+				},
+			},
+			reason:  Renewing,
+			message: "Renewing certificate as renewal was scheduled at 0000-12-31 23:56:00 +0000 UTC",
 			reissue: true,
 		},
 		"does not trigger renewal if the x509 cert has been re-issued, but Certificate's renewal time has not been updated yet": {
@@ -596,7 +632,7 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			},
 			reason:  Renewing,
-			message: "Renewing certificate as renewal was scheduled at <nil>",
+			message: "Renewing certificate as renewal was scheduled at 0000-12-31 23:00:00 +0000 UTC",
 			reissue: true,
 		},
 		"trigger renewal at the ARI window start when the stored renewal time lies outside the window": {
@@ -611,7 +647,7 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			},
 			reason:  Renewing,
-			message: "Renewing certificate as renewal was scheduled at 0001-01-04 00:00:00 +0000 UTC",
+			message: "Renewing certificate as renewal was scheduled at 0000-12-31 23:00:00 +0000 UTC",
 			reissue: true,
 		},
 		"does not trigger renewal before the jittered renewal time inside an open ARI window": {
@@ -726,9 +762,22 @@ func Test_SecretPrivateKeyMismatchesSpec(t *testing.T) {
 		}
 		return pkData
 	}
+	ecdsaPEMPrivateKey := func(t *testing.T, keySize int) []byte {
+		pk, err := pki.GenerateECPrivateKey(keySize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkData, err := pki.EncodePKCS8PrivateKey(pk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pkData
+	}
 	rsaKey := testcrypto.MustCreatePEMPrivateKey(t)
 	mldsa44Key := mldsaPEMPrivateKey(t, mldsa.MLDSA44())
 	mldsa65Key := mldsaPEMPrivateKey(t, mldsa.MLDSA65())
+	ecdsaP256Key := ecdsaPEMPrivateKey(t, pki.ECCurve256)
+	ecdsaP384Key := ecdsaPEMPrivateKey(t, pki.ECCurve384)
 
 	tests := map[string]struct {
 		key        []byte
@@ -772,6 +821,33 @@ func Test_SecretPrivateKeyMismatchesSpec(t *testing.T) {
 		"do nothing if an ML-DSA-44 key is stored and size is unset": {
 			key:        mldsa44Key,
 			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.MLDSAKeyAlgorithm},
+		},
+		"do nothing if a P-384 key is stored and ECDSA size is unset": {
+			key:        ecdsaP384Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm},
+		},
+		// This function is in both the trigger and the readiness policy
+		// chains, so were a P-256 key to be reported as mismatching here,
+		// raising the implicit default for ECDSA would re-issue every
+		// affected Certificate in the cluster as soon as the new controller
+		// rolled out, and mark them all not Ready in the meantime. See
+		// previousDefaultECDSAKeySizes in pkg/util/pki.
+		"do nothing if a P-256 key, a previous default, is stored and ECDSA size is unset": {
+			key:        ecdsaP256Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm},
+		},
+		"do nothing if a P-256 key is stored and ECDSA size is pinned to 256": {
+			key:        ecdsaP256Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm, Size: 256},
+		},
+		// Pinning a size is how a user moves an existing Certificate onto a
+		// particular curve, so it must still trigger issuance.
+		"trigger issuance when a P-256 key is stored and ECDSA size is pinned to 384": {
+			key:        ecdsaP256Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm, Size: 384},
+			reason:     SecretMismatch,
+			message:    "Existing private key is not up to date for spec: [spec.privateKey.size]",
+			reissue:    true,
 		},
 	}
 	for name, test := range tests {
@@ -2394,4 +2470,120 @@ func Test_SecretCertificateNameAnnotationsMismatch(t *testing.T) {
 			assert.Equal(t, test.expViolation, gotViolation)
 		})
 	}
+}
+
+// The controller only puts the NameConstraints extension in a CertificateRequest
+// if the NameConstraints feature gate is on. With the gate off, a Certificate
+// that has spec.nameConstraints must still match the request generated for it.
+func Test_CurrentCertificateRequestMismatchesSpec_NameConstraints(t *testing.T) {
+	pk := testcrypto.MustCreatePEMPrivateKey(t)
+	issuerRef := cmmeta.IssuerReference{Name: "testissuer", Kind: "IssuerKind", Group: "group.example.com"}
+	crt := &cmapi.Certificate{Spec: cmapi.CertificateSpec{
+		CommonName: "example.com",
+		IsCA:       true,
+		IssuerRef:  issuerRef,
+		NameConstraints: &cmapi.NameConstraints{
+			Permitted: &cmapi.NameConstraintItem{DNSDomains: []string{"example.com"}},
+		},
+	}}
+	input := Input{
+		Certificate: crt,
+		CurrentRevisionRequest: &cmapi.CertificateRequest{Spec: cmapi.CertificateRequestSpec{
+			IsCA:      true,
+			IssuerRef: issuerRef,
+			// Like the request the controller generates with the feature gate off,
+			// this one does not have the NameConstraints extension.
+			Request: testcrypto.MustGenerateCSRImpl(t, pk, crt),
+		}},
+	}
+
+	t.Run("feature gate off", func(t *testing.T) {
+		featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultMutableFeatureGate, feature.NameConstraints, false)
+
+		reason, message, mismatch := CurrentCertificateRequestMismatchesSpec(input)
+		assert.False(t, mismatch, "reason=%q message=%q", reason, message)
+	})
+
+	t.Run("feature gate on", func(t *testing.T) {
+		featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultMutableFeatureGate, feature.NameConstraints, true)
+
+		reason, message, mismatch := CurrentCertificateRequestMismatchesSpec(input)
+		assert.True(t, mismatch)
+		assert.Equal(t, RequestChanged, reason)
+		assert.Equal(t, "Fields on existing CertificateRequest resource not up to date: [spec.nameConstraints]", message)
+	})
+}
+
+func Test_CurrentCertificateNearingExpiry_RenewalDisabled(t *testing.T) {
+	clock := &fakeclock.FakeClock{}
+	pk := testcrypto.MustCreatePEMPrivateKey(t)
+	certPEM := testcrypto.MustCreateCert(t, pk, &cmapi.Certificate{
+		Spec: cmapi.CertificateSpec{CommonName: "example.com"},
+	})
+	input := Input{
+		Certificate: &cmapi.Certificate{
+			Spec: cmapi.CertificateSpec{
+				Renewal: &cmapi.CertificateRenewal{
+					Policy: cmapi.CertificateRenewalPolicyDisabled,
+				},
+			},
+		},
+		Secret: &corev1.Secret{
+			Data: map[string][]byte{corev1.TLSCertKey: certPEM},
+		},
+	}
+
+	reason, message, violation := CurrentCertificateNearingExpiry(clock)(input)
+	assert.Equal(t, "", reason)
+	assert.Equal(t, "", message)
+	assert.False(t, violation)
+}
+
+// Test_CurrentCertificateNearingExpiry_WindowError covers the renewal-window
+// error path (here an invalid cron expression). pki.RenewalTime previously
+// returned a nil time with an error, which crash-looped the trigger controller
+// with a nil pointer panic. It now returns the deterministic renewBefore-based
+// time alongside the error, so renewal is gated on that time and the error
+// surfaces as a WindowError violation only once renewal is actually due; a
+// certificate nowhere near expiry must not be flagged for re-issuance.
+func Test_CurrentCertificateNearingExpiry_WindowError(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	notBefore := now
+	notAfter := now.Add(30 * 24 * time.Hour)
+	pk := testcrypto.MustCreatePEMPrivateKey(t)
+	certPEM := testcrypto.MustCreateCertWithNotBeforeAfter(t, pk, &cmapi.Certificate{
+		Spec: cmapi.CertificateSpec{CommonName: "example.com"},
+	}, notBefore, notAfter)
+	input := Input{
+		Certificate: &cmapi.Certificate{
+			Spec: cmapi.CertificateSpec{
+				Renewal: &cmapi.CertificateRenewal{
+					Policy: cmapi.CertificateRenewalPolicyRenewBefore,
+					Windows: []cmapi.CertificateRenewalWindows{{
+						Cron:           "not a valid cron",
+						WindowDuration: &metav1.Duration{Duration: 5 * time.Minute},
+					}},
+				},
+			},
+		},
+		Secret: &corev1.Secret{
+			Data: map[string][]byte{corev1.TLSCertKey: certPEM},
+		},
+	}
+
+	t.Run("not yet due: no premature re-issuance despite the window error", func(t *testing.T) {
+		clock := fakeclock.NewFakeClock(now)
+		reason, message, violation := CurrentCertificateNearingExpiry(clock)(input)
+		assert.False(t, violation)
+		assert.Equal(t, "", reason)
+		assert.Equal(t, "", message)
+	})
+
+	t.Run("due: surface the window error as a violation", func(t *testing.T) {
+		// Past the certificate's NotAfter, so renewal is unambiguously due.
+		clock := fakeclock.NewFakeClock(notAfter.Add(time.Hour))
+		reason, _, violation := CurrentCertificateNearingExpiry(clock)(input)
+		assert.True(t, violation)
+		assert.Equal(t, WindowError, reason)
+	})
 }

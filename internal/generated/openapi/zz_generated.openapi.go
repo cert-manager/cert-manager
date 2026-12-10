@@ -868,7 +868,7 @@ func schema_pkg_apis_acme_v1_ACMEChallengeSolverHTTP01GatewayHTTPRoute(ref commo
 							},
 						},
 						SchemaProps: spec.SchemaProps{
-							Description: "When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute. cert-manager needs to know which parentRefs should be used when creating the HTTPRoute. Usually, the parentRef references a Gateway. See: https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways",
+							Description: "When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute. cert-manager needs to know which parentRefs should be used when creating the HTTPRoute. Usually, the parentRef references a Gateway. See: https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways",
 							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
@@ -2987,14 +2987,14 @@ func schema_pkg_apis_certmanager_v1_CertificatePrivateKey(ref common.ReferenceCa
 					},
 					"algorithm": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Algorithm is the private key algorithm of the corresponding private key for this certificate.\n\nIf provided, allowed values are either `RSA`, `ECDSA`, `Ed25519` or `MLDSA`. `MLDSA` requires the `MLDSAPrivateKeys` feature gate. If `algorithm` is specified and `size` is not provided, key size of 2048 will be used for `RSA` key algorithm and key size of 256 will be used for `ECDSA` key algorithm. key size is ignored when using the `Ed25519` key algorithm. If `algorithm` is `MLDSA` and `size` is not provided, the ML-DSA-44 parameter set will be used.",
+							Description: "Algorithm is the private key algorithm of the corresponding private key for this certificate.\n\nIf provided, allowed values are either `RSA`, `ECDSA`, `Ed25519` or `MLDSA`. `MLDSA` requires the `MLDSAPrivateKeys` feature gate. If `algorithm` is specified and `size` is not provided, key size of 2048 will be used for `RSA` key algorithm and key size of 384 will be used for `ECDSA` key algorithm. key size is ignored when using the `Ed25519` key algorithm. If `algorithm` is `MLDSA` and `size` is not provided, the ML-DSA-44 parameter set will be used.",
 							Type:        []string{"string"},
 							Format:      "",
 						},
 					},
 					"size": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Size is the key bit size of the corresponding private key for this certificate, or the parameter set for the `MLDSA` key algorithm.\n\nIf `algorithm` is set to `RSA`, valid values are `2048`, `4096` or `8192`, and will default to `2048` if not specified. If `algorithm` is set to `ECDSA`, valid values are `256`, `384` or `521`, and will default to `256` if not specified. If `algorithm` is set to `Ed25519`, Size is ignored. If `algorithm` is set to `MLDSA`, valid values are `44`, `65` or `87`, selecting the ML-DSA-44, ML-DSA-65 or ML-DSA-87 parameter set, and will default to `44` if not specified. No other values are allowed.",
+							Description: "Size is the key bit size of the corresponding private key for this certificate, or the parameter set for the `MLDSA` key algorithm.\n\nIf `algorithm` is set to `RSA`, valid values are `2048`, `4096` or `8192`, and will default to `2048` if not specified. If `algorithm` is set to `ECDSA`, valid values are `256`, `384` or `521`, and will default to `384` if not specified. If `algorithm` is set to `Ed25519`, Size is ignored. If `algorithm` is set to `MLDSA`, valid values are `44`, `65` or `87`, selecting the ML-DSA-44, ML-DSA-65 or ML-DSA-87 parameter set, and will default to `44` if not specified. No other values are allowed.\n\nDefault sizes are subject to change. An existing key on an old default is kept, so upgrading cert-manager does not re-issue the Certificate: the new default applies when it is next issued. Set `size` to opt out.",
 							Type:        []string{"integer"},
 							Format:      "int32",
 						},
