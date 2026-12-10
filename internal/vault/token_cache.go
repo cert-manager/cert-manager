@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -46,6 +47,10 @@ const vaultTokenCacheSlack = time.Minute
 type tokenCache struct {
 	store *cache.Expiring
 	group singleflight.Group
+
+	// mu keeps Set and compare-and-delete on the same entry together. Hold it
+	// only around that store update, and take it before Expiring's own lock.
+	mu sync.Mutex
 }
 
 // activeTokenCache is nil unless EnableTokenCache has been called. The
@@ -121,7 +126,7 @@ func (v *Vault) cachedToken(key string, login func() (string, time.Duration, err
 		}
 		ttl, store := tokenCacheTTL(lease)
 		if store {
-			c.store.Set(key, token, ttl)
+			c.set(key, token, ttl)
 		}
 		return cachedTokenResult{token: token}, nil
 	})
@@ -201,12 +206,14 @@ func TokenRefreshCause(err error) (error, bool) {
 }
 
 // refreshTokenAfterAuthFailure reports whether err is a Vault 403 for a token
-// that was read from the cache. The entry is deleted so the caller can log in
-// once and sign once more. A token just returned by a login is left alone: the
-// 403 is the answer for this sign. Vault uses 403 both when a token is
-// rejected and when the policy denies the request, so a genuine denial of a
-// cached token pays for one fresh login and then returns the second error. A
-// closed cache, and a token read from tokenSecretRef, leaves err with the caller.
+// that was read from the cache. The caller logs in once and signs once more.
+// The entry is removed only when it still holds the token this client
+// presented, so a replacement another signer stored stays for this retry. A
+// token just returned by a login is left alone: the 403 is the answer for
+// this sign. Vault uses 403 both when a token is rejected and when the policy
+// denies the request, so a genuine denial of a cached token pays for one
+// fresh login and then returns the second error. A closed cache, and a token
+// read from tokenSecretRef, leaves err with the caller.
 func (v *Vault) refreshTokenAfterAuthFailure(err error) bool {
 	if !v.tokenFromCache.Load() || !vaultAuthRejected(err) {
 		return false
@@ -219,8 +226,30 @@ func (v *Vault) refreshTokenAfterAuthFailure(err error) bool {
 	if !ok {
 		return false
 	}
-	c.store.Delete(key)
+	c.deleteIf(key, v.presentedToken())
 	return true
+}
+
+// set stores token unless the key already holds a different one. The caller
+// still uses the token it just minted. A login that lost the race leaves the
+// winner's token cached.
+func (c *tokenCache) set(key, token string, ttl time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if current, ok := c.get(key); ok && current != token {
+		return
+	}
+	c.store.Set(key, token, ttl)
+}
+
+// deleteIf removes key when the entry still holds token.
+func (c *tokenCache) deleteIf(key, token string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	current, ok := c.get(key)
+	if ok && current == token {
+		c.store.Delete(key)
+	}
 }
 
 func vaultAuthRejected(err error) bool {

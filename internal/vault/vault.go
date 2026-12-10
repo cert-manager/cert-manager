@@ -117,6 +117,11 @@ type Vault struct {
 	// atomic because tests log in through one Vault from many goroutines.
 	tokenFromCache atomic.Bool
 
+	// tokenInUse is the token setToken installed on the client. A 403 removes
+	// the cache entry only when it still holds this token. The pointer is
+	// atomic because tests log in through one Vault from many goroutines.
+	tokenInUse atomic.Pointer[string]
+
 	// The pattern below, of namespaced and non-namespaced Vault clients, is copied from Hashicorp Nomad:
 	// https://github.com/hashicorp/nomad/blob/6e4410a9b13ce167bc7ef53da97c621b5c9dcd12/nomad/vault.go#L180-L190
 
@@ -227,9 +232,11 @@ func (v *Vault) sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []b
 
 	// A cached token can be revoked before its lease is up. Vault reports
 	// that, and a policy denial, as a 403. When this sign used a cached
-	// token, drop the entry, log in once, and post the sign once more. A
-	// token just returned by a login is left alone. A login error is returned
-	// as a token refresh error so the caller retries it the way it retries a
+	// token, drop the entry if it still holds the token this client
+	// presented, log in once, and post the sign once more. A replacement
+	// another signer stored is kept and used for that retry. A token just
+	// returned by a login is left alone. A login error is returned as a
+	// token refresh error so the caller retries it the way it retries a
 	// failure from New. A second 403 stays a sign error.
 	resp, err := v.rawSign(parameters)
 	if v.refreshTokenAfterAuthFailure(err) {
@@ -295,6 +302,23 @@ func (v *Vault) rawSign(parameters map[string]string) (*vault.Response, error) {
 	return resp, nil
 }
 
+// setClientToken installs token on the Vault client and remembers it. A later
+// 403 removes the cache entry only when the entry still holds this token.
+func (v *Vault) setClientToken(client Client, token string) {
+	v.tokenInUse.Store(&token)
+	client.SetToken(token)
+}
+
+// presentedToken is the token the last setToken installed. An unset value is
+// empty, and compare-and-delete then leaves whatever the cache holds.
+func (v *Vault) presentedToken() string {
+	token := v.tokenInUse.Load()
+	if token == nil {
+		return ""
+	}
+	return *token
+}
+
 func (v *Vault) setToken(ctx context.Context, client Client) error {
 	v.tokenFromCache.Store(false)
 
@@ -311,7 +335,7 @@ func (v *Vault) setToken(ctx context.Context, client Client) error {
 		if err != nil {
 			return err
 		}
-		client.SetToken(token)
+		v.setClientToken(client, token)
 
 		return nil
 	}
@@ -322,7 +346,7 @@ func (v *Vault) setToken(ctx context.Context, client Client) error {
 		if err != nil {
 			return err
 		}
-		client.SetToken(token)
+		v.setClientToken(client, token)
 
 		return nil
 	}
@@ -333,7 +357,7 @@ func (v *Vault) setToken(ctx context.Context, client Client) error {
 		if err != nil {
 			return err
 		}
-		client.SetToken(token)
+		v.setClientToken(client, token)
 
 		return nil
 	}
@@ -344,7 +368,7 @@ func (v *Vault) setToken(ctx context.Context, client Client) error {
 		if err != nil {
 			return fmt.Errorf("while requesting a Vault token using the Kubernetes auth: %w", err)
 		}
-		client.SetToken(token)
+		v.setClientToken(client, token)
 		return nil
 	}
 
@@ -354,7 +378,7 @@ func (v *Vault) setToken(ctx context.Context, client Client) error {
 		if err != nil {
 			return fmt.Errorf("while requesting a Vault token using the AWS auth: %w", err)
 		}
-		client.SetToken(token)
+		v.setClientToken(client, token)
 		return nil
 	}
 

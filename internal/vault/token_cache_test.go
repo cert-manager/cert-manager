@@ -800,6 +800,74 @@ func TestTokenCacheSignForbiddenRetriesOnce(t *testing.T) {
 	require.Equal(t, 2, client.logins)
 }
 
+func TestTokenCacheSignForbiddenKeepsReplacementToken(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	key := generateRSAPrivateKey(t)
+	csrPEM := generateCSR(t, key)
+	chain := newTestChain(t, key)
+	bundle, err := bundlePEM(chain.leafPEM, chain.intermediatePEM)
+	require.NoError(t, err)
+
+	// Both issuers share a cache key and both hold the revoked token.
+	first, firstClient := newSigningVault("uid-replace")
+	primeTokenCache(t, first, firstClient)
+	second, secondClient := newSigningVault("uid-replace")
+	require.NoError(t, second.setToken(t.Context(), secondClient))
+	require.Equal(t, "token-1", secondClient.Token())
+	require.Equal(t, 0, secondClient.logins)
+
+	signWith := func(token string) (*vaultapi.Response, error) {
+		if token == "token-1" {
+			_, resp, err := countedBody(`{"errors":["permission denied"]}`)
+			return resp, err
+		}
+		return &vaultapi.Response{Response: &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(bytes.NewReader(bundle)),
+			Header:     make(http.Header),
+		}}, nil
+	}
+	firstClient.sign = signWith
+	secondClient.sign = signWith
+
+	// The first 403 replaces token-1. The second 403 must leave that
+	// replacement cached and sign with it.
+	_, _, err = first.Sign(csrPEM, time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, []string{"token-1", "token-2"}, firstClient.signTokens)
+	require.Equal(t, 2, firstClient.logins)
+
+	_, _, err = second.Sign(csrPEM, time.Minute)
+	require.NoError(t, err)
+	require.Equal(t, []string{"token-1", "token-2"}, secondClient.signTokens)
+	require.Equal(t, 0, secondClient.logins)
+
+	require.NoError(t, second.setToken(t.Context(), secondClient))
+	require.Equal(t, "token-2", secondClient.Token())
+	require.Equal(t, 0, secondClient.logins)
+	require.Equal(t, 2, firstClient.logins)
+}
+
+func TestTokenCacheLoginDoesNotOverwriteADifferentToken(t *testing.T) {
+	useTokenCache(t, newTestClock())
+	v := appRoleVault(newAppRoleIssuer("issuer", "ns", "uid", "", "pki/sign/role"), nil)
+	key, err := v.appRoleTokenCacheKey(v.issuer.GetSpec().Vault.Auth.AppRole)
+	require.NoError(t, err)
+
+	var logins atomic.Int64
+	next := func() (string, int, error) {
+		// A replacement lands while this login is in flight. The minted
+		// token is used for this call and the stored token stays.
+		activeTokenCache.Load().set(key, "token-kept", time.Hour)
+		return "token-minted", 3600, nil
+	}
+	require.Equal(t, "token-minted", signIn(t, v, &logins, next))
+	require.Equal(t, int64(1), logins.Load())
+
+	require.Equal(t, "token-kept", signIn(t, v, &logins, next))
+	require.Equal(t, int64(1), logins.Load())
+}
+
 func TestTokenCacheSignForbiddenTwiceReturnsTheSecondError(t *testing.T) {
 	useTokenCache(t, newTestClock())
 	csrPEM := generateCSR(t, generateRSAPrivateKey(t))

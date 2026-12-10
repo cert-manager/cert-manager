@@ -228,9 +228,11 @@ const (
 	// tokenSecretRef is not cached. A token with auth.num_uses above zero is
 	// not cached. Rotating or deleting a Secret the login reads takes effect
 	// on the next sign. A Vault 403 during sign, for a token that came from the
-	// cache, drops that entry and the sign is tried once more. A login error
-	// on that retry is returned for the caller to retry, as it would retry a
-	// failure to build the client. The gate is off by default.
+	// cache, drops that entry when it still holds the token this client
+	// presented, and the sign is tried once more. A token another caller
+	// already stored is kept and used for that retry. A login error on that
+	// retry is returned for the caller to retry, as it would retry a failure
+	// to build the client. The gate is off by default.
 	VaultTokenCache featuregate.Feature = "VaultTokenCache"
 )
 
