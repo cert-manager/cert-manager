@@ -26,9 +26,9 @@ import (
 	"net/http"
 	"strings"
 
-	dns "github.com/akamai/AkamaiOPEN-edgegrid-golang/v13/pkg/dns"
-	"github.com/akamai/AkamaiOPEN-edgegrid-golang/v13/pkg/edgegrid"
-	"github.com/akamai/AkamaiOPEN-edgegrid-golang/v13/pkg/session"
+	dns "github.com/akamai/AkamaiOPEN-edgegrid-golang/v15/pkg/dns"
+	"github.com/akamai/AkamaiOPEN-edgegrid-golang/v15/pkg/edgegrid"
+	"github.com/akamai/AkamaiOPEN-edgegrid-golang/v15/pkg/session"
 	"github.com/go-logr/logr"
 
 	utiloptions "github.com/cert-manager/cert-manager/internal/options"
