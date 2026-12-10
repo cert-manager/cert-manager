@@ -96,6 +96,8 @@ func appRoleVault(iss cmapiv1.GenericIssuer, secret *corev1.Secret) *Vault {
 
 // scriptedClient counts Vault logins. next chooses the token, lease, and error
 // for each login. SetToken records the token cachedToken handed back.
+// Each call gets its own request, because vaultfake.FakeClient rewrites one
+// shared *vault.Request.
 type scriptedClient struct {
 	logins  *atomic.Int64
 	numUses int
