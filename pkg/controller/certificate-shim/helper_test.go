@@ -463,6 +463,7 @@ func Test_translateAnnotations_invalidAnnotationValues(t *testing.T) {
 func Test_translateAnnotations_validAnnotationValuesWithWhitespace(t *testing.T) {
 	crt := gen.Certificate("example-cert")
 	annotations := map[string]string{
+		cmapi.AltNamesAnnotationKey:    "www.example.com, example.com",
 		cmapi.IPSANAnnotationKey:       "1.2.3.4, 5.6.7.8",
 		cmapi.EmailsAnnotationKey:      "test@example.com, admin@example.com",
 		cmapi.DurationAnnotationKey:    "2160h",
@@ -470,6 +471,7 @@ func Test_translateAnnotations_validAnnotationValuesWithWhitespace(t *testing.T)
 	}
 	err := translateAnnotations(crt, annotations)
 	if assert.NoError(t, err) {
+		assert.Equal(t, []string{"www.example.com", "example.com"}, crt.Spec.DNSNames)
 		assert.Equal(t, []string{"1.2.3.4", "5.6.7.8"}, crt.Spec.IPAddresses)
 		assert.Equal(t, []string{"test@example.com", "admin@example.com"}, crt.Spec.EmailAddresses)
 	}
