@@ -367,14 +367,15 @@ func TestTokenCacheUseLimitedTokenIsNotSharedAcrossWaiters(t *testing.T) {
 			})
 		}
 		// The leader is blocked inside the shared login. The other callers
-		// are blocked on that same login. After it returns, each caller logs
-		// in again, and a receive on the closed channel returns at once.
+		// are blocked on that same login. After it returns, the leader
+		// keeps that token and each waiter logs in again. A receive on
+		// the closed channel returns at once.
 		synctest.Wait()
 		close(release)
 		wg.Wait()
 	})
 
-	require.Equal(t, int64(n+1), logins.Load())
+	require.Equal(t, int64(n), logins.Load())
 	seen := make(map[string]struct{}, n)
 	for i := range n {
 		require.NoError(t, errs[i])

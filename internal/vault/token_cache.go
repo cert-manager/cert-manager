@@ -114,8 +114,9 @@ type cachedTokenResult struct {
 // cache is on. login runs on a miss. The returned token is not stored when
 // login fails, the token is empty, or the lease is non-positive. A hit is
 // recorded on v so a later 403 retries only a token that came from the cache.
-// When a use-limited token was handed to more than one caller, each caller
-// logs in again outside the group and keeps only the token from that login.
+// When a use-limited token was handed to more than one caller, the caller
+// whose login ran keeps that token. Each other caller logs in again outside
+// the group and keeps only the token from that login.
 func (v *Vault) cachedToken(key string, login func() (string, time.Duration, error)) (string, error) {
 	c := activeTokenCache.Load()
 	if c == nil {
@@ -127,7 +128,12 @@ func (v *Vault) cachedToken(key string, login func() (string, time.Duration, err
 		return token, nil
 	}
 
+	// singleflight reports shared for the caller whose closure ran, once
+	// anyone else joined. leader is set only on that caller's stack, so
+	// that caller can keep the token it just minted.
+	leader := false
 	got, err, shared := c.group.Do(key, func() (any, error) {
+		leader = true
 		if token, ok := c.get(key); ok {
 			return cachedTokenResult{token: token, hit: true}, nil
 		}
@@ -145,9 +151,9 @@ func (v *Vault) cachedToken(key string, login func() (string, time.Duration, err
 		return "", err
 	}
 	result := got.(cachedTokenResult)
-	if shared && result.lease == unshareableTokenLease && result.token != "" {
-		// The login inside Do already ran. Calling it again here is this
-		// caller's own login, and it must stay outside the group or the
+	if shared && !leader && result.lease == unshareableTokenLease && result.token != "" {
+		// This caller waited on someone else's login. Calling login again
+		// here is its own login, and it must stay outside the group or the
 		// waiters would share the new token too.
 		token, lease, err := login()
 		v.tokenFromCache.Store(false)
