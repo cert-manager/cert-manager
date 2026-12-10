@@ -2170,7 +2170,9 @@ func TestAWSLoginPathReachesLoginEndpoint(t *testing.T) {
 
 			request := client.NewRequest("PUT", path.Join("/v1", awsLoginPath(tt.mountPath)))
 			require.NoError(t, request.SetJSONBody(map[string]any{"role": "role"}))
-			resp, err := client.RawRequest(request)
+			// The concrete method is deprecated. Production calls RawRequest
+			// through the Client interface so the login body keeps num_uses.
+			resp, err := client.RawRequest(request) //nolint:staticcheck
 			require.NoError(t, err)
 			require.NoError(t, resp.Body.Close())
 			assert.Equal(t, tt.wantPath, gotPath)
