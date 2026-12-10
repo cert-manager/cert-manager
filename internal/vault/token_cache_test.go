@@ -759,10 +759,6 @@ func (c *signScript) Token() string { return c.token }
 
 func (c *signScript) CloneConfig() *vaultapi.Config { return vaultapi.DefaultConfig() }
 
-func (c *signScript) Write(path string, data map[string]any) (*vaultapi.Secret, error) {
-	return nil, errors.New("unexpected Write")
-}
-
 // primeTokenCache logs in once and reads that token back. Sign then holds a
 // cached token, as a later reconcile does after New.
 func primeTokenCache(t *testing.T, v *Vault, client *signScript) {

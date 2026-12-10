@@ -27,7 +27,6 @@ import (
 type FakeClient struct {
 	NewRequestS  *vault.Request
 	RawRequestFn func(r *vault.Request) (*vault.Response, error)
-	WriteFn      func(path string, data map[string]any) (*vault.Secret, error)
 	GotToken     string
 	T            *testing.T
 }
@@ -82,11 +81,4 @@ func (c *FakeClient) RawRequest(r *vault.Request) (*vault.Response, error) {
 		return nil, errors.New("unexpected RawRequest call")
 	}
 	return c.RawRequestFn(r)
-}
-
-func (c *FakeClient) Write(path string, data map[string]any) (*vault.Secret, error) {
-	if c.WriteFn != nil {
-		return c.WriteFn(path, data)
-	}
-	return nil, errors.New("unexpected Write call")
 }

@@ -29,6 +29,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -2140,8 +2141,8 @@ func TestAWSLoginPath(t *testing.T) {
 	}
 }
 
-// Write prepends "/v1/" to the path it is given, so the login path must not
-// carry the "/v1" of the mount path, which the default "/v1/auth/aws" does.
+// The login request joins "/v1" onto the path awsLoginPath returns. A mount
+// path that still carries "/v1" would be requested twice.
 func TestAWSLoginPathReachesLoginEndpoint(t *testing.T) {
 	tests := map[string]struct {
 		mountPath string
@@ -2167,8 +2168,11 @@ func TestAWSLoginPathReachesLoginEndpoint(t *testing.T) {
 			client, err := vault.NewClient(cfg)
 			require.NoError(t, err)
 
-			_, err = (&vaultClientWrapper{Client: client}).Write(awsLoginPath(tt.mountPath), map[string]any{"role": "role"})
+			request := client.NewRequest("PUT", path.Join("/v1", awsLoginPath(tt.mountPath)))
+			require.NoError(t, request.SetJSONBody(map[string]any{"role": "role"}))
+			resp, err := client.RawRequest(request)
 			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
 			assert.Equal(t, tt.wantPath, gotPath)
 			// Vault routes a PUT or POST to the login handler, a GET is a read.
 			assert.Equal(t, http.MethodPut, gotMethod)

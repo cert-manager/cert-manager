@@ -70,7 +70,6 @@ type Client interface {
 	RawRequest(r *vault.Request) (*vault.Response, error)
 	SetToken(v string)
 	CloneConfig() *vault.Config
-	Write(path string, data map[string]any) (*vault.Secret, error)
 }
 
 // vaultClientWrapper wraps *vault.Client to satisfy the Client interface.
@@ -78,14 +77,10 @@ type vaultClientWrapper struct {
 	*vault.Client
 }
 
-func (w *vaultClientWrapper) Write(path string, data map[string]any) (*vault.Secret, error) {
-	return w.Client.Logical().Write(path, data)
-}
-
 // awsLoginPath returns the login path of the AWS auth method mounted at
-// mountPath, in the form that Write expects. Write prepends "/v1/" itself, so
-// the "/v1" prefix of a mount path such as the default "/v1/auth/aws" must be
-// dropped, otherwise the login request goes to "/v1/v1/auth/aws/login".
+// mountPath, without a leading "/v1/". The login request joins that prefix
+// itself. A mount path such as the default "/v1/auth/aws" must lose its
+// "/v1", otherwise the login request goes to "/v1/v1/auth/aws/login".
 //
 // A mount path without the "/v1" prefix, such as "auth/aws", is accepted too. As
 // a result a mount whose own name starts with "v1/" has to be written with the
@@ -934,8 +929,8 @@ func (v *Vault) requestTokenWithAWSAuth(ctx context.Context, client Client, awsA
 	loginData["role"] = awsAuth.Role
 
 	// Logical Write parses the body into api.Secret and drops auth.num_uses.
-	// RawRequest keeps the body so a use-limited token is not cached. PUT
-	// matches Write.
+	// RawRequest keeps the body so a use-limited token is not cached. PUT is
+	// the method Logical Write sends.
 	request := client.NewRequest("PUT", path.Join("/v1", awsLoginPath(mountPath)))
 	if err := request.SetJSONBody(loginData); err != nil {
 		return "", 0, fmt.Errorf("error encoding Vault parameters: %s", err.Error())
