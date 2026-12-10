@@ -781,7 +781,7 @@ func TestSetToken(t *testing.T) {
 				listers.SetFakeSecretNamespaceListerGet(nil, errors.New("secret does not exists")),
 			),
 			expectedToken: "",
-			expectedErr:   errors.New("error reading Kubernetes service account token from secret-ref-name: secret does not exists"),
+			expectedErr:   errors.New("while requesting a Vault token using the Kubernetes auth: secret does not exists"),
 		},
 
 		"if kubernetes role auth set but reference secret doesn't contain data at key error": {
@@ -805,7 +805,7 @@ func TestSetToken(t *testing.T) {
 				listers.SetFakeSecretNamespaceListerGet(&corev1.Secret{}, nil),
 			),
 			expectedToken: "",
-			expectedErr:   errors.New(`error reading Kubernetes service account token from secret-ref-name: no data for "my-kube-key" in secret 'test-namespace/secret-ref-name'`),
+			expectedErr:   errors.New(`while requesting a Vault token using the Kubernetes auth: no data for "my-kube-key" in secret 'test-namespace/secret-ref-name'`),
 		},
 
 		"if kubernetes role auth set but errors with a raw request should error": {
@@ -830,7 +830,7 @@ func TestSetToken(t *testing.T) {
 			),
 			fakeClient:    vaultfake.NewFakeClient().WithRawRequest(nil, errors.New("raw request error")),
 			expectedToken: "",
-			expectedErr:   errors.New("error reading Kubernetes service account token from secret-ref-name: error calling Vault server: raw request error"),
+			expectedErr:   errors.New("while requesting a Vault token using the Kubernetes auth: error calling Vault server: raw request error"),
 		},
 
 		"foo": {
@@ -1081,11 +1081,10 @@ func TestSetToken(t *testing.T) {
 			}
 
 			err := v.setToken(t.Context(), test.fakeClient)
-			if ((test.expectedErr == nil) != (err == nil)) &&
-				test.expectedErr != nil &&
-				test.expectedErr.Error() != err.Error() {
-				t.Errorf("unexpected error, exp=%v got=%v",
-					test.expectedErr, err)
+			if test.expectedErr != nil {
+				require.EqualError(t, err, test.expectedErr.Error())
+			} else {
+				require.NoError(t, err)
 			}
 
 			if test.fakeClient.GotToken != test.expectedToken {
@@ -1267,11 +1266,10 @@ func TestAppRoleRef(t *testing.T) {
 			}
 
 			roleID, secretID, err := v.appRoleRef(test.appRole)
-			if ((test.expectedErr == nil) != (err == nil)) &&
-				test.expectedErr != nil &&
-				test.expectedErr.Error() != err.Error() {
-				t.Errorf("unexpected error, exp=%v got=%v",
-					test.expectedErr, err)
+			if test.expectedErr != nil {
+				require.EqualError(t, err, test.expectedErr.Error())
+			} else {
+				require.NoError(t, err)
 			}
 
 			if test.expectedRoleID != roleID {
@@ -1365,11 +1363,10 @@ func TestTokenRef(t *testing.T) {
 			}
 
 			token, err := v.tokenRef("test-name", "test-namespace", test.key)
-			if ((test.expectedErr == nil) != (err == nil)) &&
-				test.expectedErr != nil &&
-				test.expectedErr.Error() != err.Error() {
-				t.Errorf("unexpected error, exp=%v got=%v",
-					test.expectedErr, err)
+			if test.expectedErr != nil {
+				require.EqualError(t, err, test.expectedErr.Error())
+			} else {
+				require.NoError(t, err)
 			}
 
 			if test.expectedToken != token {
@@ -1807,11 +1804,10 @@ func TestRequestTokenWithAppRoleRef(t *testing.T) {
 			}
 
 			token, lease, err := v.requestTokenWithAppRoleRef(test.client, test.appRole)
-			if ((test.expectedErr == nil) != (err == nil)) &&
-				test.expectedErr != nil &&
-				test.expectedErr.Error() != err.Error() {
-				t.Errorf("unexpected error, exp=%v got=%v",
-					test.expectedErr, err)
+			if test.expectedErr != nil {
+				require.EqualError(t, err, test.expectedErr.Error())
+			} else {
+				require.NoError(t, err)
 			}
 
 			if test.expectedToken != token {
