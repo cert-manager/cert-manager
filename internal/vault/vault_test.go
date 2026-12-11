@@ -1907,45 +1907,69 @@ func TestSignIntegration(t *testing.T) {
 }
 
 // TestCloseIntegration demonstrates that Close revokes a token issued by a
-// Vault login, in the Vault namespace it was issued in, and leaves a token from
-// tokenSecretRef alone.
+// Vault login, in the Vault namespace it was issued in, and leaves alone a token
+// from tokenSecretRef, a batch token, and a token that owns the lease of a
+// certificate it signed.
 func TestCloseIntegration(t *testing.T) {
 	const (
 		loginToken     = "login-token"
 		secretToken    = "secret-token"
 		vaultNamespace = "vault-ns-1"
+		vaultPath      = "my_pki_mount/sign/my-role-name"
 	)
+
+	privatekey := generateRSAPrivateKey(t)
+	csrPEM := generateCSR(t, privatekey)
+	chain := newTestChain(t, privatekey)
+	certificate := signedCertificateSecret(chain.leafPEM, chain.intermediatePEM)
+
+	basicAppRoleRef := &cmapiv1.VaultAppRole{
+		RoleId: "my-role-id",
+		SecretRef: cmmeta.SecretKeySelector{
+			Name: "secret1",
+			Key:  "key1",
+		},
+	}
 
 	tests := map[string]struct {
 		auth          cmapiv1.VaultAuth
+		loginAccessor string
+		sign          bool
+		signLeaseID   string
 		revokeStatus  int
 		expectRevoked []string
 	}{
 		"token issued by a login is revoked": {
-			auth: cmapiv1.VaultAuth{
-				AppRole: &cmapiv1.VaultAppRole{
-					RoleId: "my-role-id",
-					SecretRef: cmmeta.SecretKeySelector{
-						Name: "secret1",
-						Key:  "key1",
-					},
-				},
-			},
+			auth:          cmapiv1.VaultAuth{AppRole: basicAppRoleRef},
+			loginAccessor: "login-accessor",
 			revokeStatus:  http.StatusNoContent,
 			expectRevoked: []string{loginToken},
 		},
 		"failed revocation is ignored": {
-			auth: cmapiv1.VaultAuth{
-				AppRole: &cmapiv1.VaultAppRole{
-					RoleId: "my-role-id",
-					SecretRef: cmmeta.SecretKeySelector{
-						Name: "secret1",
-						Key:  "key1",
-					},
-				},
-			},
+			auth:          cmapiv1.VaultAuth{AppRole: basicAppRoleRef},
+			loginAccessor: "login-accessor",
 			revokeStatus:  http.StatusForbidden,
 			expectRevoked: []string{loginToken},
+		},
+		"token is revoked after signing a certificate without a lease": {
+			auth:          cmapiv1.VaultAuth{AppRole: basicAppRoleRef},
+			loginAccessor: "login-accessor",
+			sign:          true,
+			revokeStatus:  http.StatusNoContent,
+			expectRevoked: []string{loginToken},
+		},
+		"token that owns the lease of a signed certificate is not revoked": {
+			auth:          cmapiv1.VaultAuth{AppRole: basicAppRoleRef},
+			loginAccessor: "login-accessor",
+			sign:          true,
+			signLeaseID:   "my_pki_mount/sign/my-role-name/lease1",
+			revokeStatus:  http.StatusNoContent,
+			expectRevoked: nil,
+		},
+		"batch token is not revoked": {
+			auth:          cmapiv1.VaultAuth{AppRole: basicAppRoleRef},
+			revokeStatus:  http.StatusNoContent,
+			expectRevoked: nil,
 		},
 		"token from tokenSecretRef is not revoked": {
 			auth: cmapiv1.VaultAuth{
@@ -1963,9 +1987,19 @@ func TestCloseIntegration(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var revoked []string
 
+			signResponse, err := jsonutil.EncodeJSON(&vault.Secret{
+				LeaseID: test.signLeaseID,
+				Data:    certificate.Data,
+			})
+			require.NoError(t, err)
+
 			mux := http.NewServeMux()
 			mux.HandleFunc("/v1/auth/approle/login", func(response http.ResponseWriter, _ *http.Request) {
-				_, err := fmt.Fprintf(response, `{"auth":{"client_token":%q}}`, loginToken)
+				_, err := fmt.Fprintf(response, `{"auth":{"client_token":%q,"accessor":%q}}`, loginToken, test.loginAccessor)
+				assert.NoError(t, err)
+			})
+			mux.HandleFunc(fmt.Sprintf("/v1/%s", vaultPath), func(response http.ResponseWriter, _ *http.Request) {
+				_, err := response.Write(signResponse)
 				assert.NoError(t, err)
 			})
 			mux.HandleFunc("/v1/auth/token/revoke-self", func(response http.ResponseWriter, request *http.Request) {
@@ -1996,6 +2030,7 @@ func TestCloseIntegration(t *testing.T) {
 						IssuerConfig: cmapiv1.IssuerConfig{
 							Vault: &cmapiv1.VaultIssuer{
 								Server:    server.URL,
+								Path:      vaultPath,
 								Namespace: vaultNamespace,
 								Auth:      test.auth,
 							},
@@ -2003,6 +2038,11 @@ func TestCloseIntegration(t *testing.T) {
 					},
 				}, false)
 			require.NoError(t, err)
+
+			if test.sign {
+				_, _, err := v.Sign(csrPEM, time.Hour)
+				require.NoError(t, err)
+			}
 
 			v.Close(t.Context())
 			assert.Equal(t, test.expectRevoked, revoked)

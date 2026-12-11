@@ -215,13 +215,19 @@ func (v *Vault) sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []b
 		return nil, nil, fmt.Errorf("failed to sign certificate by vault: %w", err)
 	}
 
-	vaultResult := certutil.Secret{}
+	vaultResult := vault.Secret{}
 	err = resp.DecodeJSON(&vaultResult)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to decode response returned by vault: %s", err)
 	}
 
-	certPEM, caPEM, leafCert, err := extractCertificatesFromVaultCertificateSecret(&vaultResult)
+	// When the PKI role sets generate_lease, the certificate has a lease that
+	// belongs to the token, and revoking the token would revoke the certificate.
+	if vaultResult.LeaseID != "" {
+		v.revokeToken = false
+	}
+
+	certPEM, caPEM, leafCert, err := extractCertificatesFromVaultCertificateSecret(&certutil.Secret{Data: vaultResult.Data})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -271,7 +277,6 @@ func (v *Vault) setToken(ctx context.Context, client Client) error {
 			return err
 		}
 		client.SetToken(token)
-		v.revokeToken = true
 
 		return nil
 	}
@@ -283,7 +288,6 @@ func (v *Vault) setToken(ctx context.Context, client Client) error {
 			return err
 		}
 		client.SetToken(token)
-		v.revokeToken = true
 
 		return nil
 	}
@@ -295,7 +299,6 @@ func (v *Vault) setToken(ctx context.Context, client Client) error {
 			return fmt.Errorf("while requesting a Vault token using the Kubernetes auth: %w", err)
 		}
 		client.SetToken(token)
-		v.revokeToken = true
 		return nil
 	}
 
@@ -306,7 +309,6 @@ func (v *Vault) setToken(ctx context.Context, client Client) error {
 			return fmt.Errorf("while requesting a Vault token using the AWS auth: %w", err)
 		}
 		client.SetToken(token)
-		v.revokeToken = true
 		return nil
 	}
 
@@ -521,7 +523,16 @@ func (v *Vault) requestTokenWithAppRoleRef(client Client, appRole *v1.VaultAppRo
 		return "", errors.New("no token returned")
 	}
 
+	v.revokeToken = isRevocable(&vaultResult)
+
 	return token, nil
+}
+
+// isRevocable reports whether a token returned by a Vault login can be revoked.
+// Vault does not create an accessor for a batch token, and refuses to revoke one.
+func isRevocable(secret *vault.Secret) bool {
+	accessor, err := secret.TokenAccessor()
+	return err == nil && accessor != ""
 }
 
 func (v *Vault) requestTokenWithClientCertificate(client Client, clientCertificateAuth *v1.VaultClientCertificateAuth) (string, error) {
@@ -596,6 +607,8 @@ func (v *Vault) requestTokenWithClientCertificate(client Client, clientCertifica
 	if err != nil {
 		return "", fmt.Errorf("unable to read token: %s", err.Error())
 	}
+
+	v.revokeToken = isRevocable(&vaultResult)
 
 	return token, nil
 }
@@ -700,6 +713,8 @@ func (v *Vault) requestTokenWithKubernetesAuth(ctx context.Context, client Clien
 		return "", fmt.Errorf("unable to read token: %s", err.Error())
 	}
 
+	v.revokeToken = isRevocable(&vaultResult)
+
 	return token, nil
 }
 
@@ -799,6 +814,8 @@ func (v *Vault) requestTokenWithAWSAuth(ctx context.Context, client Client, awsA
 	if err != nil {
 		return "", fmt.Errorf("unable to read token: %s", err.Error())
 	}
+
+	v.revokeToken = isRevocable(secret)
 
 	return token, nil
 }
@@ -996,6 +1013,8 @@ func (v *Vault) Close(ctx context.Context) {
 		defer resp.Body.Close()
 	}
 	if err != nil {
-		logf.FromContext(ctx).V(logf.WarnLevel).Info("failed to revoke Vault token", "err", LoggableErrorMessage(err))
+		log := logf.FromContext(ctx)
+		log.V(logf.WarnLevel).Info("failed to revoke Vault token", "err", SafeErrorMessage(err))
+		log.V(logf.DebugLevel).Info("failed to revoke Vault token", "err", LoggableErrorMessage(err))
 	}
 }
