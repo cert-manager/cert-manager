@@ -22,7 +22,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	admissionv1 "k8s.io/api/admission/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	cmacme "github.com/cert-manager/cert-manager/internal/apis/acme"
@@ -56,7 +55,7 @@ func TestUpdateValidateClusterIssuer(t *testing.T) {
 
 	rfc2136ClusterIssuer := func(generation int64, algorithm string) *cmapi.ClusterIssuer {
 		return &cmapi.ClusterIssuer{
-			ObjectMeta: metav1.ObjectMeta{Generation: generation},
+			Generation: generation,
 			Spec: cmapi.IssuerSpec{
 				IssuerConfig: cmapi.IssuerConfig{
 					ACME: &cmacme.ACMEIssuer{

@@ -23,9 +23,11 @@ import (
 	"testing"
 
 	"github.com/cert-manager/cert-manager/pkg/api"
+	cmacme "github.com/cert-manager/cert-manager/pkg/apis/acme/v1"
+	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
+	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/yaml"
@@ -33,9 +35,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/cert-manager/cert-manager/integration-tests/framework"
-	cmacme "github.com/cert-manager/cert-manager/pkg/apis/acme/v1"
-	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
-	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
 )
 
 var issuerGVK = schema.GroupVersionKind{
@@ -112,7 +111,8 @@ func TestIssuerWeakTSIGAlgorithmWarnings(t *testing.T) {
 	weakWarning := []string{`ACME issuer solver field "spec.acme.solvers[0].dns01.rfc2136.tsigAlgorithm" uses the weak TSIG algorithm "HMACMD5". RFC 8945 says HMAC-MD5 must not be used and HMAC-SHA1 is not recommended. Use HMACSHA256 or HMACSHA512.`}
 
 	iss := &cmapi.Issuer{
-		ObjectMeta: metav1.ObjectMeta{Name: "weak-tsig", Namespace: "default"},
+		Name:      "weak-tsig",
+		Namespace: "default",
 		Spec: cmapi.IssuerSpec{
 			IssuerConfig: cmapi.IssuerConfig{
 				ACME: &cmacme.ACMEIssuer{

@@ -2258,7 +2258,7 @@ func TestUpdateValidateIssuer(t *testing.T) {
 
 	rfc2136Issuer := func(generation int64, algorithm string) *cmapi.Issuer {
 		return &cmapi.Issuer{
-			ObjectMeta: metav1.ObjectMeta{Generation: generation},
+			Generation: generation,
 			Spec: cmapi.IssuerSpec{
 				IssuerConfig: cmapi.IssuerConfig{
 					ACME: &cmacme.ACMEIssuer{
@@ -2283,7 +2283,7 @@ func TestUpdateValidateIssuer(t *testing.T) {
 
 	eabIssuer := func(generation int64) *cmapi.Issuer {
 		return &cmapi.Issuer{
-			ObjectMeta: metav1.ObjectMeta{Generation: generation},
+			Generation: generation,
 			Spec: cmapi.IssuerSpec{
 				IssuerConfig: cmapi.IssuerConfig{
 					ACME: &cmacme.ACMEIssuer{
