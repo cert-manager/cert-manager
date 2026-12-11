@@ -17,11 +17,18 @@ limitations under the License.
 package pki
 
 import (
+	"crypto"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/pem"
 	"reflect"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 )
 
 func TestCertificateTemplateFromCSR(t *testing.T) {
@@ -157,4 +164,48 @@ func TestCertificateTemplateFromCSR(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A CSR can carry an extended key usage OID that Go does not recognize and
+// that spec.usages cannot express. Such an OID must not reach the signed
+// certificate.
+func TestCertificateTemplateFromCertificateRequest_UnknownExtKeyUsage(t *testing.T) {
+	// Microsoft Smart Card Logon.
+	unknownOID := asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 20, 2, 2}
+
+	extKeyUsage, err := MarshalExtKeyUsage([]x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, []asn1.ObjectIdentifier{unknownOID})
+	require.NoError(t, err)
+
+	pk, err := GenerateECPrivateKey(256)
+	require.NoError(t, err)
+	csrDER, err := EncodeCSR(&x509.CertificateRequest{
+		Subject:         pkix.Name{CommonName: "example.com"},
+		ExtraExtensions: []pkix.Extension{extKeyUsage},
+	}, pk)
+	require.NoError(t, err)
+
+	// Check that the CSR does carry the unknown OID.
+	csr, err := x509.ParseCertificateRequest(csrDER)
+	require.NoError(t, err)
+	_, unknownInCSR, err := UnmarshalExtKeyUsage(csr.Extensions[0].Value)
+	require.NoError(t, err)
+	require.Equal(t, []asn1.ObjectIdentifier{unknownOID}, unknownInCSR)
+
+	template, err := CertificateTemplateFromCertificateRequest(&v1.CertificateRequest{
+		Spec: v1.CertificateRequestSpec{
+			Request: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}),
+			Usages:  []v1.KeyUsage{v1.UsageClientAuth},
+		},
+	})
+	require.NoError(t, err)
+	assert.Empty(t, template.UnknownExtKeyUsage)
+
+	ca := mustCreateBundle(t, nil, "root")
+	bundle, err := SignCSRTemplate([]*x509.Certificate{ca.cert}, ca.pk.(crypto.Signer), template)
+	require.NoError(t, err)
+	signed, err := DecodeX509CertificateBytes(bundle.ChainPEM)
+	require.NoError(t, err)
+
+	assert.Equal(t, []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}, signed.ExtKeyUsage)
+	assert.Empty(t, signed.UnknownExtKeyUsage)
 }
