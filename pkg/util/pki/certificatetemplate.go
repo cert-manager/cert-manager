@@ -95,7 +95,7 @@ func CertificateTemplateValidateAndOverrideBasicConstraints(isCA bool, maxPathLe
 }
 
 // CertificateTemplateValidateAndOverrideKeyUsages returns a CertificateTemplateValidatorMutator that overrides the
-// certificate key usages.
+// certificate key usages. It removes extended key usage OIDs that Go does not recognize.
 func CertificateTemplateValidateAndOverrideKeyUsages(keyUsage x509.KeyUsage, extKeyUsage []x509.ExtKeyUsage) CertificateTemplateValidatorMutator {
 	return func(req *x509.CertificateRequest, cert *x509.Certificate) error {
 		if hasExtension(req, OIDExtensionKeyUsage) || hasExtension(req, OIDExtensionExtendedKeyUsage) {
@@ -116,6 +116,9 @@ func CertificateTemplateValidateAndOverrideKeyUsages(keyUsage x509.KeyUsage, ext
 
 		cert.KeyUsage = keyUsage
 		cert.ExtKeyUsage = extKeyUsage
+		// The expected usages cannot express an extended key usage OID that
+		// Go does not recognize, so none is allowed in the certificate.
+		cert.UnknownExtKeyUsage = nil
 		return nil
 	}
 }
