@@ -340,6 +340,135 @@ func TestTriggerController_ExpBackoff(t *testing.T) {
 	ensureCertificateHasIssuingCondition(t, t.Context(), cmCl, namespace, certName)
 }
 
+// TestTriggerController_PreviousDefaultECDSAKeySizeRenewsOnSchedule asserts
+// that an ECDSA Certificate which leaves spec.privateKey.size unset, and whose
+// stored key is on a curve that used to be the default, is left alone until it
+// is due for renewal, and is then renewed normally.
+//
+// Raising the implicit default for ECDSA must not be a reason to re-issue by
+// itself: SecretPrivateKeyMismatchesSpec is in the trigger chain, so were a
+// key on a superseded default reported as mismatching, every affected
+// Certificate in the cluster would be re-issued at once as soon as the new
+// controller rolled out, however much life its certificate had left. The
+// migration to the current default rides on the Certificate's own renewal
+// schedule instead, where rotationPolicy Always generates a fresh key.
+//
+// The whole trigger chain is used here rather than a single policy, because
+// the point is that nothing in it fires.
+func TestTriggerController_PreviousDefaultECDSAKeySizeRenewsOnSchedule(t *testing.T) {
+	config, stopFn := framework.RunControlPlane(t)
+	t.Cleanup(stopFn)
+
+	fakeClock := &fakeclock.FakeClock{}
+	shouldReissue := policies.NewTriggerPolicyChain(fakeClock).Evaluate
+	kubeClient, factory, cmCl, cmFactory, scheme := framework.NewClients(t, config)
+
+	namespace := "testns-previous-default-ecdsa"
+	secretName := "example"
+	certName := "testcrt"
+
+	now := fakeClock.Now()
+	notBefore := metav1.NewTime(now)
+	notAfter := metav1.NewTime(now.Add(time.Hour * 3))
+	renewBefore := &metav1.Duration{Duration: time.Hour}
+
+	ns := &corev1.Namespace{Name: namespace}
+	if _, err := kubeClient.CoreV1().Namespaces().Create(t.Context(), ns, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	// spec.privateKey.size is deliberately left unset, so the implicit
+	// default applies.
+	cert := &cmapi.Certificate{
+		Name:      certName,
+		Namespace: namespace,
+		Spec: cmapi.CertificateSpec{
+			SecretName:  secretName,
+			CommonName:  "example.com",
+			RenewBefore: renewBefore,
+			PrivateKey: &cmapi.CertificatePrivateKey{
+				Algorithm: cmapi.ECDSAKeyAlgorithm,
+			},
+			IssuerRef: cmmeta.IssuerReference{Name: "testissuer"}, // doesn't need to exist
+		},
+	}
+
+	// A key on a previous default rather than the current one, as would be
+	// found in a cluster upgraded from a release before the default changed.
+	// See previousDefaultECDSAKeySizes in pkg/util/pki.
+	const previousDefault = pki.ECCurve256
+	if previousDefault == pki.DefaultECDSAKeySize {
+		t.Fatal("this test needs a curve which is not the current default")
+	}
+	sk, err := pki.GenerateECPrivateKey(previousDefault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skBytes, err := pki.EncodePKCS8PrivateKey(sk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x509CertBytes := selfSignCertificateWithNotBeforeAfter(t, skBytes, cert, notBefore.Time, notAfter.Time)
+
+	_, err = kubeClient.CoreV1().Secrets(namespace).Create(t.Context(), &corev1.Secret{
+		Name:      secretName,
+		Namespace: namespace,
+		Data: map[string][]byte{
+			corev1.TLSPrivateKeyKey: skBytes,
+			corev1.TLSCertKey:       x509CertBytes,
+		},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	controllerContext := &controllerpkg.Context{
+		Scheme:                    scheme,
+		Client:                    kubeClient,
+		KubeSharedInformerFactory: factory,
+		CMClient:                  cmCl,
+		SharedInformerFactory:     cmFactory,
+		Clock:                     fakeClock,
+		ContextOptions:            controllerpkg.ContextOptions{},
+		Recorder:                  framework.NewEventRecorder(t, scheme),
+		FieldManager:              "cert-manager-certificates-trigger-test",
+	}
+	ctrl, queue, mustSync, err := trigger.NewController(logf.Log, controllerContext, shouldReissue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := controllerpkg.NewController(
+		"trigger_test",
+		metrics.New(logf.Log, clock.RealClock{}),
+		ctrl.ProcessItem,
+		mustSync,
+		nil,
+		queue,
+	)
+	stopController := framework.StartInformersAndController(t, factory, cmFactory, c)
+	defer stopController()
+
+	cert, err = cmCl.CertmanagerV1().Certificates(namespace).Create(t.Context(), cert, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. The key is on a superseded default, but the certificate is nowhere
+	// near expiry, so nothing should happen.
+	t.Logf("Ensuring a Certificate with a P-%d key does not have the Issuing condition for 2s...", previousDefault)
+	ensureCertificateDoesNotHaveIssuingCondition(t, t.Context(), cmCl, namespace, certName)
+
+	// 2. At its own renewal time it is renewed as normal. Renewal is what
+	// moves it to the current default, because rotationPolicy Always
+	// generates a fresh key.
+	t.Log("Advancing the clock forward to renewal time")
+	renewalTime := notAfter.Add(renewBefore.Duration * -1)
+	fakeClock.SetTime(renewalTime.Add(time.Millisecond * 2))
+
+	applyTestCondition(t, t.Context(), cert, cmCl)
+	ensureCertificateHasIssuingCondition(t, t.Context(), cmCl, namespace, certName)
+}
+
 func ensureCertificateDoesNotHaveIssuingCondition(t *testing.T, ctx context.Context, cmCl cmclient.Interface, namespace, name string) {
 	t.Helper()
 

@@ -105,8 +105,11 @@ type CertificateSpecApplyConfiguration struct {
 	// `RenewBefore` then the controller respects `renewBefore` and `renewBeforePercentage`.
 	Renewal *CertificateRenewalApplyConfiguration `json:"renewal,omitempty"`
 	// Requested DNS subject alternative names.
+	// Values must be unique.
 	DNSNames []string `json:"dnsNames,omitempty"`
 	// Requested IP address subject alternative names.
+	// Values must be unique. Addresses are compared by parsed value, so
+	// equivalent spellings of one address count as duplicates.
 	IPAddresses []string `json:"ipAddresses,omitempty"`
 	// Requested URI subject alternative names.
 	URIs []string `json:"uris,omitempty"`
@@ -151,7 +154,8 @@ type CertificateSpecApplyConfiguration struct {
 	// will additionally be encoded in the `request` field which contains the CSR blob.
 	//
 	// If unset, defaults to `digital signature` and `key encipherment`, or to
-	// `digital signature` alone for the `MLDSA` key algorithm.
+	// `digital signature` alone for the `ECDSA`, `Ed25519` and `MLDSA` key
+	// algorithms.
 	Usages []certmanagerv1.KeyUsage `json:"usages,omitempty"`
 	// Private key options. These include the key algorithm and size, the used
 	// encoding and the rotation policy.

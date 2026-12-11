@@ -20,6 +20,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -539,6 +540,102 @@ func TestValidateCertificateRequest(t *testing.T) {
 			a:     someAdmissionRequest,
 			wantE: []*field.Error{},
 		},
+		"Test ECDSA csr with no usages": {
+			cr: &cminternal.CertificateRequest{
+				Spec: cminternal.CertificateRequestSpec{
+					// mustGenerateCSR will set the default usages for us
+					Request:   mustGenerateCSR(t, gen.Certificate("test", gen.SetCertificateDNSNames("example.com"), gen.SetCertificateKeyAlgorithm(cmapi.ECDSAKeyAlgorithm))),
+					IssuerRef: validIssuerRef,
+					Usages:    nil,
+				},
+			},
+			a:     someAdmissionRequest,
+			wantE: []*field.Error{},
+		},
+		"Test ECDSA csr with no usages, with digital signature and key encipherment encoded in csr": {
+			cr: &cminternal.CertificateRequest{
+				Spec: cminternal.CertificateRequestSpec{
+					Request:   mustGenerateCSR(t, gen.Certificate("test", gen.SetCertificateDNSNames("example.com"), gen.SetCertificateKeyAlgorithm(cmapi.ECDSAKeyAlgorithm), gen.SetCertificateKeyUsages(cmapi.UsageDigitalSignature, cmapi.UsageKeyEncipherment))),
+					IssuerRef: validIssuerRef,
+					Usages:    nil,
+				},
+			},
+			a:     someAdmissionRequest,
+			wantE: []*field.Error{},
+		},
+		"Test ECDSA csr with no usages and isCA, with digital signature, key encipherment and cert sign encoded in csr": {
+			cr: &cminternal.CertificateRequest{
+				Spec: cminternal.CertificateRequestSpec{
+					Request:   mustGenerateCSR(t, gen.Certificate("test", gen.SetCertificateDNSNames("example.com"), gen.SetCertificateKeyAlgorithm(cmapi.ECDSAKeyAlgorithm), gen.SetCertificateKeyUsages(cmapi.UsageDigitalSignature, cmapi.UsageKeyEncipherment, cmapi.UsageCertSign), gen.SetCertificateIsCA(true))),
+					IssuerRef: validIssuerRef,
+					IsCA:      true,
+					Usages:    nil,
+				},
+			},
+			a:     someAdmissionRequest,
+			wantE: []*field.Error{},
+		},
+		"Error on ECDSA csr with no usages, with only key encipherment encoded in csr": {
+			cr: &cminternal.CertificateRequest{
+				Spec: cminternal.CertificateRequestSpec{
+					Request:   mustGenerateCSR(t, gen.Certificate("test", gen.SetCertificateDNSNames("example.com"), gen.SetCertificateKeyAlgorithm(cmapi.ECDSAKeyAlgorithm), gen.SetCertificateKeyUsages(cmapi.UsageKeyEncipherment))),
+					IssuerRef: validIssuerRef,
+					Usages:    nil,
+				},
+			},
+			a: someAdmissionRequest,
+			wantE: []*field.Error{
+				field.Invalid(fldPath.Child("request"), nil, "encoded CSR error: the KeyUsages [ 'key encipherment' ] do not match the expected KeyUsages [ 'digital signature' ]"),
+			},
+		},
+		"Test Ed25519 csr with no usages": {
+			cr: &cminternal.CertificateRequest{
+				Spec: cminternal.CertificateRequestSpec{
+					// mustGenerateCSR will set the default usages for us
+					Request:   mustGenerateCSR(t, gen.Certificate("test", gen.SetCertificateDNSNames("example.com"), gen.SetCertificateKeyAlgorithm(cmapi.Ed25519KeyAlgorithm))),
+					IssuerRef: validIssuerRef,
+					Usages:    nil,
+				},
+			},
+			a:     someAdmissionRequest,
+			wantE: []*field.Error{},
+		},
+		"Test Ed25519 csr with no usages, with digital signature and key encipherment encoded in csr": {
+			cr: &cminternal.CertificateRequest{
+				Spec: cminternal.CertificateRequestSpec{
+					Request:   mustGenerateCSR(t, gen.Certificate("test", gen.SetCertificateDNSNames("example.com"), gen.SetCertificateKeyAlgorithm(cmapi.Ed25519KeyAlgorithm), gen.SetCertificateKeyUsages(cmapi.UsageDigitalSignature, cmapi.UsageKeyEncipherment))),
+					IssuerRef: validIssuerRef,
+					Usages:    nil,
+				},
+			},
+			a:     someAdmissionRequest,
+			wantE: []*field.Error{},
+		},
+		"Test Ed25519 csr with no usages and isCA, with digital signature, key encipherment and cert sign encoded in csr": {
+			cr: &cminternal.CertificateRequest{
+				Spec: cminternal.CertificateRequestSpec{
+					Request:   mustGenerateCSR(t, gen.Certificate("test", gen.SetCertificateDNSNames("example.com"), gen.SetCertificateKeyAlgorithm(cmapi.Ed25519KeyAlgorithm), gen.SetCertificateKeyUsages(cmapi.UsageDigitalSignature, cmapi.UsageKeyEncipherment, cmapi.UsageCertSign), gen.SetCertificateIsCA(true))),
+					IssuerRef: validIssuerRef,
+					IsCA:      true,
+					Usages:    nil,
+				},
+			},
+			a:     someAdmissionRequest,
+			wantE: []*field.Error{},
+		},
+		"Error on Ed25519 csr with no usages, with only key encipherment encoded in csr": {
+			cr: &cminternal.CertificateRequest{
+				Spec: cminternal.CertificateRequestSpec{
+					Request:   mustGenerateCSR(t, gen.Certificate("test", gen.SetCertificateDNSNames("example.com"), gen.SetCertificateKeyAlgorithm(cmapi.Ed25519KeyAlgorithm), gen.SetCertificateKeyUsages(cmapi.UsageKeyEncipherment))),
+					IssuerRef: validIssuerRef,
+					Usages:    nil,
+				},
+			},
+			a: someAdmissionRequest,
+			wantE: []*field.Error{
+				field.Invalid(fldPath.Child("request"), nil, "encoded CSR error: the KeyUsages [ 'key encipherment' ] do not match the expected KeyUsages [ 'digital signature' ]"),
+			},
+		},
 		"Test cr with default usages": {
 			cr: &cminternal.CertificateRequest{
 				Spec: cminternal.CertificateRequestSpec{
@@ -844,6 +941,42 @@ func TestValidateCertificateRequest(t *testing.T) {
 				field.Forbidden(fldPathConditions, `multiple "Denied" conditions present`),
 			},
 		},
+		"Test csr with unknown extended key usage OID, should admit": {
+			cr: &cminternal.CertificateRequest{
+				Spec: cminternal.CertificateRequestSpec{
+					Request: mustGenerateCSR(t,
+						gen.Certificate("test",
+							gen.SetCertificateDNSNames("example.com"),
+							gen.SetCertificateKeyUsages(cmapi.UsageDigitalSignature, cmapi.UsageServerAuth, cmapi.UsageClientAuth),
+						),
+						withUnknownExtKeyUsage(mongoDBExtKeyUsageOID),
+					),
+					IssuerRef: validIssuerRef,
+					Usages:    []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth, cminternal.UsageClientAuth},
+				},
+			},
+			a:     someAdmissionRequest,
+			wantE: []*field.Error{},
+		},
+		"Test csr with unknown extended key usage OID and mismatched known usages, should error": {
+			cr: &cminternal.CertificateRequest{
+				Spec: cminternal.CertificateRequestSpec{
+					Request: mustGenerateCSR(t,
+						gen.Certificate("test",
+							gen.SetCertificateDNSNames("example.com"),
+							gen.SetCertificateKeyUsages(cmapi.UsageDigitalSignature, cmapi.UsageServerAuth, cmapi.UsageClientAuth),
+						),
+						withUnknownExtKeyUsage(mongoDBExtKeyUsageOID),
+					),
+					IssuerRef: validIssuerRef,
+					Usages:    []cminternal.KeyUsage{cminternal.UsageDigitalSignature, cminternal.UsageServerAuth},
+				},
+			},
+			a: someAdmissionRequest,
+			wantE: []*field.Error{
+				field.Invalid(fldPath.Child("request"), nil, "encoded CSR error: the ExtKeyUsages [ 'server auth', 'client auth' ] do not match the expected ExtKeyUsages [ 'server auth' ]"),
+			},
+		},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -938,4 +1071,27 @@ func mustGenerateCSR(t *testing.T, crt *cmapi.Certificate, modifiers ...gen.CSRM
 		t.Fatal(err)
 	}
 	return csrPEM
+}
+
+var mongoDBExtKeyUsageOID = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 34601, 2, 1, 1}
+
+func withUnknownExtKeyUsage(oids ...asn1.ObjectIdentifier) gen.CSRModifier {
+	return func(cr *x509.CertificateRequest) error {
+		for i, ext := range cr.ExtraExtensions {
+			if !ext.Id.Equal(utilpki.OIDExtensionExtendedKeyUsage) {
+				continue
+			}
+			extUsages, unknownUsages, err := utilpki.UnmarshalExtKeyUsage(ext.Value)
+			if err != nil {
+				return err
+			}
+			updated, err := utilpki.MarshalExtKeyUsage(extUsages, append(unknownUsages, oids...))
+			if err != nil {
+				return err
+			}
+			cr.ExtraExtensions[i] = updated
+			return nil
+		}
+		return fmt.Errorf("CSR has no %v extension", utilpki.OIDExtensionExtendedKeyUsage)
+	}
 }

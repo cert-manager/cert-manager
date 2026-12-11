@@ -234,9 +234,14 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 	}
 
 	reason, message, reissue := c.shouldReissue(input)
+	var windowErrorMessage string
 	if reason == policies.WindowError {
-		c.recorder.Event(crt, corev1.EventTypeWarning, reason, fmt.Sprintf("Renewing certificate without satisfying renewal windows due to %s", message))
-		message = fmt.Sprintf("Renewing certificate without satisfying renewal windows at: %s", crt.Status.RenewalTime)
+		// The message deliberately contains no renewal time:
+		// crt.Status.RenewalTime is written by the readiness controller and
+		// may be nil (e.g. during a rolling upgrade) or an ARI-derived time
+		// unrelated to the fallback schedule that gated this decision.
+		message = fmt.Sprintf("Renewing certificate on the default schedule because the renewal configuration could not be honored: %s", message)
+		windowErrorMessage = message
 		reason = policies.Renewing
 	}
 
@@ -254,6 +259,10 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 		c.recorder.Event(crt, corev1.EventTypeWarning, reasonMLDSAPrivateKeysDisabled, message)
 		c.scheduledWorkQueue.Add(key, mldsaPrivateKeysDisabledRecheckInterval)
 		return nil
+	}
+
+	if windowErrorMessage != "" {
+		c.recorder.Event(crt, corev1.EventTypeWarning, policies.WindowError, windowErrorMessage)
 	}
 
 	// Although the below recorder.Event already logs the event, the log
@@ -327,7 +336,9 @@ func shouldBackoffReissuingOnFailure(log logr.Logger, c clock.Clock, crt *cmapi.
 	if nextCR == nil {
 		log.V(logf.InfoLevel).Info("next CertificateRequest not available, skipping checking if Certificate matches the CertificateRequest")
 	} else {
-		mismatches, err := pki.RequestMatchesSpec(nextCR, crt.Spec)
+		mismatches, err := pki.RequestMatchesSpec(nextCR, crt.Spec,
+			pki.WithNameConstraints(utilfeature.DefaultFeatureGate.Enabled(feature.NameConstraints)),
+		)
 		if err != nil {
 			log.V(logf.InfoLevel).Info("next CertificateRequest cannot be decoded, skipping checking if Certificate matches the CertificateRequest")
 			return false, 0

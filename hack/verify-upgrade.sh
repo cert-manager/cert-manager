@@ -53,6 +53,74 @@ die() {
 	exit 1
 }
 
+# The Certificate test-ecdsa-default leaves spec.privateKey.size unset, so its
+# key is on whichever curve the release that issued it defaulted to. Changing
+# that default must not, on its own, re-issue the Certificate or replace its
+# key: the key is compared against the spec by both the trigger and the
+# readiness policy chains, so a default applied retroactively would re-issue
+# every affected Certificate in the cluster as soon as the new controller
+# rolled out, however much life its certificate had left. A Certificate should
+# move to a new default by being renewed on its own schedule.
+#
+# See previousDefaultECDSAKeySizes in pkg/util/pki.
+ECDSA_CERT=test-ecdsa-default
+
+record_ecdsa_default_cert() {
+	$kubectl wait --for=condition=Ready "cert/${ECDSA_CERT}" --timeout=180s
+
+	# The contents of the Secret are the invariant: re-issuing replaces the
+	# certificate, and under the default rotationPolicy of Always it replaces
+	# the key too. status.revision is deliberately not used, because a
+	# Certificate which adopts an existing valid Secret becomes Ready without
+	# issuing, and so without ever setting it.
+	ECDSA_CERT_KEY=$($kubectl get "secret/${ECDSA_CERT}" -o jsonpath='{.data.tls\.key}')
+	ECDSA_CERT_CRT=$($kubectl get "secret/${ECDSA_CERT}" -o jsonpath='{.data.tls\.crt}')
+
+	if [[ -z "${ECDSA_CERT_KEY}" || -z "${ECDSA_CERT_CRT}" ]]; then
+		echo "Could not read the contents of secret/${ECDSA_CERT} before upgrading." >&2
+		exit 1
+	fi
+
+	echo "+++ Recorded the key and certificate of ${ECDSA_CERT} before the upgrade"
+}
+
+verify_ecdsa_default_cert_unchanged() {
+	echo "+++ Checking that upgrading does not re-issue ${ECDSA_CERT}..."
+
+	# The controller, not the webhook, is what would re-issue the Certificate,
+	# so the poll below only tests anything once the new controller is running.
+	# Callers wait for the webhook before reaching here, which on the static
+	# manifest path is the only thing they wait for.
+	$kubectl rollout status deployment/cert-manager --namespace "${NAMESPACE}" --timeout=180s
+
+	# Poll for a window rather than checking once, both to give the upgraded
+	# controller time to reconcile every Certificate at least once and so that
+	# a re-issue which then settles still fails the test.
+	local deadline=$((SECONDS + 60))
+	local key crt
+
+	while ((SECONDS < deadline)); do
+		key=$($kubectl get "secret/${ECDSA_CERT}" -o jsonpath='{.data.tls\.key}')
+		crt=$($kubectl get "secret/${ECDSA_CERT}" -o jsonpath='{.data.tls\.crt}')
+
+		if [[ "${key}" != "${ECDSA_CERT_KEY}" ]]; then
+			echo "${ECDSA_CERT} had its private key replaced by the upgrade." >&2
+			$kubectl describe "cert/${ECDSA_CERT}" >&2
+			exit 1
+		fi
+
+		if [[ "${crt}" != "${ECDSA_CERT_CRT}" ]]; then
+			echo "${ECDSA_CERT} was re-issued by the upgrade." >&2
+			$kubectl describe "cert/${ECDSA_CERT}" >&2
+			exit 1
+		fi
+
+		sleep 5
+	done
+
+	echo "+++ ${ECDSA_CERT} still has its original private key and certificate"
+}
+
 # Resolve the release to upgrade from, unless the caller pinned one: the newest published one, which
 # is not always the newest one tagged
 if [[ -z "${INITIAL_RELEASE:-}" ]]; then
@@ -136,6 +204,8 @@ $kubectl apply -f "${REPO_ROOT}/test/fixtures/cert-manager-resources.yaml" --sel
 # Ensure cert becomes ready
 $kubectl wait --for=condition=Ready cert/test1 --timeout=180s
 
+record_ecdsa_default_cert
+
 # 2. BUILD AND UPGRADE TO HELM CHART FROM THE CURRENT MASTER
 
 # e2e-setup-certmanager both builds and deploys the latest available chart based on the current checkout
@@ -146,6 +216,8 @@ $cmctl check api --wait=2m -v=5
 
 # Test that the existing cert-manager resources can still be retrieved
 $kubectl get issuer/selfsigned-issuer cert/test1
+
+verify_ecdsa_default_cert_unchanged
 
 echo "+++ Creating some more cert-manager resources.."
 
@@ -160,6 +232,13 @@ $kubectl wait --for=condition=Ready cert/test2 --timeout=180s
 echo "+++ Uninstalling the Helm release"
 
 $kubectl delete -f "${REPO_ROOT}/test/fixtures/cert-manager-resources.yaml"
+
+# The Secrets are not in the fixture, and Certificates do not own their Secrets
+# unless --enable-certificate-owner-ref is set, so they outlive the resources
+# that created them. Without this the static manifest run below starts with the
+# Secrets this run left behind, and its Certificates go Ready by adopting them
+# rather than by issuing.
+$kubectl delete secret test1 test2 "${ECDSA_CERT}" --ignore-not-found
 
 $helm uninstall \
     --namespace "${NAMESPACE}" \
@@ -195,6 +274,8 @@ $kubectl apply -f "${REPO_ROOT}/test/fixtures/cert-manager-resources.yaml" --sel
 
 # Ensure cert becomes ready
 $kubectl wait --for=condition=Ready cert/test1 --timeout=180s
+
+record_ecdsa_default_cert
 
 # 2. VERIFY UPGRADE TO MASTER FROM THE INITIAL RELEASE
 
@@ -235,6 +316,8 @@ $cmctl check api --wait=2m -v=5
 
 # Test that the existing cert-manager resources can still be retrieved
 $kubectl get issuer/selfsigned-issuer cert/test1
+
+verify_ecdsa_default_cert_unchanged
 
 echo "+++ Creating some cert-manager resources"
 

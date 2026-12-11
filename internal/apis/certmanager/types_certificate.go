@@ -179,9 +179,12 @@ type CertificateSpec struct {
 	Renewal *CertificateRenewal
 
 	// Requested DNS subject alternative names.
+	// Values must be unique.
 	DNSNames []string
 
 	// Requested IP address subject alternative names.
+	// Values must be unique. Addresses are compared by parsed value, so
+	// equivalent spellings of one address count as duplicates.
 	IPAddresses []string
 
 	// Requested URI subject alternative names.
@@ -237,7 +240,8 @@ type CertificateSpec struct {
 	// will additionally be encoded in the `request` field which contains the CSR blob.
 	//
 	// If unset, defaults to `digital signature` and `key encipherment`, or to
-	// `digital signature` alone for the `MLDSA` key algorithm.
+	// `digital signature` alone for the `ECDSA`, `Ed25519` and `MLDSA` key
+	// algorithms.
 	Usages []KeyUsage
 
 	// Private key options. These include the key algorithm and size, the used
@@ -321,7 +325,7 @@ type CertificatePrivateKey struct {
 	// `MLDSA`. `MLDSA` requires the `MLDSAPrivateKeys` feature gate.
 	// If `algorithm` is specified and `size` is not provided,
 	// key size of 2048 will be used for `RSA` key algorithm and
-	// key size of 256 will be used for `ECDSA` key algorithm.
+	// key size of 384 will be used for `ECDSA` key algorithm.
 	// key size is ignored when using the `Ed25519` key algorithm.
 	// If `algorithm` is `MLDSA` and `size` is not provided, the ML-DSA-44
 	// parameter set will be used.
@@ -333,12 +337,16 @@ type CertificatePrivateKey struct {
 	// If `algorithm` is set to `RSA`, valid values are `2048`, `4096` or `8192`,
 	// and will default to `2048` if not specified.
 	// If `algorithm` is set to `ECDSA`, valid values are `256`, `384` or `521`,
-	// and will default to `256` if not specified.
+	// and will default to `384` if not specified.
 	// If `algorithm` is set to `Ed25519`, Size is ignored.
 	// If `algorithm` is set to `MLDSA`, valid values are `44`, `65` or `87`,
 	// selecting the ML-DSA-44, ML-DSA-65 or ML-DSA-87 parameter set, and will
 	// default to `44` if not specified.
 	// No other values are allowed.
+	//
+	// Default sizes are subject to change. An existing key on an old default
+	// is kept, so upgrading cert-manager does not re-issue the Certificate:
+	// the new default applies when it is next issued. Set `size` to opt out.
 	Size int
 }
 

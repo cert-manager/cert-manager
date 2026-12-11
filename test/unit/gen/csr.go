@@ -88,7 +88,7 @@ func CSR(keyAlgorithm x509.PublicKeyAlgorithm, mods ...CSRModifier) (csr []byte,
 			return nil, nil, err
 		}
 	case x509.ECDSA:
-		sk, err = pki.GenerateECPrivateKey(pki.ECCurve256)
+		sk, err = pki.GenerateECPrivateKey(pki.DefaultECDSAKeySize)
 		if err != nil {
 			return nil, nil, err
 		}

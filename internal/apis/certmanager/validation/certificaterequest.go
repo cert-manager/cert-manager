@@ -125,17 +125,19 @@ func validateCertificateRequestSpecRequest(crSpec *cmapi.CertificateRequestSpec,
 		usages = append(usages, cmapiv1.KeyUsage(usage))
 	}
 
-	// The default key usages depend on the CSR's public key algorithm.
-	keyUsage, extKeyUsage, err := pki.KeyUsagesForPublicKeyAlgorithm(usages, crSpec.IsCA, csr.PublicKeyAlgorithm)
+	// The default key usages depend on the CSR.
+	keyUsage, extKeyUsage, err := pki.KeyUsagesForCSR(usages, crSpec.IsCA, csr)
 	if err != nil {
 		el = append(el, field.Invalid(fldPath.Child("usages"), crSpec.Usages, err.Error()))
 		return el
 	}
 
+	// Unknown EKU OIDs are allowed: CA and SelfSigned reject them at signing, but
+	// external and delegating issuers (Vault, Venafi, ACME) may accept them.
 	_, err = pki.CertificateTemplateFromCSR(
 		csr,
 		pki.CertificateTemplateValidateAndOverrideBasicConstraints(crSpec.IsCA, nil),
-		pki.CertificateTemplateValidateAndOverrideKeyUsages(keyUsage, extKeyUsage),
+		pki.CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage(keyUsage, extKeyUsage),
 	)
 	if err != nil {
 		// truncate the request to avoid creating a ridiculously long error message with the whole CSR in it

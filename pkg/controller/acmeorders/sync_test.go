@@ -103,6 +103,8 @@ func TestSync(t *testing.T) {
 		}),
 	)
 
+	testOrderWithProfile := gen.OrderFrom(testOrder, gen.SetOrderProfile("shortlived"))
+
 	testOrderIP := gen.Order("testorder",
 		gen.SetOrderCommonName("10.0.0.2"),
 		gen.SetOrderIssuer(cmmeta.IssuerReference{
@@ -1182,50 +1184,105 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 		"acme-profiles:profiles-not-implemented": {
 			// Simulate an attempt to create an order with a profile on an ACME
 			// server which does not support profiles.
-			order: testOrder,
+			order: testOrderWithProfile,
 			builder: &testpkg.Builder{
-				CertManagerObjects: []runtime.Object{testIssuerHTTP01, testOrderPending},
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01, testOrderWithProfile},
 				ExpectedActions: []testpkg.Action{
 					testpkg.NewAction(
 						coretesting.NewUpdateSubresourceAction(
 							cmacme.SchemeGroupVersion.WithResource("orders"),
 							"status",
-							testOrderPending.Namespace,
+							testOrderWithProfile.Namespace,
 							gen.OrderFrom(
 								testOrderErrored,
-								gen.SetOrderReason("Failed to create Order: acme: certificate authority does not support profiles"),
+								gen.SetOrderProfile("shortlived"),
+								gen.SetOrderReason("Failed to create Order: ACME server does not advertise support for profiles"),
 							),
 						)),
 				},
 			},
 			acmeClient: &acmecl.FakeACME{
+				FakeDiscover: func(ctx context.Context) (acmeapi.Directory, error) {
+					return acmeapi.Directory{}, nil
+				},
 				FakeAuthorizeOrder: func(ctx context.Context, id []acmeapi.AuthzID, opt ...acmeapi.OrderOption) (*acmeapi.Order, error) {
-					return nil, acmeapi.ErrCADoesNotSupportProfiles
+					return nil, errors.New("AuthorizeOrder must not be called when the profile is not supported")
 				},
 			},
 		},
 		"acme-profiles:profile-not-supported": {
 			// Simulate an attempt to create an order with a profile which the
 			// ACME server does not provide.
-			order: testOrder,
+			order: testOrderWithProfile,
 			builder: &testpkg.Builder{
-				CertManagerObjects: []runtime.Object{testIssuerHTTP01, testOrderPending},
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01, testOrderWithProfile},
 				ExpectedActions: []testpkg.Action{
 					testpkg.NewAction(
 						coretesting.NewUpdateSubresourceAction(
 							cmacme.SchemeGroupVersion.WithResource("orders"),
 							"status",
-							testOrderPending.Namespace,
+							testOrderWithProfile.Namespace,
 							gen.OrderFrom(
 								testOrderErrored,
-								gen.SetOrderReason("Failed to create Order: acme: certificate authority does not advertise a profile with name"),
+								gen.SetOrderProfile("shortlived"),
+								gen.SetOrderReason(`Failed to create Order: ACME server does not advertise the requested profile: "shortlived" (supported profiles: classic, tlsserver)`),
 							),
 						)),
 				},
 			},
 			acmeClient: &acmecl.FakeACME{
+				FakeDiscover: func(ctx context.Context) (acmeapi.Directory, error) {
+					return acmeapi.Directory{Profiles: map[acmeapi.ProfileName]string{
+						"tlsserver": "https://example.com/tlsserver",
+						"classic":   "https://example.com/classic",
+					}}, nil
+				},
 				FakeAuthorizeOrder: func(ctx context.Context, id []acmeapi.AuthzID, opt ...acmeapi.OrderOption) (*acmeapi.Order, error) {
-					return nil, acmeapi.ErrProfileNotInSetOfSupportedProfiles
+					return nil, errors.New("AuthorizeOrder must not be called when the profile is not supported")
+				},
+			},
+		},
+		"acme-profiles:profile-supported": {
+			// The profile is advertised, so the order is created with it.
+			order: testOrderWithProfile,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01, testOrderWithProfile},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(
+						coretesting.NewUpdateSubresourceAction(
+							cmacme.SchemeGroupVersion.WithResource("orders"),
+							"status",
+							testOrderWithProfile.Namespace,
+							gen.OrderFrom(testOrderWithProfile, gen.SetOrderStatus(cmacme.OrderStatus{
+								State:       cmacme.Pending,
+								URL:         "http://testurl.com/abcde",
+								FinalizeURL: "http://testurl.com/abcde/finalize",
+								Authorizations: []cmacme.ACMEAuthorization{
+									{
+										URL: "http://authzurl",
+									},
+								},
+							})),
+						)),
+				},
+			},
+			acmeClient: &acmecl.FakeACME{
+				FakeDiscover: func(ctx context.Context) (acmeapi.Directory, error) {
+					return acmeapi.Directory{Profiles: map[acmeapi.ProfileName]string{
+						"shortlived": "https://example.com/shortlived",
+					}}, nil
+				},
+				FakeAuthorizeOrder: func(ctx context.Context, id []acmeapi.AuthzID, opt ...acmeapi.OrderOption) (*acmeapi.Order, error) {
+					for _, o := range opt {
+						v := reflect.ValueOf(o)
+						if v.Kind() == reflect.String && v.String() == "shortlived" {
+							return testACMEOrderPending, nil
+						}
+					}
+					return nil, errors.New("expected profile option to be set on AuthorizeOrder call")
+				},
+				FakeGetAuthorization: func(ctx context.Context, url string) (*acmeapi.Authorization, error) {
+					return testACMEAuthorizationPending, nil
 				},
 			},
 		},
@@ -1264,6 +1321,55 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 					}
 					if !foundReplaces {
 						return nil, errors.New("expected replaces option to be set on AuthorizeOrder call")
+					}
+					return testACMEOrderPending, nil
+				},
+				FakeGetAuthorization: func(ctx context.Context, url string) (*acmeapi.Authorization, error) {
+					if url != "http://authzurl" {
+						return nil, fmt.Errorf("Invalid URL: expected http://authzurl got %q", url)
+					}
+					return testACMEAuthorizationPending, nil
+				},
+				FakeHTTP01ChallengeResponse: func(s string) (string, error) {
+					return "key", nil
+				},
+			},
+		},
+		"retry order without replaces when the ACME server rejects it as unauthorized": {
+			order: testOrderReplacesID,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderReplacesID},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"),
+						"status",
+						testOrderPending.Namespace,
+						gen.OrderFrom(testOrderReplacesID, gen.SetOrderStatus(cmacme.OrderStatus{
+							State:       cmacme.Pending,
+							URL:         "http://testurl.com/abcde",
+							FinalizeURL: "http://testurl.com/abcde/finalize",
+							Authorizations: []cmacme.ACMEAuthorization{
+								{
+									URL: "http://authzurl",
+								},
+							},
+						})))),
+				},
+			},
+			featureGates: map[featuregate.Feature]bool{feature.ACMEUseARI: true},
+			acmeClient: &acmecl.FakeACME{
+				FakeDiscover: func(ctx context.Context) (acmeapi.Directory, error) {
+					return acmeapi.Directory{RenewalInfo: "http://testurl.com/renewalInfo"}, nil
+				},
+				FakeAuthorizeOrder: func(ctx context.Context, id []acmeapi.AuthzID, opt ...acmeapi.OrderOption) (*acmeapi.Order, error) {
+					for _, o := range opt {
+						v := reflect.ValueOf(o)
+						if v.Kind() == reflect.String && v.String() == "testorder-old" {
+							return nil, &acmeapi.Error{
+								StatusCode:  http.StatusForbidden,
+								ProblemType: "urn:ietf:params:acme:error:unauthorized",
+								Detail:      "Could not validate ARI 'replaces' field :: requester account did not request the certificate being replaced by this order",
+							}
+						}
 					}
 					return testACMEOrderPending, nil
 				},
@@ -1351,6 +1457,51 @@ func runTest(t *testing.T, test testT) {
 	}
 
 	test.builder.CheckAndFinish(err)
+}
+
+func TestIsARIReplacesRejection(t *testing.T) {
+	tests := map[string]struct {
+		err  error
+		want bool
+	}{
+		"CA without ARI support": {err: acmeapi.ErrCADoesNotSupportARI, want: true},
+		"certificate already replaced": {
+			err:  &acmeapi.Error{ProblemType: "urn:ietf:params:acme:error:alreadyReplaced"},
+			want: true,
+		},
+		"malformed replaces field": {
+			err:  &acmeapi.Error{ProblemType: "urn:ietf:params:acme:error:malformed", Detail: "parsing ARI CertID failed"},
+			want: true,
+		},
+		"replaced certificate requested by another account": {
+			err: &acmeapi.Error{
+				ProblemType: "urn:ietf:params:acme:error:unauthorized",
+				Detail:      "Could not validate ARI 'replaces' field :: requester account did not request the certificate being replaced by this order",
+			},
+			want: true,
+		},
+		"replaced certificate requested by another account, Pebble wording": {
+			err:  &acmeapi.Error{ProblemType: "urn:ietf:params:acme:error:unauthorized", Detail: "requester account did not request the certificate being replaced by this order"},
+			want: true,
+		},
+		"rate limited": {
+			err:  &acmeapi.Error{ProblemType: "urn:ietf:params:acme:error:rateLimited", Detail: "too many new orders"},
+			want: false,
+		},
+		"server error": {
+			err:  &acmeapi.Error{ProblemType: "urn:ietf:params:acme:error:serverInternal"},
+			want: false,
+		},
+		"not an ACME problem": {err: errors.New("connection reset"), want: false},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			if got := isARIReplacesRejection(test.err); got != test.want {
+				t.Errorf("isARIReplacesRejection() = %v, want %v", got, test.want)
+			}
+		})
+	}
 }
 
 func TestFinalizeOrder(t *testing.T) {

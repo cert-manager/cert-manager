@@ -142,9 +142,8 @@ func validateCertificateSpec(crt, oldCrt *internalcmapi.CertificateSpec, fldPath
 		el = append(el, field.TooLong(fldPath.Child("commonName"), commonName, 64))
 	}
 
-	if len(crt.IPAddresses) > 0 {
-		el = append(el, validateIPAddresses(crt, fldPath)...)
-	}
+	el = append(el, validateDNSNames(crt, oldCrt, fldPath)...)
+	el = append(el, validateIPAddresses(crt, oldCrt, fldPath)...)
 
 	if len(crt.EmailAddresses) > 0 {
 		el = append(el, validateEmailAddresses(crt, fldPath)...)
@@ -244,7 +243,7 @@ func validateCertificateSpec(crt, oldCrt *internalcmapi.CertificateSpec, fldPath
 	}
 
 	if crt.Renewal != nil {
-		el = append(el, validateCertificateRenewal(crt, fldPath)...)
+		el = append(el, validateCertificateRenewal(crt, oldCrt, fldPath)...)
 	}
 
 	return el
@@ -305,16 +304,49 @@ func validateIssuerRef(issuerRef cmmeta.IssuerReference, fldPath *field.Path) fi
 	return el
 }
 
-func validateIPAddresses(a *internalcmapi.CertificateSpec, fldPath *field.Path) field.ErrorList {
-	if len(a.IPAddresses) == 0 {
+func validateDNSNames(crt, oldCrt *internalcmapi.CertificateSpec, fldPath *field.Path) field.ErrorList {
+	// Existing Certificates with duplicate dnsNames must remain updateable
+	// (including controller ApplyStatus) while the field is unchanged.
+	if oldCrt != nil && reflect.DeepEqual(oldCrt.DNSNames, crt.DNSNames) {
 		return nil
 	}
+
 	el := field.ErrorList{}
-	for i, d := range a.IPAddresses {
+	dnsNameSet := sets.New[string]()
+	for i, name := range crt.DNSNames {
+		if dnsNameSet.Has(name) {
+			el = append(el, field.Duplicate(fldPath.Child("dnsNames").Index(i), name))
+			continue
+		}
+		dnsNameSet.Insert(name)
+	}
+	return el
+}
+
+func validateIPAddresses(crt, oldCrt *internalcmapi.CertificateSpec, fldPath *field.Path) field.ErrorList {
+	// Existing Certificates with duplicate ipAddresses must remain updateable
+	// (including controller ApplyStatus) while the field is unchanged.
+	if oldCrt != nil && reflect.DeepEqual(oldCrt.IPAddresses, crt.IPAddresses) {
+		return nil
+	}
+
+	el := field.ErrorList{}
+	// Compare by parsed (canonical) value so equivalent IPv6 spellings collide.
+	// Track the first index so errors can name the earlier colliding entry when
+	// the two spellings differ.
+	firstIndex := map[string]int{}
+	for i, d := range crt.IPAddresses {
 		ip := net.ParseIP(d)
 		if ip == nil {
 			el = append(el, field.Invalid(fldPath.Child("ipAddresses").Index(i), d, "invalid IP address"))
+			continue
 		}
+		key := ip.String()
+		if first, ok := firstIndex[key]; ok {
+			el = append(el, field.Invalid(fldPath.Child("ipAddresses").Index(i), d, fmt.Sprintf("duplicates ipAddresses[%d]", first)))
+			continue
+		}
+		firstIndex[key] = i
 	}
 	return el
 }
@@ -546,7 +578,7 @@ func validateKeystores(crt *internalcmapi.CertificateSpec, fldPath *field.Path) 
 	return el
 }
 
-func validateCertificateRenewal(crt *internalcmapi.CertificateSpec, fldPath *field.Path) field.ErrorList {
+func validateCertificateRenewal(crt, oldCrt *internalcmapi.CertificateSpec, fldPath *field.Path) field.ErrorList {
 	var el field.ErrorList
 	switch crt.Renewal.Policy {
 	case internalcmapi.RenewBefore:
@@ -560,19 +592,31 @@ func validateCertificateRenewal(crt *internalcmapi.CertificateSpec, fldPath *fie
 	}
 
 	if crt.Renewal.Windows != nil {
+		allowLegacyWindowDuration := allowLegacyWindowDurationOnUpdate(crt, oldCrt)
 		for i, window := range crt.Renewal.Windows {
-			el = append(el, validateCertificateRenewalWindows(window, fldPath.Child("renewal", "windows").Index(i))...)
+			el = append(el, validateCertificateRenewalWindows(window, allowLegacyWindowDuration, fldPath.Child("renewal", "windows").Index(i))...)
 		}
 	}
 
 	return el
 }
 
-func validateCertificateRenewalWindows(window internalcmapi.CertificateRenewalWindows, fldPath *field.Path) field.ErrorList {
+// allowLegacyWindowDurationOnUpdate reports whether the windowDuration > 0
+// rule should be skipped. Certificates created before the webhook enforced
+// the rule may carry windowDuration: 0s. Rejecting every update to those
+// Certificates would also reject the controllers' own status updates, so the
+// rule is enforced only when the renewal configuration changes.
+func allowLegacyWindowDurationOnUpdate(crt, oldCrt *internalcmapi.CertificateSpec) bool {
+	return oldCrt != nil && reflect.DeepEqual(oldCrt.Renewal, crt.Renewal)
+}
+
+func validateCertificateRenewalWindows(window internalcmapi.CertificateRenewalWindows, allowLegacyWindowDuration bool, fldPath *field.Path) field.ErrorList {
 	var el field.ErrorList
 
 	if window.WindowDuration == nil {
 		el = append(el, field.Required(fldPath.Child("windowDuration"), "windowDuration must be specified and should be greater than 0"))
+	} else if window.WindowDuration.Duration <= 0 && !allowLegacyWindowDuration {
+		el = append(el, field.Invalid(fldPath.Child("windowDuration"), window.WindowDuration.Duration.String(), "windowDuration must be greater than 0"))
 	}
 
 	if _, err := time.LoadLocation(window.Timezone); err != nil && window.Timezone != "" {

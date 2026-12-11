@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -286,10 +287,37 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 	return nil
 }
 
+var (
+	errCADoesNotSupportProfiles = errors.New("ACME server does not advertise support for profiles")
+	errProfileNotSupported      = errors.New("ACME server does not advertise the requested profile")
+)
+
+// checkProfileSupported returns a non-retryable error if the ACME server's
+// directory does not offer the requested profile. AuthorizeOrder makes the
+// same check, but the errors it returns are unexported.
+func checkProfileSupported(ctx context.Context, cl acmecl.Interface, profile string) error {
+	dir, err := cl.Discover(ctx)
+	if err != nil {
+		return fmt.Errorf("error fetching ACME directory: %w", err)
+	}
+	if len(dir.Profiles) == 0 {
+		return errCADoesNotSupportProfiles
+	}
+	if _, ok := dir.Profiles[acmeapi.ProfileName(profile)]; !ok {
+		supported := make([]string, 0, len(dir.Profiles))
+		for name := range dir.Profiles {
+			supported = append(supported, string(name))
+		}
+		slices.Sort(supported)
+		return fmt.Errorf("%w: %q (supported profiles: %s)", errProfileNotSupported, profile, strings.Join(supported, ", "))
+	}
+	return nil
+}
+
 func isRetryableError(err error) bool {
 	for _, targetErr := range []error{
-		acmeapi.ErrCADoesNotSupportProfiles,
-		acmeapi.ErrProfileNotInSetOfSupportedProfiles,
+		errCADoesNotSupportProfiles,
+		errProfileNotSupported,
 	} {
 		if errors.Is(err, targetErr) {
 			return false
@@ -332,7 +360,7 @@ func (c *controller) createOrder(ctx context.Context, cl acmecl.Interface, o *cm
 	}
 
 	if o.Spec.Profile != "" {
-		options = append(options, acmeapi.WithOrderProfile(o.Spec.Profile))
+		options = append(options, acmeapi.WithOrderIssuanceProfile(acmeapi.ProfileName(o.Spec.Profile)))
 	}
 
 	ariEnabled := acme.ARIEnabledForIssuer(genericIssuer)
@@ -346,7 +374,14 @@ func (c *controller) createOrder(ctx context.Context, cl acmecl.Interface, o *cm
 		replacesAppended = true
 	}
 
-	acmeOrder, err := cl.AuthorizeOrder(ctx, authzIDs, options...)
+	var acmeOrder *acmeapi.Order
+	var err error
+	if o.Spec.Profile != "" {
+		err = checkProfileSupported(ctx, cl, o.Spec.Profile)
+	}
+	if err == nil {
+		acmeOrder, err = cl.AuthorizeOrder(ctx, authzIDs, options...)
+	}
 	if err != nil && replacesAppended && isARIReplacesRejection(err) {
 		// Per RFC 9773, a server may reject the replaces field (e.g. the
 		// predecessor has already been replaced, or is unknown). Retry the
@@ -923,9 +958,14 @@ func (c *controller) updateOrApplyStatus(ctx context.Context, order *cmacme.Orde
 	}
 }
 
-// isARIReplacesRejection reports whether err returned from AuthorizeOrder
-// indicates the ACME server refused to honor the `replaces` field. Per
-// RFC 9773, servers signal this with the `alreadyReplaced` problem type.
+// isARIReplacesRejection reports whether err returned from AuthorizeOrder,
+// for an order sent with the `replaces` field, indicates the ACME server
+// refused that field. Per RFC 9773, servers signal this with the
+// `alreadyReplaced` problem type. Servers may also reject the field with a
+// `malformed` or `unauthorized` problem, and the detail text differs between
+// servers (e.g. Let's Encrypt answers `unauthorized` when the certificate being
+// replaced was requested by another account), so any such problem is treated
+// as a rejection.
 // We also treat ErrCADoesNotSupportARI as a rejection so renewal can fall
 // back gracefully if the directory changes between Discover and newOrder.
 func isARIReplacesRejection(err error) bool {
@@ -939,11 +979,10 @@ func isARIReplacesRejection(err error) bool {
 		return false
 	}
 
-	if ae.ProblemType == "urn:ietf:params:acme:error:alreadyReplaced" {
-		return true
-	}
-
-	if ae.ProblemType == "urn:ietf:params:acme:error:malformed" && strings.Contains(strings.ToLower(ae.Detail), "replaces") {
+	switch ae.ProblemType {
+	case "urn:ietf:params:acme:error:alreadyReplaced",
+		"urn:ietf:params:acme:error:malformed",
+		"urn:ietf:params:acme:error:unauthorized":
 		return true
 	}
 	return false

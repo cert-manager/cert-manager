@@ -34,6 +34,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"slices"
 
 	apiutil "github.com/cert-manager/cert-manager/pkg/api/util"
 	v1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
@@ -91,11 +92,11 @@ func SubjectForCertificate(crt *v1.Certificate) v1.X509Subject {
 }
 
 // KeyUsagesForCertificateOrCertificateRequest returns the key usages and
-// extended key usages for the given usages, using the default usages for RSA,
-// ECDSA and Ed25519 keys if no usages are specified.
+// extended key usages for the given usages, using v1.DefaultKeyUsages if no
+// usages are specified. Those are the correct defaults for RSA keys only.
 //
-// Deprecated: Use KeyUsagesForPublicKeyAlgorithm instead, which uses the
-// correct default usages for ML-DSA keys.
+// Deprecated: Use KeyUsagesForPublicKeyAlgorithm or KeyUsagesForCSR instead,
+// which use the correct default usages for ECDSA, Ed25519 and ML-DSA keys.
 func KeyUsagesForCertificateOrCertificateRequest(usages []v1.KeyUsage, isCA bool) (ku x509.KeyUsage, eku []x509.ExtKeyUsage, err error) {
 	return KeyUsagesForPublicKeyAlgorithm(usages, isCA, x509.UnknownPublicKeyAlgorithm)
 }
@@ -110,8 +111,8 @@ func KeyUsagesForPublicKeyAlgorithm(usages []v1.KeyUsage, isCA bool, pubKeyAlgo 
 		ku |= x509.KeyUsageCertSign
 	}
 
-	// If no usages are specified, default to the ones specified in the
-	// Kubernetes API, or to the ML-DSA defaults for ML-DSA keys.
+	// If no usages are specified, default to the ones for the public key
+	// algorithm.
 	if len(usages) == 0 {
 		usages = DefaultKeyUsagesForPublicKeyAlgorithm(pubKeyAlgo)
 	}
@@ -131,16 +132,61 @@ func KeyUsagesForPublicKeyAlgorithm(usages []v1.KeyUsage, isCA bool, pubKeyAlgo 
 	return
 }
 
-// DefaultKeyUsagesForPublicKeyAlgorithm returns the key usages which are used
-// when no usages are specified for a key with the given public key algorithm.
-// RFC 9881 Section 5 forbids the encipherment usages in v1.DefaultKeyUsages
-// for ML-DSA keys, so ML-DSA keys default to digital signature only.
-func DefaultKeyUsagesForPublicKeyAlgorithm(pubKeyAlgo x509.PublicKeyAlgorithm) []v1.KeyUsage {
-	if pubKeyAlgo == x509.MLDSA {
-		return []v1.KeyUsage{v1.UsageDigitalSignature}
+// KeyUsagesForCSR returns the key usages and extended key usages for a request
+// with the given usages and CSR. If no usages are specified, the defaults for
+// the CSR's public key algorithm are used (see
+// DefaultKeyUsagesForPublicKeyAlgorithm).
+//
+// A CSR which encodes v1.DefaultKeyUsages is the exception: it keeps those
+// usages when no usages are specified, if its public key algorithm allows them.
+// Clients which do not choose the defaults by public key algorithm encode
+// v1.DefaultKeyUsages for every key, and their requests must remain valid.
+func KeyUsagesForCSR(usages []v1.KeyUsage, isCA bool, csr *x509.CertificateRequest) (ku x509.KeyUsage, eku []x509.ExtKeyUsage, err error) {
+	if len(usages) == 0 && csrEncodesDefaultKeyUsages(csr, isCA) {
+		usages = v1.DefaultKeyUsages()
 	}
 
-	return v1.DefaultKeyUsages()
+	return KeyUsagesForPublicKeyAlgorithm(usages, isCA, csr.PublicKeyAlgorithm)
+}
+
+// csrEncodesDefaultKeyUsages reports whether the CSR has a key usage extension
+// which encodes exactly v1.DefaultKeyUsages, and whether those usages are
+// allowed for the CSR's public key algorithm.
+func csrEncodesDefaultKeyUsages(csr *x509.CertificateRequest, isCA bool) bool {
+	for _, usage := range v1.DefaultKeyUsages() {
+		if !KeyUsageAllowedForPublicKeyAlgorithm(usage, csr.PublicKeyAlgorithm) {
+			return false
+		}
+	}
+
+	want, _, err := KeyUsagesForPublicKeyAlgorithm(v1.DefaultKeyUsages(), isCA, csr.PublicKeyAlgorithm)
+	if err != nil {
+		return false
+	}
+
+	for _, ext := range slices.Concat(csr.Extensions, csr.ExtraExtensions) {
+		if !ext.Id.Equal(OIDExtensionKeyUsage) {
+			continue
+		}
+		got, err := UnmarshalKeyUsage(ext.Value)
+		return err == nil && got == want
+	}
+
+	return false
+}
+
+// DefaultKeyUsagesForPublicKeyAlgorithm returns the key usages which are used
+// when no usages are specified for a key with the given public key algorithm.
+// The encipherment usages in v1.DefaultKeyUsages are forbidden for ECDSA keys
+// (RFC 8813 Section 3), Ed25519 keys (RFC 8410 Section 5) and ML-DSA keys
+// (RFC 9881 Section 5), so those keys default to digital signature only.
+func DefaultKeyUsagesForPublicKeyAlgorithm(pubKeyAlgo x509.PublicKeyAlgorithm) []v1.KeyUsage {
+	switch pubKeyAlgo {
+	case x509.ECDSA, x509.Ed25519, x509.MLDSA:
+		return []v1.KeyUsage{v1.UsageDigitalSignature}
+	default:
+		return v1.DefaultKeyUsages()
+	}
 }
 
 // mldsaForbiddenKeyUsages are the key usages which a certificate with an
@@ -175,6 +221,7 @@ type generateCSROptions struct {
 	EncodeNameConstraints           bool
 	EncodeOtherNames                bool
 	UseLiteralSubject               bool
+	PublicKey                       crypto.PublicKey
 }
 
 type GenerateCSROption func(*generateCSROptions)
@@ -203,6 +250,24 @@ func WithOtherNames(enabled bool) GenerateCSROption {
 func WithUseLiteralSubject(useLiteralSubject bool) GenerateCSROption {
 	return func(o *generateCSROptions) {
 		o.UseLiteralSubject = useLiteralSubject
+	}
+}
+
+// WithPublicKey supplies the public key of the key pair that will sign the
+// CSR, so that the signature algorithm can be chosen to suit it.
+//
+// It only makes a difference where the Certificate leaves both
+// spec.signatureAlgorithm and spec.privateKey.size unset, and the key is not
+// on the curve the current default would have produced. That happens when the
+// key predates a change to the default and is being reused rather than
+// rotated. Without it, such a CSR would be signed with the hash paired with
+// the current default instead of the hash paired with the key's own curve.
+//
+// Callers that do not yet have a key can omit this; the implicit default is
+// used instead.
+func WithPublicKey(pub crypto.PublicKey) GenerateCSROption {
+	return func(o *generateCSROptions) {
+		o.PublicKey = pub
 	}
 }
 
@@ -292,7 +357,7 @@ func GenerateCSR(crt *v1.Certificate, optFuncs ...GenerateCSROption) (*x509.Cert
 		return nil, fmt.Errorf("at least one of commonName (from the commonName field or from a literalSubject), dnsNames, emailSANs, ipAddresses, otherNames, or uriSANs must be set")
 	}
 
-	pubKeyAlgo, sigAlgo, err := SignatureAlgorithm(crt)
+	pubKeyAlgo, sigAlgo, err := SignatureAlgorithmForKey(crt, opts.PublicKey)
 	if err != nil {
 		return nil, err
 	}
@@ -346,30 +411,13 @@ func GenerateCSR(crt *v1.Certificate, optFuncs ...GenerateCSROption) (*x509.Cert
 		extraExtensions = append(extraExtensions, basicExtension)
 	}
 
-	if opts.EncodeNameConstraints && crt.Spec.NameConstraints != nil {
-		nameConstraints := &NameConstraints{}
-
-		if crt.Spec.NameConstraints.Permitted != nil {
-			nameConstraints.PermittedDNSDomains = crt.Spec.NameConstraints.Permitted.DNSDomains
-			nameConstraints.PermittedIPRanges, err = parseCIDRs(crt.Spec.NameConstraints.Permitted.IPRanges)
-			if err != nil {
-				return nil, err
-			}
-			nameConstraints.PermittedEmailAddresses = crt.Spec.NameConstraints.Permitted.EmailAddresses
-			nameConstraints.PermittedURIDomains = crt.Spec.NameConstraints.Permitted.URIDomains
+	if opts.EncodeNameConstraints {
+		nameConstraints, err := nameConstraintsFromSpec(crt.Spec.NameConstraints)
+		if err != nil {
+			return nil, err
 		}
 
-		if crt.Spec.NameConstraints.Excluded != nil {
-			nameConstraints.ExcludedDNSDomains = crt.Spec.NameConstraints.Excluded.DNSDomains
-			nameConstraints.ExcludedIPRanges, err = parseCIDRs(crt.Spec.NameConstraints.Excluded.IPRanges)
-			if err != nil {
-				return nil, err
-			}
-			nameConstraints.ExcludedEmailAddresses = crt.Spec.NameConstraints.Excluded.EmailAddresses
-			nameConstraints.ExcludedURIDomains = crt.Spec.NameConstraints.Excluded.URIDomains
-		}
-
-		if !nameConstraints.IsEmpty() {
+		if nameConstraints != nil {
 			extension, err := MarshalNameConstraints(nameConstraints, crt.Spec.NameConstraints.Critical)
 			if err != nil {
 				return nil, err
@@ -391,6 +439,44 @@ func GenerateCSR(crt *v1.Certificate, optFuncs ...GenerateCSROption) (*x509.Cert
 	}
 
 	return cr, nil
+}
+
+// nameConstraintsFromSpec converts the nameConstraints of a Certificate into
+// the constraints that GenerateCSR encodes in the CSR. It returns nil if the
+// spec has nothing to encode.
+func nameConstraintsFromSpec(spec *v1.NameConstraints) (*NameConstraints, error) {
+	if spec == nil {
+		return nil, nil
+	}
+
+	var err error
+	nameConstraints := &NameConstraints{}
+
+	if spec.Permitted != nil {
+		nameConstraints.PermittedDNSDomains = spec.Permitted.DNSDomains
+		nameConstraints.PermittedIPRanges, err = parseCIDRs(spec.Permitted.IPRanges)
+		if err != nil {
+			return nil, err
+		}
+		nameConstraints.PermittedEmailAddresses = spec.Permitted.EmailAddresses
+		nameConstraints.PermittedURIDomains = spec.Permitted.URIDomains
+	}
+
+	if spec.Excluded != nil {
+		nameConstraints.ExcludedDNSDomains = spec.Excluded.DNSDomains
+		nameConstraints.ExcludedIPRanges, err = parseCIDRs(spec.Excluded.IPRanges)
+		if err != nil {
+			return nil, err
+		}
+		nameConstraints.ExcludedEmailAddresses = spec.Excluded.EmailAddresses
+		nameConstraints.ExcludedURIDomains = spec.Excluded.URIDomains
+	}
+
+	if nameConstraints.IsEmpty() {
+		return nil, nil
+	}
+
+	return nameConstraints, nil
 }
 
 // SignCertificate returns a signed *x509.Certificate given a template
@@ -559,9 +645,21 @@ var sigAlgorithms = map[v1.SignatureAlgorithm]x509.SignatureAlgorithm{
 }
 
 // SignatureAlgorithm will determine the appropriate signature algorithm for
-// the given certificate.
+// the given certificate, based on its spec alone.
+//
+// Prefer SignatureAlgorithmForKey where the key that will sign is already
+// known; see WithPublicKey.
+//
 // Adapted from https://github.com/cloudflare/cfssl/blob/master/csr/csr.go#L102
 func SignatureAlgorithm(crt *v1.Certificate) (x509.PublicKeyAlgorithm, x509.SignatureAlgorithm, error) {
+	return SignatureAlgorithmForKey(crt, nil)
+}
+
+// SignatureAlgorithmForKey will determine the appropriate signature algorithm
+// for the given certificate, preferring something suited to pub where the spec
+// leaves the choice to an implicit default. pub may be nil, in which case only
+// the spec is consulted.
+func SignatureAlgorithmForKey(crt *v1.Certificate, pub crypto.PublicKey) (x509.PublicKeyAlgorithm, x509.SignatureAlgorithm, error) {
 	var pubKeyAlgo x509.PublicKeyAlgorithm
 	var specAlgorithm v1.PrivateKeyAlgorithm
 	var specKeySize int
@@ -605,15 +703,29 @@ func SignatureAlgorithm(crt *v1.Certificate) (x509.PublicKeyAlgorithm, x509.Sign
 			sigAlgoArg = specKeySize
 		}
 	case x509.ECDSA:
-		switch specKeySize {
-		case 521:
+		keySize := specKeySize
+		if keySize == 0 {
+			// spec.privateKey.size is unset, so the implicit default applies.
+			// Where the signing key is known, follow its curve instead: a key
+			// generated under a previous default still matches such a spec
+			// and is reused as-is when rotationPolicy is Never, and pairing
+			// its curve with the hash for the current default would produce a
+			// mismatched signature algorithm.
+			keySize = DefaultECDSAKeySize
+			if ecdsaPub, ok := pub.(*ecdsa.PublicKey); ok {
+				keySize = ecdsaPub.Curve.Params().BitSize
+			}
+		}
+
+		switch keySize {
+		case ECCurve521:
 			sigAlgoArg = elliptic.P521()
-		case 384:
+		case ECCurve384:
 			sigAlgoArg = elliptic.P384()
-		case 256, 0:
+		case ECCurve256:
 			sigAlgoArg = elliptic.P256()
 		default:
-			return x509.UnknownPublicKeyAlgorithm, x509.UnknownSignatureAlgorithm, fmt.Errorf("unsupported ecdsa keysize specified: %d", crt.Spec.PrivateKey.Size)
+			return x509.UnknownPublicKeyAlgorithm, x509.UnknownSignatureAlgorithm, fmt.Errorf("unsupported ecdsa keysize specified: %d", keySize)
 		}
 	case x509.MLDSA:
 		params, err := MLDSAParametersForSize(specKeySize)

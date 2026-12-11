@@ -18,6 +18,7 @@ package requestmanager
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"strings"
 	"testing"
@@ -671,6 +672,81 @@ func TestProcessItem(t *testing.T) {
 					)), relaxedCertificateRequestMatcher),
 			},
 		},
+		// The request in bundle1 has no NameConstraints extension, which is what
+		// the controller generates for a Certificate with nameConstraints when the
+		// feature gate is off.
+		"should do nothing if the NameConstraints feature gate is off and the CertificateRequest has no NameConstraints extension": {
+			featuresFlags: map[featuregate.Feature]bool{
+				feature.NameConstraints: false,
+			},
+			secrets: []runtime.Object{
+				&corev1.Secret{
+					ObjectMeta: nextPrivateKeySecretMeta(bundle1.certificate, "exists"),
+					Data:       map[string][]byte{corev1.TLSPrivateKeyKey: bundle1.privateKeyBytes},
+				},
+			},
+			certificate: gen.CertificateFrom(bundle1.certificate,
+				gen.SetCertificateNextPrivateKeySecretName("exists"),
+				gen.SetCertificateStatusCondition(cmapi.CertificateCondition{Type: cmapi.CertificateConditionIssuing, Status: cmmeta.ConditionTrue}),
+				gen.SetCertificateRevision(5),
+				func(crt *cmapi.Certificate) {
+					crt.Spec.NameConstraints = &cmapi.NameConstraints{
+						Permitted: &cmapi.NameConstraintItem{DNSDomains: []string{"example.com"}},
+					}
+				},
+			),
+			requests: []runtime.Object{
+				gen.CertificateRequestFrom(bundle1.certificateRequest,
+					gen.SetCertificateRequestName("random-value"),
+					gen.SetCertificateRequestAnnotations(map[string]string{
+						cmapi.CertificateRequestPrivateKeyAnnotationKey: "exists",
+						cmapi.CertificateRequestRevisionAnnotationKey:   "6",
+					}),
+				),
+			},
+		},
+		"should recreate the CertificateRequest if the NameConstraints feature gate is on and the CertificateRequest has no NameConstraints extension": {
+			featuresFlags: map[featuregate.Feature]bool{
+				feature.NameConstraints: true,
+			},
+			secrets: []runtime.Object{
+				&corev1.Secret{
+					ObjectMeta: nextPrivateKeySecretMeta(bundle1.certificate, "exists"),
+					Data:       map[string][]byte{corev1.TLSPrivateKeyKey: bundle1.privateKeyBytes},
+				},
+			},
+			certificate: gen.CertificateFrom(bundle1.certificate,
+				gen.SetCertificateNextPrivateKeySecretName("exists"),
+				gen.SetCertificateStatusCondition(cmapi.CertificateCondition{Type: cmapi.CertificateConditionIssuing, Status: cmmeta.ConditionTrue}),
+				gen.SetCertificateRevision(5),
+				func(crt *cmapi.Certificate) {
+					crt.Spec.NameConstraints = &cmapi.NameConstraints{
+						Permitted: &cmapi.NameConstraintItem{DNSDomains: []string{"example.com"}},
+					}
+				},
+			),
+			requests: []runtime.Object{
+				gen.CertificateRequestFrom(bundle1.certificateRequest,
+					gen.SetCertificateRequestName("test-6"),
+					gen.SetCertificateRequestAnnotations(map[string]string{
+						cmapi.CertificateRequestPrivateKeyAnnotationKey: "exists",
+						cmapi.CertificateRequestRevisionAnnotationKey:   "6",
+					}),
+				),
+			},
+			expectedEvents: []string{`Normal Requested Created new CertificateRequest resource "test-6"`},
+			expectedActions: []testpkg.Action{
+				testpkg.NewAction(coretesting.NewDeleteAction(cmapi.SchemeGroupVersion.WithResource("certificaterequests"), "testns", "test-6")),
+				testpkg.NewCustomMatch(coretesting.NewCreateAction(cmapi.SchemeGroupVersion.WithResource("certificaterequests"), "testns",
+					gen.CertificateRequestFrom(bundle1.certificateRequest,
+						gen.SetCertificateRequestName("test-6"),
+						gen.SetCertificateRequestAnnotations(map[string]string{
+							cmapi.CertificateRequestPrivateKeyAnnotationKey: "exists",
+							cmapi.CertificateRequestRevisionAnnotationKey:   "6",
+						}),
+					)), relaxedCertificateRequestMatcher),
+			},
+		},
 		"should do nothing if request has an up to date CSR and it is still pending": {
 			secrets: []runtime.Object{
 				&corev1.Secret{
@@ -1173,5 +1249,99 @@ func TestCreateNewCertificateRequestWaitTimeout(t *testing.T) {
 	}
 	if err := builder.AllActionsExecuted(); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestCreateNewCertificateRequestSignatureAlgorithmFollowsKey asserts that the
+// CSR is signed with the hash paired with the signing key's own curve, and not
+// with the hash paired with the current default for spec.privateKey.size.
+//
+// A key on a previous default still matches a spec which leaves size unset, so
+// it can reach this point: with rotationPolicy Never it is reused for as long
+// as the Certificate exists, and with rotationPolicy Always it is reused until
+// the next renewal. Picking the hash from the default alone would pair such a
+// key with a hash chosen for a curve it is not on.
+//
+// This is the only production caller of pki.WithPublicKey.
+func TestCreateNewCertificateRequestSignatureAlgorithmFollowsKey(t *testing.T) {
+	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, feature.StableCertificateRequestName, false)
+
+	// A curve which is not the current default, as a key generated under an
+	// earlier default would be. See previousDefaultECDSAKeySizes in
+	// pkg/util/pki.
+	const keyCurve = pki.ECCurve256
+	if keyCurve == pki.DefaultECDSAKeySize {
+		t.Fatal("this test needs a curve which is not the current default")
+	}
+
+	pk, err := pki.GenerateECPrivateKey(keyCurve)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// spec.privateKey.size and spec.signatureAlgorithm are both deliberately
+	// left unset, so that the choice is left to the implicit default.
+	crt := gen.Certificate("test",
+		gen.SetCertificateNamespace("testns"),
+		gen.SetCertificateUID("test"),
+		gen.SetCertificateCommonName("test-signature-algorithm"),
+		gen.SetCertificateKeyAlgorithm(cmapi.ECDSAKeyAlgorithm),
+	)
+	if crt.Spec.PrivateKey.Size != 0 {
+		t.Fatalf("spec.privateKey.size must stay unset, got %d", crt.Spec.PrivateKey.Size)
+	}
+
+	builder := &testpkg.Builder{
+		T:               t,
+		StringGenerator: func(i int) string { return "notrandom" },
+		ExpectedEvents: []string{
+			`Normal Requested Created new CertificateRequest resource "test-notrandom"`,
+		},
+	}
+	builder.Init()
+
+	w := &controllerWrapper{}
+	if _, _, err := w.Register(builder.Context); err != nil {
+		t.Fatal(err)
+	}
+	builder.Start()
+	defer builder.Stop()
+
+	if err := w.controller.createNewCertificateRequest(t.Context(), crt, pk, 1, "exists"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := builder.AllEventsCalled(); err != nil {
+		t.Error(err)
+	}
+
+	var created *cmapi.CertificateRequest
+	for _, action := range builder.FakeCMClient().Actions() {
+		createAction, ok := action.(coretesting.CreateAction)
+		if !ok || action.GetResource().Resource != "certificaterequests" {
+			continue
+		}
+		created, ok = createAction.GetObject().(*cmapi.CertificateRequest)
+		if !ok {
+			t.Fatalf("unexpected object in create action: %T", createAction.GetObject())
+		}
+	}
+	if created == nil {
+		t.Fatal("no CertificateRequest was created")
+	}
+
+	csr, err := pki.DecodeX509CertificateRequestBytes(created.Spec.Request)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := csr.SignatureAlgorithm, x509.ECDSAWithSHA256; got != want {
+		t.Errorf("unexpected signature algorithm on the CSR: got=%v, want=%v", got, want)
+	}
+
+	// The CSR is signed as well as templated, so a wrong choice of hash would
+	// also make it unverifiable.
+	if err := csr.CheckSignature(); err != nil {
+		t.Errorf("the CSR does not verify: %v", err)
 	}
 }

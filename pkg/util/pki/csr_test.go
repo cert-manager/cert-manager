@@ -38,6 +38,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apiutil "github.com/cert-manager/cert-manager/pkg/api/util"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	"github.com/cert-manager/cert-manager/pkg/util"
 )
@@ -144,14 +145,20 @@ func TestKeyUsagesForPublicKeyAlgorithm(t *testing.T) {
 			expectedKeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		},
 		{
-			name:             "ECDSA default is unchanged",
+			name:             "ECDSA default",
 			pubKeyAlgo:       x509.ECDSA,
-			expectedKeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+			expectedKeyUsage: x509.KeyUsageDigitalSignature,
 		},
 		{
-			name:             "Ed25519 default is unchanged",
+			name:             "ECDSA default with isCA",
+			isCA:             true,
+			pubKeyAlgo:       x509.ECDSA,
+			expectedKeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		},
+		{
+			name:             "Ed25519 default",
 			pubKeyAlgo:       x509.Ed25519,
-			expectedKeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+			expectedKeyUsage: x509.KeyUsageDigitalSignature,
 		},
 		{
 			name:             "unknown public key algorithm default is unchanged",
@@ -255,9 +262,9 @@ func TestSignatureAlgorithmForCertificate(t *testing.T) {
 			expectedKeyType: x509.RSA,
 		},
 		{
-			name:            "certificate with ecdsa key algorithm set and no key size default to ecdsa256",
+			name:            "certificate with ecdsa key algorithm set and no key size default to ecdsa384",
 			keyAlgo:         cmapi.ECDSAKeyAlgorithm,
-			expectedSigAlgo: x509.ECDSAWithSHA256,
+			expectedSigAlgo: x509.ECDSAWithSHA384,
 			expectedKeyType: x509.ECDSA,
 		},
 		{
@@ -1504,6 +1511,95 @@ func TestCertificateTemplateFromCertificateRequestBadSignature(t *testing.T) {
 		},
 	})
 	require.Error(t, err)
+}
+
+// TestCertificateTemplateFromCertificateRequestDefaultKeyUsages checks which
+// key usages encoded in a CSR are accepted when the CertificateRequest has no
+// usages, and that the template keeps the encoded usages.
+func TestCertificateTemplateFromCertificateRequestDefaultKeyUsages(t *testing.T) {
+	const (
+		digitalSignature = x509.KeyUsageDigitalSignature
+		keyEncipherment  = x509.KeyUsageKeyEncipherment
+	)
+
+	rsaKey, err := GenerateRSAPrivateKey(2048)
+	require.NoError(t, err)
+	ecdsaKey, err := GenerateECPrivateKey(256)
+	require.NoError(t, err)
+	ed25519Key, err := GenerateEd25519PrivateKey()
+	require.NoError(t, err)
+
+	keys := map[string]struct {
+		key      crypto.Signer
+		accepted []x509.KeyUsage
+		rejected []x509.KeyUsage
+	}{
+		"RSA": {
+			key:      rsaKey,
+			accepted: []x509.KeyUsage{digitalSignature | keyEncipherment},
+			rejected: []x509.KeyUsage{digitalSignature, keyEncipherment},
+		},
+		"ECDSA": {
+			key:      ecdsaKey,
+			accepted: []x509.KeyUsage{digitalSignature, digitalSignature | keyEncipherment},
+			rejected: []x509.KeyUsage{keyEncipherment},
+		},
+		"Ed25519": {
+			key:      ed25519Key,
+			accepted: []x509.KeyUsage{digitalSignature, digitalSignature | keyEncipherment},
+			rejected: []x509.KeyUsage{keyEncipherment},
+		},
+		"MLDSA": {
+			key:      mldsaKey(t, mldsa.MLDSA44()),
+			accepted: []x509.KeyUsage{digitalSignature},
+			rejected: []x509.KeyUsage{digitalSignature | keyEncipherment, keyEncipherment},
+		},
+	}
+
+	for name, test := range keys {
+		for _, isCA := range []bool{false, true} {
+			template := func(t *testing.T, encoded x509.KeyUsage) (*x509.Certificate, error) {
+				if isCA {
+					encoded |= x509.KeyUsageCertSign
+				}
+				usageExt, err := MarshalKeyUsage(encoded)
+				require.NoError(t, err)
+
+				csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+					Subject:         pkix.Name{CommonName: "example.com"},
+					ExtraExtensions: []pkix.Extension{usageExt},
+				}, test.key)
+				require.NoError(t, err)
+
+				return CertificateTemplateFromCertificateRequest(&cmapi.CertificateRequest{
+					Spec: cmapi.CertificateRequestSpec{
+						Request: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}),
+						IsCA:    isCA,
+					},
+				})
+			}
+
+			for _, encoded := range test.accepted {
+				t.Run(fmt.Sprintf("%s isCA=%t accepts %v", name, isCA, apiutil.KeyUsageStrings(encoded)), func(t *testing.T) {
+					got, err := template(t, encoded)
+					require.NoError(t, err)
+
+					want := encoded
+					if isCA {
+						want |= x509.KeyUsageCertSign
+					}
+					assert.Equal(t, want, got.KeyUsage)
+				})
+			}
+
+			for _, encoded := range test.rejected {
+				t.Run(fmt.Sprintf("%s isCA=%t rejects %v", name, isCA, apiutil.KeyUsageStrings(encoded)), func(t *testing.T) {
+					_, err := template(t, encoded)
+					require.ErrorContains(t, err, "encoded CSR error: the KeyUsages")
+				})
+			}
+		}
+	}
 }
 
 // TestMLDSAMixedChains checks that root -> intermediate -> leaf chains which
