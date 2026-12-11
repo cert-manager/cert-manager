@@ -22,6 +22,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	admissionv1 "k8s.io/api/admission/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	cmacme "github.com/cert-manager/cert-manager/internal/apis/acme"
@@ -53,8 +54,9 @@ func TestUpdateValidateClusterIssuer(t *testing.T) {
 		Spec: baseIssuerConfig,
 	}
 
-	rfc2136ClusterIssuer := func(algorithm string) *cmapi.ClusterIssuer {
+	rfc2136ClusterIssuer := func(generation int64, algorithm string) *cmapi.ClusterIssuer {
 		return &cmapi.ClusterIssuer{
+			ObjectMeta: metav1.ObjectMeta{Generation: generation},
 			Spec: cmapi.IssuerSpec{
 				IssuerConfig: cmapi.IssuerConfig{
 					ACME: &cmacme.ACMEIssuer{
@@ -84,13 +86,22 @@ func TestUpdateValidateClusterIssuer(t *testing.T) {
 		expectedE []*field.Error
 		expectedW []string
 	}{
-		"unchanged weak solver does not warn": {
-			old: rfc2136ClusterIssuer("HMACMD5"),
-			iss: rfc2136ClusterIssuer("HMACMD5"),
+		// The API server increments metadata.generation when the spec
+		// changes, and only then.
+		"weak solver with unchanged spec does not warn": {
+			old: rfc2136ClusterIssuer(1, "HMACMD5"),
+			iss: rfc2136ClusterIssuer(1, "HMACMD5"),
 		},
-		"changed weak solver warns": {
-			old: rfc2136ClusterIssuer("HMACSHA256"),
-			iss: rfc2136ClusterIssuer("HMACMD5"),
+		"weak solver added by a spec change warns": {
+			old: rfc2136ClusterIssuer(1, "HMACSHA256"),
+			iss: rfc2136ClusterIssuer(2, "HMACMD5"),
+			expectedW: []string{
+				fmt.Sprintf(weakRFC2136TSIGAlgorithm, "spec.acme.solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACMD5"),
+			},
+		},
+		"existing weak solver warns when another part of the spec changes": {
+			old: rfc2136ClusterIssuer(1, "HMACMD5"),
+			iss: rfc2136ClusterIssuer(2, "HMACMD5"),
 			expectedW: []string{
 				fmt.Sprintf(weakRFC2136TSIGAlgorithm, "spec.acme.solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACMD5"),
 			},

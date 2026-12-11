@@ -25,6 +25,7 @@ import (
 
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -46,22 +47,18 @@ func ValidateUpdateIssuer(a *admissionv1.AdmissionRequest, oldObj, obj runtime.O
 	oldIss := oldObj.(*certmanager.Issuer)
 	iss := obj.(*certmanager.Issuer)
 	allErrs, warnings := validateIssuerConfig(&iss.Spec.IssuerConfig, &oldIss.Spec.IssuerConfig, field.NewPath("spec"))
-	_, oldWarnings := ValidateIssuerSpec(&oldIss.Spec, field.NewPath("spec"))
-	return allErrs, newWarnings(warnings, oldWarnings)
+	return allErrs, warningsOnUpdate(&iss.ObjectMeta, &oldIss.ObjectMeta, warnings)
 }
 
-// newWarnings returns the warnings reported for the new object that were not
-// already reported for the old one, so that a warning is not repeated on every
-// write of a long-lived resource, including the controller's own status
-// updates.
-func newWarnings(warnings, oldWarnings []string) []string {
-	var out []string
-	for _, w := range warnings {
-		if !slices.Contains(oldWarnings, w) {
-			out = append(out, w)
-		}
+// warningsOnUpdate returns the warnings only if the update changes the spec.
+// The API server increments metadata.generation when the spec changes, so
+// updates of the status or the metadata, such as those made by the
+// controller, return no warnings.
+func warningsOnUpdate(meta, oldMeta *metav1.ObjectMeta, warnings []string) []string {
+	if meta.Generation == oldMeta.Generation {
+		return nil
 	}
-	return out
+	return warnings
 }
 
 func ValidateIssuerSpec(iss *certmanager.IssuerSpec, fldPath *field.Path) (field.ErrorList, []string) {

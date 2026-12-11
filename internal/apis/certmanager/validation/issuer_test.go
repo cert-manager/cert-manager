@@ -2256,8 +2256,9 @@ func TestUpdateValidateIssuer(t *testing.T) {
 		Spec: baseIssuerConfig,
 	}
 
-	rfc2136Issuer := func(algorithm string) *cmapi.Issuer {
+	rfc2136Issuer := func(generation int64, algorithm string) *cmapi.Issuer {
 		return &cmapi.Issuer{
+			ObjectMeta: metav1.ObjectMeta{Generation: generation},
 			Spec: cmapi.IssuerSpec{
 				IssuerConfig: cmapi.IssuerConfig{
 					ACME: &cmacme.ACMEIssuer{
@@ -2280,8 +2281,9 @@ func TestUpdateValidateIssuer(t *testing.T) {
 		}
 	}
 
-	eabIssuer := func() *cmapi.Issuer {
+	eabIssuer := func(generation int64) *cmapi.Issuer {
 		return &cmapi.Issuer{
+			ObjectMeta: metav1.ObjectMeta{Generation: generation},
 			Spec: cmapi.IssuerSpec{
 				IssuerConfig: cmapi.IssuerConfig{
 					ACME: &cmacme.ACMEIssuer{
@@ -2314,25 +2316,39 @@ func TestUpdateValidateIssuer(t *testing.T) {
 		expectedE []*field.Error
 		expectedW []string
 	}{
-		"unchanged weak solver does not warn": {
-			old: rfc2136Issuer("HMACMD5"),
-			iss: rfc2136Issuer("HMACMD5"),
+		// The API server increments metadata.generation when the spec
+		// changes, and only then.
+		"weak solver with unchanged spec does not warn": {
+			old: rfc2136Issuer(1, "HMACMD5"),
+			iss: rfc2136Issuer(1, "HMACMD5"),
 		},
-		"changed weak solver warns": {
-			old: rfc2136Issuer("HMACSHA256"),
-			iss: rfc2136Issuer("HMACMD5"),
+		"weak solver added by a spec change warns": {
+			old: rfc2136Issuer(1, "HMACSHA256"),
+			iss: rfc2136Issuer(2, "HMACMD5"),
 			expectedW: []string{
 				fmt.Sprintf(weakRFC2136TSIGAlgorithm, "spec.acme.solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACMD5"),
 			},
 		},
-		"new deprecated EAB key algorithm warns": {
+		"existing weak solver warns when another part of the spec changes": {
+			old: rfc2136Issuer(1, "HMACMD5"),
+			iss: rfc2136Issuer(2, "HMACMD5"),
+			expectedW: []string{
+				fmt.Sprintf(weakRFC2136TSIGAlgorithm, "spec.acme.solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACMD5"),
+			},
+		},
+		"deprecated EAB key algorithm with unchanged spec does not warn": {
+			old: eabIssuer(1),
+			iss: eabIssuer(1),
+		},
+		"deprecated EAB key algorithm added by a spec change warns": {
 			old:       &baseIssuer,
-			iss:       eabIssuer(),
+			iss:       eabIssuer(1),
 			expectedW: []string{deprecatedACMEEABKeyAlgorithmField},
 		},
-		"unchanged deprecated EAB key algorithm does not warn": {
-			old: eabIssuer(),
-			iss: eabIssuer(),
+		"existing deprecated EAB key algorithm warns when another part of the spec changes": {
+			old:       eabIssuer(1),
+			iss:       eabIssuer(2),
+			expectedW: []string{deprecatedACMEEABKeyAlgorithmField},
 		},
 	}
 

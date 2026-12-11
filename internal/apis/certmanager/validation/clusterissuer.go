@@ -36,6 +36,5 @@ func ValidateUpdateClusterIssuer(a *admissionv1.AdmissionRequest, oldObj, obj ru
 	oldIss := oldObj.(*cmapi.ClusterIssuer)
 	iss := obj.(*cmapi.ClusterIssuer)
 	allErrs, warnings := validateIssuerConfig(&iss.Spec.IssuerConfig, &oldIss.Spec.IssuerConfig, field.NewPath("spec"))
-	_, oldWarnings := ValidateIssuerSpec(&oldIss.Spec, field.NewPath("spec"))
-	return allErrs, newWarnings(warnings, oldWarnings)
+	return allErrs, warningsOnUpdate(&iss.ObjectMeta, &oldIss.ObjectMeta, warnings)
 }
