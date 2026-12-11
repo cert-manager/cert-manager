@@ -245,6 +245,22 @@ FEATURE_GATES ?= ExperimentalCertificateSigningRequestControllers=true,Experimen
 ##
 ## @category Development
 E2E_SETUP_OPTION_BESTPRACTICE ?=
+## Set this variable to a non empty string to test the external vault-issuer.
+## The cert-manager Helm chart then installs vault-issuer
+## (`externalIssuers.vault=true`), which signs the requests for Vault issuers.
+## By default, the Vault issuer that is built in to cert-manager signs them.
+##
+##	make E2E_SETUP_OPTION_EXTERNAL_VAULT_ISSUER=true e2e-setup
+##
+## This cannot be combined with E2E_SETUP_OPTION_BESTPRACTICE: the default
+## vault-issuer Pod mounts a ServiceAccount token, which the Kyverno policy in
+## make/config/kyverno forbids.
+##
+## @category Development
+E2E_SETUP_OPTION_EXTERNAL_VAULT_ISSUER ?=
+ifneq ($(and $(E2E_SETUP_OPTION_EXTERNAL_VAULT_ISSUER),$(E2E_SETUP_OPTION_BESTPRACTICE)),)
+$(error E2E_SETUP_OPTION_EXTERNAL_VAULT_ISSUER cannot be combined with E2E_SETUP_OPTION_BESTPRACTICE)
+endif
 ## The URL of the Helm values file containing best-practice configuration values
 ## which will allow cert-manager to be installed and used in a cluster where
 ## Kyverno and the policies in make/config/kyverno have been applied.
@@ -270,6 +286,7 @@ $(E2E_SETUP_OPTION_BESTPRACTICE_HELM_VALUES_FILE): | $(bin_dir)/scratch
 # Dependencies which will be added to e2e-setup-certmanager depending on the
 # supplied E2E_SETUP_OPTION_ variables.
 E2E_SETUP_OPTION_DEPENDENCIES := $(if $(E2E_SETUP_OPTION_BESTPRACTICE),e2e-setup-kyverno $(E2E_SETUP_OPTION_BESTPRACTICE_HELM_VALUES_FILE))
+E2E_SETUP_OPTION_DEPENDENCIES += $(if $(E2E_SETUP_OPTION_EXTERNAL_VAULT_ISSUER),$(call image-tar,vaultissuer) load-$(call image-tar,vaultissuer))
 
 # In make, there is no way to escape commas or spaces. So we use the
 # variables $(space) and $(comma) instead.
@@ -310,7 +327,7 @@ E2E_CERT_MANAGER_VERSION ?=
 #		(only installed if E2E_SETUP_OPTION_BESTPRACTICE is set).
 ifdef E2E_EXISTING_CHART
 .PHONY: e2e-setup-certmanager
-e2e-setup-certmanager: $(call image-tar,vaultissuer) load-$(call image-tar,vaultissuer) e2e-setup-gatewayapi $(E2E_SETUP_OPTION_DEPENDENCIES) $(bin_dir)/scratch/kind-exists | $(NEEDS_KUBECTL) $(NEEDS_KIND) $(NEEDS_HELM)
+e2e-setup-certmanager: e2e-setup-gatewayapi $(E2E_SETUP_OPTION_DEPENDENCIES) $(bin_dir)/scratch/kind-exists | $(NEEDS_KUBECTL) $(NEEDS_KIND) $(NEEDS_HELM)
 	$(HELM) upgrade \
 		--install \
 		--create-namespace \
@@ -324,13 +341,12 @@ e2e-setup-certmanager: $(call image-tar,vaultissuer) load-$(call image-tar,vault
 		--set "cainjector.extraArgs={--feature-gates=$(feature_gates_cainjector)}" \
 		--set "dns01RecursiveNameservers=$(SERVICE_IP_PREFIX).16:53" \
 		--set "dns01RecursiveNameserversOnly=true" \
-		--set "externalIssuers.vault=true" \
-		--set "vault-issuer.image.pullPolicy=Never" \
+		$(if $(E2E_SETUP_OPTION_EXTERNAL_VAULT_ISSUER),--set "externalIssuers.vault=true" --set "vault-issuer.image.pullPolicy=Never") \
 		$(if $(E2E_SETUP_OPTION_BESTPRACTICE),--values=$(E2E_SETUP_OPTION_BESTPRACTICE_HELM_VALUES_FILE)) \
 		cert-manager $(E2E_CERT_MANAGER_CHART) >/dev/null
 else
 .PHONY: e2e-setup-certmanager
-e2e-setup-certmanager: $(bin_dir)/cert-manager.tgz $(foreach binaryname,controller acmesolver cainjector webhook startupapicheck,$(bin_dir)/containers/cert-manager-$(binaryname)-linux-$(CRI_ARCH).tar) $(foreach binaryname,controller acmesolver cainjector webhook startupapicheck,load-$(bin_dir)/containers/cert-manager-$(binaryname)-linux-$(CRI_ARCH).tar) $(call image-tar,vaultissuer) load-$(call image-tar,vaultissuer) e2e-setup-gatewayapi $(E2E_SETUP_OPTION_DEPENDENCIES) $(bin_dir)/scratch/kind-exists | $(NEEDS_KUBECTL) $(NEEDS_KIND) $(NEEDS_HELM)
+e2e-setup-certmanager: $(bin_dir)/cert-manager.tgz $(foreach binaryname,controller acmesolver cainjector webhook startupapicheck,$(bin_dir)/containers/cert-manager-$(binaryname)-linux-$(CRI_ARCH).tar) $(foreach binaryname,controller acmesolver cainjector webhook startupapicheck,load-$(bin_dir)/containers/cert-manager-$(binaryname)-linux-$(CRI_ARCH).tar) e2e-setup-gatewayapi $(E2E_SETUP_OPTION_DEPENDENCIES) $(bin_dir)/scratch/kind-exists | $(NEEDS_KUBECTL) $(NEEDS_KIND) $(NEEDS_HELM)
 	@$(eval TAG = $(shell tar xfO $(bin_dir)/containers/cert-manager-controller-linux-$(CRI_ARCH).tar manifest.json | jq '.[0].RepoTags[0]' -r | cut -d: -f2))
 	$(HELM) upgrade \
 		--install \
@@ -354,8 +370,7 @@ e2e-setup-certmanager: $(bin_dir)/cert-manager.tgz $(foreach binaryname,controll
 		--set "cainjector.extraArgs={--feature-gates=$(feature_gates_cainjector)}" \
 		--set "dns01RecursiveNameservers=$(SERVICE_IP_PREFIX).16:53" \
 		--set "dns01RecursiveNameserversOnly=true" \
-		--set "externalIssuers.vault=true" \
-		--set "vault-issuer.image.pullPolicy=Never" \
+		$(if $(E2E_SETUP_OPTION_EXTERNAL_VAULT_ISSUER),--set "externalIssuers.vault=true" --set "vault-issuer.image.pullPolicy=Never") \
 		$(if $(E2E_SETUP_OPTION_BESTPRACTICE),--values=$(E2E_SETUP_OPTION_BESTPRACTICE_HELM_VALUES_FILE)) \
 		cert-manager $< >/dev/null
 endif
