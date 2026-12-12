@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,6 +122,69 @@ while querying the Cloudflare API for GET "/zones?name=_acme-challenge.test.sub.
 
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "Invalid access token")
+}
+
+func TestFindNearestZoneForFQDNNonASCII(t *testing.T) {
+	dnsProvider := new(DNSProviderMock)
+	noResult := []byte(`[]`)
+
+	const (
+		full = "_acme-challenge.b\u00fccher.example.com"
+		mid  = "b\u00fccher.example.com"
+		apex = "example.com"
+	)
+
+	dnsProvider.On("makeRequest", "GET", "/zones?name="+full, mock.Anything).Return(noResult, nil)
+	dnsProvider.On("makeRequest", "GET", "/zones?name="+mid, mock.Anything).Return(noResult, nil)
+	dnsProvider.On("makeRequest", "GET", "/zones?name="+apex, mock.Anything).Return([]byte(`[
+		{"id":"zone1","name":"example.com"}
+	]`), nil)
+
+	zone, err := FindNearestZoneForFQDN(t.Context(), dnsProvider, full+".")
+
+	assert.NoError(t, err)
+	assert.Equal(t, DNSZone{ID: "zone1", Name: "example.com"}, zone)
+}
+
+func TestFindNearestZoneForFQDNNonASCIIWildcard(t *testing.T) {
+	dnsProvider := new(DNSProviderMock)
+	noResult := []byte(`[]`)
+
+	const (
+		full = "*.b\u00fccher.example.com"
+		mid  = "b\u00fccher.example.com"
+		apex = "example.com"
+	)
+
+	dnsProvider.On("makeRequest", "GET", "/zones?name="+mid, mock.Anything).Return(noResult, nil)
+	dnsProvider.On("makeRequest", "GET", "/zones?name="+apex, mock.Anything).Return([]byte(`[
+		{"id":"zone1","name":"example.com"}
+	]`), nil)
+
+	zone, err := FindNearestZoneForFQDN(t.Context(), dnsProvider, full+".")
+
+	assert.NoError(t, err)
+	assert.Equal(t, DNSZone{ID: "zone1", Name: "example.com"}, zone)
+}
+
+func TestFindNearestZoneForFQDNLongNonASCIILabel(t *testing.T) {
+	dnsProvider := new(DNSProviderMock)
+	noResult := []byte(`[]`)
+
+	label := strings.Repeat("\u00e4", 10)
+	full := "_acme-challenge." + label + ".example.com"
+	mid := label + ".example.com"
+
+	dnsProvider.On("makeRequest", "GET", "/zones?name="+full, mock.Anything).Return(noResult, nil)
+	dnsProvider.On("makeRequest", "GET", "/zones?name="+mid, mock.Anything).Return(noResult, nil)
+	dnsProvider.On("makeRequest", "GET", "/zones?name=example.com", mock.Anything).Return([]byte(`[
+		{"id":"zone1","name":"example.com"}
+	]`), nil)
+
+	zone, err := FindNearestZoneForFQDN(t.Context(), dnsProvider, full+".")
+
+	assert.NoError(t, err)
+	assert.Equal(t, DNSZone{ID: "zone1", Name: "example.com"}, zone)
 }
 
 func TestCloudFlarePresent(t *testing.T) {

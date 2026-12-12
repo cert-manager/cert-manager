@@ -142,7 +142,7 @@ func FindNearestZoneForFQDN(ctx context.Context, c DNSProviderType, fqdn string)
 			continue
 		}
 		if mappedFQDN[i] == "*" { // skip wildcard sub-domain-entries
-			nextName = string([]rune(nextName)[from:to])
+			nextName = nextName[from:to]
 			continue
 		}
 		lastErr = nil
@@ -160,7 +160,7 @@ func FindNearestZoneForFQDN(ctx context.Context, c DNSProviderType, fqdn string)
 		if len(zones) > 0 {
 			return zones[0], nil // we're returning the first zone found, might need to test that further
 		}
-		nextName = string([]rune(nextName)[from:to])
+		nextName = nextName[from:to]
 	}
 	if lastErr != nil {
 		return DNSZone{}, fmt.Errorf("while attempting to find Zones for domain %s\n%s", fqdn, lastErr)
