@@ -2739,3 +2739,278 @@ func Test_CurrentCertificateNearingExpiry_ARIMissesRenewalWindows(t *testing.T) 
 		})
 	}
 }
+
+func Test_SecretIsTemporaryCertificate(t *testing.T) {
+	pk := testcrypto.MustCreatePEMPrivateKey(t)
+	crt := &cmapi.Certificate{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "a"},
+		Spec: cmapi.CertificateSpec{
+			CommonName: "x2.example",
+			DNSNames:   []string{"x2.example"},
+			SecretName: "s",
+			IssuerRef:  cmmeta.IssuerReference{Name: "ca"},
+		},
+	}
+	tmpCert, err := pki.GenerateLocallySignedTemporaryCertificate(crt, pk)
+	if err != nil {
+		t.Fatalf("failed to generate temporary certificate: %v", err)
+	}
+
+	// Real CA-signed certificate.
+	caKey, err := pki.GenerateECPrivateKey(pki.ECCurve256)
+	if err != nil {
+		t.Fatalf("failed to generate CA key: %v", err)
+	}
+	caTmpl, err := pki.CertificateTemplateFromCertificate(&cmapi.Certificate{
+		Spec: cmapi.CertificateSpec{CommonName: "real-ca", IsCA: true},
+	})
+	if err != nil {
+		t.Fatalf("failed to build CA template: %v", err)
+	}
+	_, caCert, err := pki.SignCertificate(caTmpl, caTmpl, caKey.Public(), caKey)
+	if err != nil {
+		t.Fatalf("failed to sign CA cert: %v", err)
+	}
+	leafTmpl, err := pki.CertificateTemplateFromCertificate(crt)
+	if err != nil {
+		t.Fatalf("failed to build leaf template: %v", err)
+	}
+	signer, err := pki.DecodePrivateKeyBytes(pk)
+	if err != nil {
+		t.Fatalf("failed to decode private key: %v", err)
+	}
+	realCert, _, err := pki.SignCertificate(leafTmpl, caCert, signer.Public(), caKey)
+	if err != nil {
+		t.Fatalf("failed to sign real cert: %v", err)
+	}
+
+	// Self-signed certificate whose CommonName happens to be cert-manager.local.
+	selfSignedLocalCert := testcrypto.MustCreateCert(t, pk, &cmapi.Certificate{
+		Spec: cmapi.CertificateSpec{CommonName: "cert-manager.local"},
+	})
+
+	tests := map[string]struct {
+		secret       *corev1.Secret
+		expReason    string
+		expMessage   string
+		expViolation bool
+	}{
+		"nil Secret returns DoesNotExist without panicking": {
+			secret:       nil,
+			expReason:    DoesNotExist,
+			expMessage:   "Issuing certificate as Secret does not exist",
+			expViolation: true,
+		},
+		"missing tls.crt returns InvalidCertificate without panicking": {
+			secret: &corev1.Secret{
+				Data: map[string][]byte{corev1.TLSPrivateKeyKey: pk},
+			},
+			expReason:    InvalidCertificate,
+			expMessage:   "Issuing certificate as Secret contains an invalid certificate: error decoding certificate PEM block: no valid certificates found",
+			expViolation: true,
+		},
+		"malformed tls.crt returns InvalidCertificate without panicking": {
+			secret: &corev1.Secret{
+				Data: map[string][]byte{
+					corev1.TLSPrivateKeyKey: pk,
+					corev1.TLSCertKey:       []byte("not-a-cert"),
+				},
+			},
+			expReason:    InvalidCertificate,
+			expMessage:   "Issuing certificate as Secret contains an invalid certificate: error decoding certificate PEM block: no valid certificates found",
+			expViolation: true,
+		},
+		"locally signed temporary certificate returns TemporaryCertificate violation": {
+			secret: &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "s", Namespace: "a",
+					Annotations: map[string]string{cmapi.CertificateNameKey: "c"},
+				},
+				Data: map[string][]byte{
+					corev1.TLSPrivateKeyKey: pk,
+					corev1.TLSCertKey:       tmpCert,
+				},
+			},
+			expReason:    TemporaryCertificate,
+			expMessage:   "Issuing certificate as Secret contains a temporary certificate",
+			expViolation: true,
+		},
+		"real CA-signed certificate returns no violation": {
+			secret: &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "s", Namespace: "a",
+					Annotations: map[string]string{
+						cmapi.CertificateNameKey:      "c",
+						cmapi.IssuerNameAnnotationKey: "ca",
+					},
+				},
+				Data: map[string][]byte{
+					corev1.TLSPrivateKeyKey: pk,
+					corev1.TLSCertKey:       realCert,
+				},
+			},
+			expViolation: false,
+		},
+		"genuine self-signed certificate with CommonName cert-manager.local returns no violation": {
+			secret: &corev1.Secret{
+				Data: map[string][]byte{
+					corev1.TLSPrivateKeyKey: pk,
+					corev1.TLSCertKey:       selfSignedLocalCert,
+				},
+			},
+			expViolation: false,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			reason, message, violation := SecretIsTemporaryCertificate(Input{
+				Certificate: crt,
+				Secret:      tc.secret,
+			})
+			assert.Equal(t, tc.expReason, reason)
+			assert.Equal(t, tc.expMessage, message)
+			assert.Equal(t, tc.expViolation, violation)
+		})
+	}
+}
+
+func Test_TemporaryCertificatePolicyChains(t *testing.T) {
+	now := time.Now().UTC()
+	fakeClock := fakeclock.NewFakeClock(now)
+	pk := testcrypto.MustCreatePEMPrivateKey(t)
+
+	crt := &cmapi.Certificate{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "c",
+			Namespace: "a",
+			Annotations: map[string]string{
+				cmapi.IssueTemporaryCertificateAnnotation: "true",
+			},
+		},
+		Spec: cmapi.CertificateSpec{
+			CommonName: "x2.example",
+			DNSNames:   []string{"x2.example"},
+			SecretName: "s",
+			IssuerRef:  cmmeta.IssuerReference{Name: "ca", Kind: "Issuer"},
+		},
+	}
+	tmpCert, err := pki.GenerateLocallySignedTemporaryCertificate(crt, pk)
+	if err != nil {
+		t.Fatalf("failed to generate temporary certificate: %v", err)
+	}
+
+	caKey, err := pki.GenerateECPrivateKey(pki.ECCurve256)
+	if err != nil {
+		t.Fatalf("failed to generate CA key: %v", err)
+	}
+	caTmpl, err := pki.CertificateTemplateFromCertificate(&cmapi.Certificate{
+		Spec: cmapi.CertificateSpec{CommonName: "real-ca", IsCA: true},
+	})
+	if err != nil {
+		t.Fatalf("failed to build CA template: %v", err)
+	}
+	_, caCert, err := pki.SignCertificate(caTmpl, caTmpl, caKey.Public(), caKey)
+	if err != nil {
+		t.Fatalf("failed to sign CA cert: %v", err)
+	}
+	leafTmpl, err := pki.CertificateTemplateFromCertificate(crt)
+	if err != nil {
+		t.Fatalf("failed to build leaf template: %v", err)
+	}
+	signer, err := pki.DecodePrivateKeyBytes(pk)
+	if err != nil {
+		t.Fatalf("failed to decode private key: %v", err)
+	}
+	realCert, _, err := pki.SignCertificate(leafTmpl, caCert, signer.Public(), caKey)
+	if err != nil {
+		t.Fatalf("failed to sign real cert: %v", err)
+	}
+
+	tmpSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "s", Namespace: "a",
+			Annotations: map[string]string{cmapi.CertificateNameKey: "c"},
+		},
+		Data: map[string][]byte{
+			corev1.TLSPrivateKeyKey: pk,
+			corev1.TLSCertKey:       tmpCert,
+		},
+	}
+	realSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "s", Namespace: "a",
+			Annotations: map[string]string{
+				cmapi.CertificateNameKey:      "c",
+				cmapi.IssuerNameAnnotationKey: "ca",
+			},
+		},
+		Data: map[string][]byte{
+			corev1.TLSPrivateKeyKey: pk,
+			corev1.TLSCertKey:       realCert,
+		},
+	}
+
+	t.Run("NewReadinessPolicyChain rejects temporary certificate", func(t *testing.T) {
+		reason, msg, violation := NewReadinessPolicyChain(fakeClock).Evaluate(Input{
+			Certificate: crt,
+			Secret:      tmpSecret,
+		})
+		assert.True(t, violation)
+		assert.Equal(t, TemporaryCertificate, reason)
+		assert.Equal(t, "Issuing certificate as Secret contains a temporary certificate", msg)
+	})
+
+	t.Run("NewTriggerPolicyChain triggers issuance for temporary certificate", func(t *testing.T) {
+		reason, msg, violation := NewTriggerPolicyChain(fakeClock).Evaluate(Input{
+			Certificate: crt,
+			Secret:      tmpSecret,
+		})
+		assert.True(t, violation)
+		assert.Equal(t, TemporaryCertificate, reason)
+		assert.Equal(t, "Issuing certificate as Secret contains a temporary certificate", msg)
+	})
+
+	t.Run("NewTemporaryCertificatePolicyChain accepts temporary certificate to prevent overwrite loop", func(t *testing.T) {
+		reason, msg, violation := NewTemporaryCertificatePolicyChain().Evaluate(Input{
+			Certificate: crt,
+			Secret:      tmpSecret,
+		})
+		assert.False(t, violation, "unexpected violation reason=%q msg=%q", reason, msg)
+		assert.Empty(t, reason)
+		assert.Empty(t, msg)
+	})
+
+	t.Run("NewReadinessPolicyChain accepts real CA-signed certificate", func(t *testing.T) {
+		reason, msg, violation := NewReadinessPolicyChain(fakeClock).Evaluate(Input{
+			Certificate: crt,
+			Secret:      realSecret,
+		})
+		assert.False(t, violation, "unexpected violation reason=%q msg=%q", reason, msg)
+		assert.Empty(t, reason)
+		assert.Empty(t, msg)
+	})
+
+	t.Run("NewReadinessPolicyChain handles missing and malformed tls.crt via earlier checks", func(t *testing.T) {
+		missingReason, _, missingViolation := NewReadinessPolicyChain(fakeClock).Evaluate(Input{
+			Certificate: crt,
+			Secret: &corev1.Secret{
+				Data: map[string][]byte{corev1.TLSPrivateKeyKey: pk},
+			},
+		})
+		assert.True(t, missingViolation)
+		assert.Equal(t, MissingData, missingReason)
+
+		malformedReason, _, malformedViolation := NewReadinessPolicyChain(fakeClock).Evaluate(Input{
+			Certificate: crt,
+			Secret: &corev1.Secret{
+				Data: map[string][]byte{
+					corev1.TLSPrivateKeyKey: pk,
+					corev1.TLSCertKey:       []byte("garbage"),
+				},
+			},
+		})
+		assert.True(t, malformedViolation)
+		assert.Equal(t, InvalidCertificate, malformedReason)
+	})
+}

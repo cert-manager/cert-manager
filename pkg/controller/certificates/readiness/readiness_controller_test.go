@@ -495,6 +495,32 @@ func TestNewReadinessPolicyChain(t *testing.T) {
 			message:        "Issuing certificate as Secret contains a private key that does not match the certificate",
 			violationFound: true,
 		},
+		"Certificate not Ready as Secret contains a temporary certificate": {
+			cert: gen.Certificate("something",
+				gen.SetCertificateSecretName("something"),
+				gen.SetCertificateCommonName("example.com"),
+				gen.SetCertificateIssuer(cmmeta.IssuerReference{Name: "testissuer"})),
+			secret: gen.Secret("something",
+				gen.SetSecretAnnotations(map[string]string{
+					cmapi.CertificateNameKey: "something",
+				}),
+				gen.SetSecretData(map[string][]byte{
+					corev1.TLSPrivateKeyKey: privKey,
+					corev1.TLSCertKey: func() []byte {
+						b, err := pki.GenerateLocallySignedTemporaryCertificate(
+							gen.Certificate("something", gen.SetCertificateCommonName("example.com")),
+							privKey,
+						)
+						if err != nil {
+							t.Fatal(err)
+						}
+						return b
+					}(),
+				})),
+			reason:         policies.TemporaryCertificate,
+			message:        "Issuing certificate as Secret contains a temporary certificate",
+			violationFound: true,
+		},
 		"Certificate not Ready when CertificateRequest does not match certificate spec": {
 			cert: gen.Certificate("something",
 				gen.SetCertificateCommonName("new.example.com"),
@@ -2182,6 +2208,168 @@ func TestProcessItemARISuggestedWindowMissesRenewalWindows(t *testing.T) {
 			// status.acme.ari.lastError persists on the next ARI poll
 			if !strings.Contains(updatedCrt3.Status.ACME.ARI.LastError, "cannot find a time with the given windows") {
 				t.Errorf("Phase 3: expected lastError to persist with 'cannot find a time with the given windows', got %q", updatedCrt3.Status.ACME.ARI.LastError)
+			}
+		})
+	}
+}
+
+// TestProcessItem_TemporaryCertificate reproduces issue #9695 end-to-end
+// through the readiness controller using the real policy chain and evaluator.
+func TestProcessItem_TemporaryCertificate(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	metaNow := metav1.NewTime(now)
+	pkData := testcrypto.MustCreatePEMPrivateKey(t)
+
+	crt := &cmapi.Certificate{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "c",
+			Namespace: "testns",
+			Annotations: map[string]string{
+				cmapi.IssueTemporaryCertificateAnnotation: "true",
+			},
+		},
+		Spec: cmapi.CertificateSpec{
+			SecretName: "c-tls",
+			CommonName: "x2.example",
+			DNSNames:   []string{"x2.example"},
+			IssuerRef: cmmeta.IssuerReference{
+				Name: "ca",
+			},
+		},
+		Status: cmapi.CertificateStatus{
+			Conditions: []cmapi.CertificateCondition{
+				{
+					Type:               cmapi.CertificateConditionIssuing,
+					Status:             cmmeta.ConditionTrue,
+					Reason:             policies.DoesNotExist,
+					Message:            "Issuing certificate as Secret does not exist",
+					LastTransitionTime: &metaNow,
+				},
+			},
+		},
+	}
+
+	tmpCertBytes, err := pki.GenerateLocallySignedTemporaryCertificate(crt, pkData)
+	if err != nil {
+		t.Fatalf("failed to generate temporary certificate: %v", err)
+	}
+
+	// Build a real CA-signed certificate for the control case.
+	caKey, err := pki.GenerateECPrivateKey(pki.ECCurve256)
+	if err != nil {
+		t.Fatalf("failed to generate CA key: %v", err)
+	}
+	caTmpl, err := pki.CertificateTemplateFromCertificate(&cmapi.Certificate{
+		Spec: cmapi.CertificateSpec{
+			CommonName: "my-real-ca",
+			IsCA:       true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("failed to build CA template: %v", err)
+	}
+	_, caCert, err := pki.SignCertificate(caTmpl, caTmpl, caKey.Public(), caKey)
+	if err != nil {
+		t.Fatalf("failed to sign CA cert: %v", err)
+	}
+	leafTmpl, err := pki.CertificateTemplateFromCertificate(crt)
+	if err != nil {
+		t.Fatalf("failed to build leaf template: %v", err)
+	}
+	leafSigner, err := pki.DecodePrivateKeyBytes(pkData)
+	if err != nil {
+		t.Fatalf("failed to decode private key: %v", err)
+	}
+	realCertBytes, _, err := pki.SignCertificate(leafTmpl, caCert, leafSigner.Public(), caKey)
+	if err != nil {
+		t.Fatalf("failed to sign real cert: %v", err)
+	}
+
+	tests := map[string]struct {
+		secret     *corev1.Secret
+		wantStatus cmmeta.ConditionStatus
+		wantReason string
+	}{
+		"temporary certificate in Secret keeps Ready=False": {
+			secret: &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "c-tls",
+					Namespace: "testns",
+					Annotations: map[string]string{
+						cmapi.CertificateNameKey: "c",
+					},
+				},
+				Data: map[string][]byte{
+					corev1.TLSPrivateKeyKey: pkData,
+					corev1.TLSCertKey:       tmpCertBytes,
+				},
+			},
+			wantStatus: cmmeta.ConditionFalse,
+			wantReason: policies.TemporaryCertificate,
+		},
+		"real CA-signed certificate in Secret sets Ready=True": {
+			secret: &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "c-tls",
+					Namespace: "testns",
+					Annotations: map[string]string{
+						cmapi.CertificateNameKey:      "c",
+						cmapi.IssuerNameAnnotationKey: "ca",
+					},
+				},
+				Data: map[string][]byte{
+					corev1.TLSPrivateKeyKey: pkData,
+					corev1.TLSCertKey:       realCertBytes,
+				},
+			},
+			wantStatus: cmmeta.ConditionTrue,
+			wantReason: ReadyReason,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			builder := &testpkg.Builder{
+				T:                  t,
+				Clock:              fakeclock.NewFakeClock(now),
+				CertManagerObjects: []runtime.Object{crt.DeepCopy()},
+				KubeObjects:        []runtime.Object{tc.secret},
+			}
+			builder.Init()
+
+			w := &controllerWrapper{}
+			if _, _, err := w.Register(builder.Context); err != nil {
+				t.Fatalf("Register() error = %v", err)
+			}
+			w.controller.recorder = new(testpkg.FakeRecorder)
+
+			builder.Start()
+			defer builder.Stop()
+
+			key := types.NamespacedName{Namespace: crt.Namespace, Name: crt.Name}
+			if err := w.controller.ProcessItem(t.Context(), key); err != nil {
+				t.Fatalf("ProcessItem() error = %v", err)
+			}
+
+			gotCrt, err := builder.CMClient.CertmanagerV1().Certificates(crt.Namespace).Get(t.Context(), crt.Name, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("Get Certificate error = %v", err)
+			}
+			var readyCond *cmapi.CertificateCondition
+			for i := range gotCrt.Status.Conditions {
+				if gotCrt.Status.Conditions[i].Type == cmapi.CertificateConditionReady {
+					readyCond = &gotCrt.Status.Conditions[i]
+					break
+				}
+			}
+			if readyCond == nil {
+				t.Fatalf("expected Ready condition to be set, got conditions: %+v", gotCrt.Status.Conditions)
+			}
+			if readyCond.Status != tc.wantStatus {
+				t.Errorf("Ready.Status = %q, want %q (reason=%q, message=%q)", readyCond.Status, tc.wantStatus, readyCond.Reason, readyCond.Message)
+			}
+			if readyCond.Reason != tc.wantReason {
+				t.Errorf("Ready.Reason = %q, want %q (message=%q)", readyCond.Reason, tc.wantReason, readyCond.Message)
 			}
 		})
 	}
