@@ -23,7 +23,7 @@ import (
 	"net/http"
 	"testing"
 
-	dns "github.com/akamai/AkamaiOPEN-edgegrid-golang/v13/pkg/dns"
+	dns "github.com/akamai/AkamaiOPEN-edgegrid-golang/v15/pkg/dns"
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 
