@@ -182,12 +182,65 @@ tests:
     set:
       externalIssuers:
         vault: true
-      extraArgs:
-        - --controllers=*,-certificaterequests-approver
     asserts:
       - contains:
           path: spec.template.spec.containers[0].args
           content: "--controllers=-certificaterequests-issuer-vault,-certificatesigningrequests-issuer-vault"
+
+  - it: should append the disabled in-tree vault issuer controllers to a --controllers flag in extraArgs
+    set:
+      externalIssuers:
+        vault: true
+      extraArgs:
+        - --extra-flag=value
+        - --controllers=*,-certificaterequests-approver
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers=*,-certificaterequests-approver,-certificaterequests-issuer-vault,-certificatesigningrequests-issuer-vault"
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--extra-flag=value"
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers=-certificaterequests-issuer-vault,-certificatesigningrequests-issuer-vault"
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers=*,-certificaterequests-approver"
+
+  - it: should merge disableAutoApproval, external issuers and extraArgs into a single --controllers flag
+    set:
+      disableAutoApproval: true
+      externalIssuers:
+        vault: true
+      extraArgs:
+        - --controllers=*,-foo
+        - --extra-flag=value
+        - --controllers=-bar
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args[?(@ =~ /^--controllers/)]
+          value: "--controllers=*,-foo,-bar,-certificaterequests-issuer-vault,-certificatesigningrequests-issuer-vault,-certificaterequests-approver"
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--extra-flag=value"
+
+  - it: should not duplicate in-tree vault issuer controllers already disabled in extraArgs
+    set:
+      externalIssuers:
+        vault: true
+      extraArgs:
+        - --controllers=*,-certificaterequests-issuer-vault
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers=*,-certificaterequests-issuer-vault,-certificatesigningrequests-issuer-vault"
+
+  - it: should leave a --controllers flag in extraArgs untouched when no external issuer is enabled
+    set:
+      extraArgs:
+        - --controllers=*,-certificaterequests-approver
+    asserts:
       - contains:
           path: spec.template.spec.containers[0].args
           content: "--controllers=*,-certificaterequests-approver"

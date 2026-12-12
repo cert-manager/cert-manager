@@ -346,3 +346,36 @@ same default this chart uses.
     {{- end }}
   {{- end }}
 {{- end -}}
+
+{{/*
+The controller's extraArgs, with a single --controllers flag that combines any
+"--controllers=<value>" entries from extraArgs with the controllers the chart
+itself disables: the in-tree issuers replaced by an enabled external issuer,
+and the approver when disableAutoApproval is set.
+*/}}
+{{- define "cert-manager.controller-extra-args" -}}
+  {{- $controllers := list }}
+  {{- $args := list }}
+  {{- range .Values.extraArgs }}
+    {{- if and (kindIs "string" .) (hasPrefix "--controllers=" .) }}
+      {{- $controllers = concat $controllers (splitList "," (trimPrefix "--controllers=" .)) }}
+    {{- else }}
+      {{- $args = append $args . }}
+    {{- end }}
+  {{- end }}
+  {{- range $name, $enabled := .Values.externalIssuers }}
+    {{- if $enabled }}
+      {{- $controllers = append $controllers (printf "-certificaterequests-issuer-%s" $name) }}
+      {{- $controllers = append $controllers (printf "-certificatesigningrequests-issuer-%s" $name) }}
+    {{- end }}
+  {{- end }}
+  {{- if .Values.disableAutoApproval }}
+    {{- $controllers = append $controllers "-certificaterequests-approver" }}
+  {{- end }}
+  {{- with $controllers | compact | uniq }}
+    {{- $args = prepend $args (printf "--controllers=%s" (join "," .)) }}
+  {{- end }}
+  {{- with $args }}
+    {{- toYaml . }}
+  {{- end }}
+{{- end -}}
