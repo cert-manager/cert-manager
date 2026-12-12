@@ -27,10 +27,15 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/cert-manager/cert-manager/internal/test/testutil"
-	v1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
+	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
+	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
 )
+
+var testIssuerRef = cmmeta.IssuerReference{Name: "test-issuer", Kind: "ClusterIssuer"}
 
 func TestCertificateTemplateFromCSR(t *testing.T) {
 	subjectGenerator := func(t *testing.T, name pkix.Name) []byte {
@@ -245,13 +250,118 @@ func TestCertificateTemplateValidateAndOverrideKeyUsages_UnknownExtKeyUsage(t *t
 		t.Fatal(err)
 	}
 
-	_, err = CertificateTemplateFromCertificateRequest(&v1.CertificateRequest{
-		Spec: v1.CertificateRequestSpec{
+	_, err = CertificateTemplateFromCertificateRequest(&cmapi.CertificateRequest{
+		Spec: cmapi.CertificateRequestSpec{
 			Request: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}),
-			Usages:  []v1.KeyUsage{v1.UsageDigitalSignature, v1.UsageServerAuth},
+			Usages:  []cmapi.KeyUsage{cmapi.UsageDigitalSignature, cmapi.UsageServerAuth},
 		},
 	})
 	if err == nil || !strings.Contains(err.Error(), "UnknownExtKeyUsages") {
 		t.Fatalf("expected an unknown EKU OID error when building a CertificateRequest template, got: %v", err)
+	}
+}
+
+func TestCertificateTemplateFromCertificateMaxPathLen(t *testing.T) {
+	tests := []struct {
+		name            string
+		maxPathLen      *int
+		wantMaxPathLen  int
+		wantMaxPathZero bool
+	}{
+		{
+			name:            "nil maxPathLen produces no constraint",
+			maxPathLen:      nil,
+			wantMaxPathLen:  0,
+			wantMaxPathZero: false,
+		},
+		{
+			name:            "maxPathLen=0 sets MaxPathLenZero",
+			maxPathLen:      new(0),
+			wantMaxPathLen:  0,
+			wantMaxPathZero: true,
+		},
+		{
+			name:            "maxPathLen=2 sets MaxPathLen",
+			maxPathLen:      new(2),
+			wantMaxPathLen:  2,
+			wantMaxPathZero: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			crt := &cmapi.Certificate{
+				Spec: cmapi.CertificateSpec{
+					DNSNames:   []string{"example.com"},
+					SecretName: "test",
+					IssuerRef:  testIssuerRef,
+					IsCA:       true,
+					MaxPathLen: tc.maxPathLen,
+				},
+			}
+			tmpl, err := CertificateTemplateFromCertificate(crt)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantMaxPathLen, tmpl.MaxPathLen)
+			assert.Equal(t, tc.wantMaxPathZero, tmpl.MaxPathLenZero)
+		})
+	}
+}
+
+func TestCertificateTemplateFromCertificateRequestMaxPathLen(t *testing.T) {
+	tests := []struct {
+		name            string
+		maxPathLen      *int
+		wantMaxPathLen  int
+		wantMaxPathZero bool
+	}{
+		{
+			name:            "nil maxPathLen produces no constraint",
+			maxPathLen:      nil,
+			wantMaxPathLen:  0,
+			wantMaxPathZero: false,
+		},
+		{
+			name:            "maxPathLen=0 sets MaxPathLenZero",
+			maxPathLen:      new(0),
+			wantMaxPathLen:  0,
+			wantMaxPathZero: true,
+		},
+		{
+			name:            "maxPathLen=1 sets MaxPathLen",
+			maxPathLen:      new(1),
+			wantMaxPathLen:  1,
+			wantMaxPathZero: false,
+		},
+	}
+
+	key, err := GenerateRSAPrivateKey(2048)
+	require.NoError(t, err)
+	csrTemplate, err := GenerateCSR(&cmapi.Certificate{
+		Spec: cmapi.CertificateSpec{
+			DNSNames:  []string{"example.com"},
+			IssuerRef: testIssuerRef,
+			IsCA:      true,
+		},
+	})
+	require.NoError(t, err)
+	csrDER, err := EncodeCSR(csrTemplate, key)
+	require.NoError(t, err)
+	csrPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cr := &cmapi.CertificateRequest{
+				Spec: cmapi.CertificateRequestSpec{
+					Request:    csrPEM,
+					IssuerRef:  testIssuerRef,
+					IsCA:       true,
+					MaxPathLen: tc.maxPathLen,
+				},
+			}
+			tmpl, err := CertificateTemplateFromCertificateRequest(cr)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantMaxPathLen, tmpl.MaxPathLen)
+			assert.Equal(t, tc.wantMaxPathZero, tmpl.MaxPathLenZero)
+		})
 	}
 }

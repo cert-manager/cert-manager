@@ -132,11 +132,21 @@ func validateCertificateRequestSpecRequest(crSpec *cmapi.CertificateRequestSpec,
 		return el
 	}
 
+	if crSpec.MaxPathLen != nil {
+		if !crSpec.IsCA {
+			el = append(el, field.Invalid(fldPath.Child("maxPathLen"), *crSpec.MaxPathLen,
+				"maxPathLen may only be set when isCA is true"))
+		} else if *crSpec.MaxPathLen < 0 {
+			el = append(el, field.Invalid(fldPath.Child("maxPathLen"), *crSpec.MaxPathLen,
+				"maxPathLen must be a non-negative integer"))
+		}
+	}
+
 	// Unknown EKU OIDs are allowed: CA and SelfSigned reject them at signing, but
 	// external and delegating issuers (Vault, Venafi, ACME) may accept them.
 	_, err = pki.CertificateTemplateFromCSR(
 		csr,
-		pki.CertificateTemplateValidateAndOverrideBasicConstraints(crSpec.IsCA, nil),
+		pki.CertificateTemplateValidateAndOverrideBasicConstraints(crSpec.IsCA, crSpec.MaxPathLen),
 		pki.CertificateTemplateValidateAndOverrideKeyUsagesAllowUnknownExtKeyUsage(keyUsage, extKeyUsage),
 	)
 	if err != nil {
