@@ -25,6 +25,7 @@ import (
 
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -39,16 +40,25 @@ import (
 
 func ValidateIssuer(a *admissionv1.AdmissionRequest, obj runtime.Object) (field.ErrorList, []string) {
 	iss := obj.(*certmanager.Issuer)
-	allErrs, warnings := ValidateIssuerSpec(&iss.Spec, field.NewPath("spec"))
-	return allErrs, warnings
+	return ValidateIssuerSpec(&iss.Spec, field.NewPath("spec"))
 }
 
 func ValidateUpdateIssuer(a *admissionv1.AdmissionRequest, oldObj, obj runtime.Object) (field.ErrorList, []string) {
 	oldIss := oldObj.(*certmanager.Issuer)
 	iss := obj.(*certmanager.Issuer)
 	allErrs, warnings := validateIssuerConfig(&iss.Spec.IssuerConfig, &oldIss.Spec.IssuerConfig, field.NewPath("spec"))
-	// Admission request should never be nil
-	return allErrs, warnings
+	return allErrs, warningsOnUpdate(&iss.ObjectMeta, &oldIss.ObjectMeta, warnings)
+}
+
+// warningsOnUpdate returns the warnings only if the update changes the spec.
+// The API server increments metadata.generation when the spec changes, so
+// updates of the status or the metadata, such as those made by the
+// controller, return no warnings.
+func warningsOnUpdate(meta, oldMeta *metav1.ObjectMeta, warnings []string) []string {
+	if meta.Generation == oldMeta.Generation {
+		return nil
+	}
+	return warnings
 }
 
 func ValidateIssuerSpec(iss *certmanager.IssuerSpec, fldPath *field.Path) (field.ErrorList, []string) {
@@ -171,14 +181,17 @@ func validateACMEIssuerConfig(iss, oldIss *cmacme.ACMEIssuer, fldPath *field.Pat
 	}
 
 	for i, sol := range iss.Solvers {
-		el = append(el, validateACMEIssuerChallengeSolverConfig(&sol, oldDNS01Solvers, fldPath.Child("solvers").Index(i))...)
+		solverErrs, solverWarnings := validateACMEIssuerChallengeSolverConfig(&sol, oldDNS01Solvers, fldPath.Child("solvers").Index(i))
+		el = append(el, solverErrs...)
+		warnings = append(warnings, solverWarnings...)
 	}
 
 	return el, warnings
 }
 
-func validateACMEIssuerChallengeSolverConfig(sol *cmacme.ACMEChallengeSolver, oldDNS01Solvers []*cmacme.ACMEChallengeSolverDNS01, fldPath *field.Path) field.ErrorList {
+func validateACMEIssuerChallengeSolverConfig(sol *cmacme.ACMEChallengeSolver, oldDNS01Solvers []*cmacme.ACMEChallengeSolverDNS01, fldPath *field.Path) (field.ErrorList, []string) {
 	el := field.ErrorList{}
+	var warnings []string
 
 	numProviders := 0
 	if sol.HTTP01 != nil {
@@ -192,6 +205,7 @@ func validateACMEIssuerChallengeSolverConfig(sol *cmacme.ACMEChallengeSolver, ol
 			numProviders++
 			solverErrs, _ := validateACMEChallengeSolverDNS01(sol.DNS01, oldDNS01Solvers, fldPath.Child("dns01"))
 			el = append(el, solverErrs...)
+			warnings = append(warnings, validateRFC2136TSIGAlgorithmWarnings(sol.DNS01.RFC2136, fldPath.Child("dns01"))...)
 		}
 	}
 	if numProviders == 0 {
@@ -202,7 +216,28 @@ func validateACMEIssuerChallengeSolverConfig(sol *cmacme.ACMEChallengeSolver, ol
 		el = append(el, field.Invalid(fldPath.Child("waitInsteadOfSelfCheck"), sol.WaitInsteadOfSelfCheck.Duration, "waitInsteadOfSelfCheck must not be negative"))
 	}
 
-	return el
+	return el, warnings
+}
+
+// validateRFC2136TSIGAlgorithmWarnings returns admission warnings for RFC2136
+// solvers that explicitly set one of the weak TSIG algorithms. An empty
+// tsigAlgorithm defaults to HMACMD5 at runtime; that case is reported by the
+// DNS provider when a challenge is solved (see
+// pkg/issuer/acme/dns/rfc2136/rfc2136.go), not here.
+func validateRFC2136TSIGAlgorithmWarnings(rfc2136 *cmacme.ACMEIssuerDNS01ProviderRFC2136, fldPath *field.Path) []string {
+	if rfc2136 == nil {
+		return nil
+	}
+
+	if _, weak := weakTSIGAlgorithms[strings.ToUpper(rfc2136.TSIGAlgorithm)]; !weak {
+		return nil
+	}
+
+	return []string{fmt.Sprintf(
+		weakRFC2136TSIGAlgorithm,
+		fldPath.Child("rfc2136", "tsigAlgorithm").String(),
+		rfc2136.TSIGAlgorithm,
+	)}
 }
 
 func ValidateACMEIssuerChallengeSolverHTTP01Config(http01 *cmacme.ACMEChallengeSolverHTTP01, fldPath *field.Path) field.ErrorList {
@@ -531,6 +566,14 @@ var supportedTSIGAlgorithms = []string{
 	"HMACSHA1",
 	"HMACSHA256",
 	"HMACSHA512",
+}
+
+// weakTSIGAlgorithms is the subset of supportedTSIGAlgorithms that is weak
+// (RFC 8945 section 6) but still accepted. This list must be kept in sync
+// with pkg/issuer/acme/dns/rfc2136/rfc2136.go.
+var weakTSIGAlgorithms = map[string]struct{}{
+	"HMACMD5":  {},
+	"HMACSHA1": {},
 }
 
 func ValidateACMEChallengeSolverDNS01(p *cmacme.ACMEChallengeSolverDNS01, fldPath *field.Path) (field.ErrorList, []*cmmeta.SecretKeySelector) {

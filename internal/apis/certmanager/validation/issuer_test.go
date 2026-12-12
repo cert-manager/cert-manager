@@ -17,6 +17,7 @@ limitations under the License.
 package validation
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -654,6 +655,104 @@ func TestValidateACMEIssuerConfig(t *testing.T) {
 			},
 			warnings: []string{deprecatedACMEEABKeyAlgorithmField},
 		},
+		"acme solver with weak rfc2136 HMACMD5 TSIG algorithm": {
+			spec: &cmacme.ACMEIssuer{
+				Email:      "valid-email",
+				Server:     "valid-server",
+				PrivateKey: validSecretKeyRef,
+				Solvers: []cmacme.ACMEChallengeSolver{
+					{
+						DNS01: &cmacme.ACMEChallengeSolverDNS01{
+							RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+								Nameserver:    "127.0.0.1",
+								TSIGAlgorithm: "HMACMD5",
+							},
+						},
+					},
+				},
+			},
+			warnings: []string{fmt.Sprintf(weakRFC2136TSIGAlgorithm, "solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACMD5")},
+		},
+		"acme solver with weak rfc2136 HMAC-SHA1 TSIG algorithm in lower case": {
+			spec: &cmacme.ACMEIssuer{
+				Email:      "valid-email",
+				Server:     "valid-server",
+				PrivateKey: validSecretKeyRef,
+				Solvers: []cmacme.ACMEChallengeSolver{
+					{
+						DNS01: &cmacme.ACMEChallengeSolverDNS01{
+							RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+								Nameserver:    "127.0.0.1",
+								TSIGAlgorithm: "hmacsha1",
+							},
+						},
+					},
+				},
+			},
+			warnings: []string{fmt.Sprintf(weakRFC2136TSIGAlgorithm, "solvers[0].dns01.rfc2136.tsigAlgorithm", "hmacsha1")},
+		},
+		"acme solvers with two weak rfc2136 TSIG algorithms": {
+			spec: &cmacme.ACMEIssuer{
+				Email:      "valid-email",
+				Server:     "valid-server",
+				PrivateKey: validSecretKeyRef,
+				Solvers: []cmacme.ACMEChallengeSolver{
+					{
+						DNS01: &cmacme.ACMEChallengeSolverDNS01{
+							RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+								Nameserver:    "127.0.0.1",
+								TSIGAlgorithm: "HMACSHA1",
+							},
+						},
+					},
+					{
+						DNS01: &cmacme.ACMEChallengeSolverDNS01{
+							RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+								Nameserver:    "127.0.0.1",
+								TSIGAlgorithm: "HMACMD5",
+							},
+						},
+					},
+				},
+			},
+			warnings: []string{
+				fmt.Sprintf(weakRFC2136TSIGAlgorithm, "solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACSHA1"),
+				fmt.Sprintf(weakRFC2136TSIGAlgorithm, "solvers[1].dns01.rfc2136.tsigAlgorithm", "HMACMD5"),
+			},
+		},
+		"acme solver with supported rfc2136 HMACSHA256 TSIG algorithm": {
+			spec: &cmacme.ACMEIssuer{
+				Email:      "valid-email",
+				Server:     "valid-server",
+				PrivateKey: validSecretKeyRef,
+				Solvers: []cmacme.ACMEChallengeSolver{
+					{
+						DNS01: &cmacme.ACMEChallengeSolverDNS01{
+							RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+								Nameserver:    "127.0.0.1",
+								TSIGAlgorithm: "HMACSHA256",
+							},
+						},
+					},
+				},
+			},
+		},
+		"acme solver with rfc2136 and no TSIG algorithm": {
+			spec: &cmacme.ACMEIssuer{
+				Email:      "valid-email",
+				Server:     "valid-server",
+				PrivateKey: validSecretKeyRef,
+				Solvers: []cmacme.ACMEChallengeSolver{
+					{
+						DNS01: &cmacme.ACMEChallengeSolverDNS01{
+							RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+								Nameserver: "127.0.0.1",
+							},
+						},
+					},
+				},
+			},
+		},
 		"acme solver with missing http01 config type": {
 			spec: &cmacme.ACMEIssuer{
 				Email:      "valid-email",
@@ -970,6 +1069,27 @@ func TestValidateIssuerSpec(t *testing.T) {
 				ACME: &validACMEIssuer,
 			},
 			errs: []*field.Error{},
+		},
+		"acme issuer with weak rfc2136 HMACSHA1 TSIG algorithm": {
+			spec: &cmapi.IssuerSpec{
+				ACME: &cmacme.ACMEIssuer{
+					Email:      "valid-email",
+					Server:     "valid-server",
+					PrivateKey: validSecretKeyRef,
+					Solvers: []cmacme.ACMEChallengeSolver{
+						{
+							DNS01: &cmacme.ACMEChallengeSolverDNS01{
+								RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+									Nameserver:    "127.0.0.1",
+									TSIGAlgorithm: "HMACSHA1",
+								},
+							},
+						},
+					},
+				},
+			},
+			errs:     []*field.Error{},
+			warnings: []string{fmt.Sprintf(weakRFC2136TSIGAlgorithm, "acme.solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACSHA1")},
 		},
 		"valid vault issuer": {
 			spec: &cmapi.IssuerSpec{
@@ -2135,16 +2255,110 @@ func TestUpdateValidateIssuer(t *testing.T) {
 	baseIssuer := cmapi.Issuer{
 		Spec: baseIssuerConfig,
 	}
+
+	rfc2136Issuer := func(generation int64, algorithm string) *cmapi.Issuer {
+		return &cmapi.Issuer{
+			Generation: generation,
+			Spec: cmapi.IssuerSpec{
+				IssuerConfig: cmapi.IssuerConfig{
+					ACME: &cmacme.ACMEIssuer{
+						Email:      "valid-email",
+						Server:     "valid-server",
+						PrivateKey: validSecretKeyRef,
+						Solvers: []cmacme.ACMEChallengeSolver{
+							{
+								DNS01: &cmacme.ACMEChallengeSolverDNS01{
+									RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+										Nameserver:    "127.0.0.1",
+										TSIGAlgorithm: algorithm,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	eabIssuer := func(generation int64) *cmapi.Issuer {
+		return &cmapi.Issuer{
+			Generation: generation,
+			Spec: cmapi.IssuerSpec{
+				IssuerConfig: cmapi.IssuerConfig{
+					ACME: &cmacme.ACMEIssuer{
+						Email:      "valid-email",
+						Server:     "valid-server",
+						PrivateKey: validSecretKeyRef,
+						ExternalAccountBinding: &cmacme.ACMEExternalAccountBinding{
+							KeyID: "test",
+							Key:   validSecretKeyRef,
+							//nolint:staticcheck // SA1019 setting the deprecated eab.KeyAlgorithm field is intentional.
+							KeyAlgorithm: cmacme.HS384,
+						},
+						Solvers: []cmacme.ACMEChallengeSolver{
+							{
+								DNS01: &cmacme.ACMEChallengeSolverDNS01{
+									CloudDNS: &validCloudDNSProvider,
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
 	scenarios := map[string]struct {
+		old       *cmapi.Issuer
 		iss       *cmapi.Issuer
 		a         *admissionv1.AdmissionRequest
 		expectedE []*field.Error
 		expectedW []string
-	}{}
+	}{
+		// The API server increments metadata.generation when the spec
+		// changes, and only then.
+		"weak solver with unchanged spec does not warn": {
+			old: rfc2136Issuer(1, "HMACMD5"),
+			iss: rfc2136Issuer(1, "HMACMD5"),
+		},
+		"weak solver added by a spec change warns": {
+			old: rfc2136Issuer(1, "HMACSHA256"),
+			iss: rfc2136Issuer(2, "HMACMD5"),
+			expectedW: []string{
+				fmt.Sprintf(weakRFC2136TSIGAlgorithm, "spec.acme.solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACMD5"),
+			},
+		},
+		"existing weak solver warns when another part of the spec changes": {
+			old: rfc2136Issuer(1, "HMACMD5"),
+			iss: rfc2136Issuer(2, "HMACMD5"),
+			expectedW: []string{
+				fmt.Sprintf(weakRFC2136TSIGAlgorithm, "spec.acme.solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACMD5"),
+			},
+		},
+		"deprecated EAB key algorithm with unchanged spec does not warn": {
+			old: eabIssuer(1),
+			iss: eabIssuer(1),
+		},
+		"deprecated EAB key algorithm added by a spec change warns": {
+			old:       &baseIssuer,
+			iss:       eabIssuer(1),
+			expectedW: []string{deprecatedACMEEABKeyAlgorithmField},
+		},
+		"existing deprecated EAB key algorithm warns when another part of the spec changes": {
+			old:       eabIssuer(1),
+			iss:       eabIssuer(2),
+			expectedW: []string{deprecatedACMEEABKeyAlgorithmField},
+		},
+	}
 
 	for n, s := range scenarios {
 		t.Run(n, func(t *testing.T) {
-			gotE, gotW := ValidateUpdateIssuer(s.a, &baseIssuer, s.iss)
+			old := &baseIssuer
+			if s.old != nil {
+				old = s.old
+			}
+			gotE, gotW := ValidateUpdateIssuer(s.a, old, s.iss)
 			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.expectedE, gotE)
 			assert.Equal(t, s.expectedW, gotW)
 		})
