@@ -5,6 +5,14 @@ release:
   name: cert-manager
   namespace: cert-manager
 tests:
+  - it: should prefix the container name with nameOverride
+    set:
+      nameOverride: my-cert-manager
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: my-cert-manager-controller
+
   - it: should set replicaCount
     set:
       replicaCount: 3
