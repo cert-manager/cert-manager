@@ -160,6 +160,11 @@ type ControllerConfiguration struct {
 	// the minimum backoff duration and is exponentially increased with
 	// each consecutive failure, but will never exceed this maximum (default 32h).
 	CertificateRequestMaximumBackoffDuration time.Duration
+
+	// ACMEChallengeMaxDuration configures the maximum duration the controller will
+	// attempt propagation checks for a stalled ACME challenge before marking it as
+	// errored and stopping retries (default 720h).
+	ACMEChallengeMaxDuration time.Duration
 }
 
 type LeaderElectionConfig struct {
