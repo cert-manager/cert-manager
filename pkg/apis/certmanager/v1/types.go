@@ -30,6 +30,16 @@ const (
 	// See https://github.com/cert-manager/cert-manager/blob/master/design/20221205-memory-management.md#risks-and-mitigations
 	PartOfCertManagerControllerLabelKey = "controller.cert-manager.io/fao"
 
+	// ControllerClassLabelKey is the label key used to assign a resource to
+	// a cert-manager controller started with a matching --controller-class.
+	// A cert-manager controller only reconciles resources whose label value
+	// equals its own controller class. A controller started without a
+	// controller class only reconciles resources that do not have this label.
+	// The label is copied from Certificates to CertificateRequests, from
+	// CertificateRequests and CertificateSigningRequests to Orders, and from
+	// Orders to Challenges.
+	ControllerClassLabelKey = "cert-manager.io/controller-class"
+
 	// Common annotation keys added to resources
 
 	// Annotation key for DNS subjectAltNames.

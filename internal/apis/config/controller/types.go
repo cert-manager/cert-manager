@@ -48,6 +48,14 @@ type ControllerConfiguration struct {
 	// watched
 	Namespace string
 
+	// If set, cert-manager only reconciles resources that have the
+	// cert-manager.io/controller-class label set to this value. If not set,
+	// cert-manager only reconciles resources that do not have the
+	// cert-manager.io/controller-class label. This allows running more than
+	// one cert-manager controller in the same cluster. Must be a valid DNS-1123
+	// label.
+	ControllerClass string
+
 	// Namespace to store resources owned by cluster scoped resources such as ClusterIssuer in.
 	ClusterResourceNamespace string
 

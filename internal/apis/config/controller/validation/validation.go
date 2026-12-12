@@ -29,6 +29,7 @@ import (
 	config "github.com/cert-manager/cert-manager/internal/apis/config/controller"
 	defaults "github.com/cert-manager/cert-manager/internal/apis/config/controller/v1alpha1"
 	sharedvalidation "github.com/cert-manager/cert-manager/internal/apis/config/shared/validation"
+	"github.com/cert-manager/cert-manager/internal/controller/controllerclass"
 )
 
 func ValidateControllerConfiguration(cfg *config.ControllerConfiguration, fldPath *field.Path) field.ErrorList {
@@ -41,6 +42,10 @@ func ValidateControllerConfiguration(cfg *config.ControllerConfiguration, fldPat
 		allErrors = append(allErrors, field.Invalid(fldPath.Child("leaderElectionConfig").Child("healthzTimeout"), cfg.LeaderElectionConfig.HealthzTimeout, "must be greater than 0"))
 	}
 	allErrors = append(allErrors, sharedvalidation.ValidateLeaderElectionConfig(&cfg.LeaderElectionConfig.LeaderElectionConfig, fldPath.Child("leaderElectionConfig"))...)
+
+	for _, msg := range controllerclass.Validate(cfg.ControllerClass) {
+		allErrors = append(allErrors, field.Invalid(fldPath.Child("controllerClass"), cfg.ControllerClass, msg))
+	}
 
 	if len(cfg.IngressShimConfig.DefaultIssuerKind) == 0 {
 		allErrors = append(allErrors, field.Required(fldPath.Child("ingressShimConfig").Child("defaultIssuerKind"), "must not be empty"))

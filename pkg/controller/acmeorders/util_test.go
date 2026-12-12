@@ -756,3 +756,47 @@ func parentRefs(name, namespace string) []gwapi.ParentReference {
 }
 
 var noParentRef []gwapi.ParentReference = nil
+
+func TestBuildPartialChallenge_ControllerClassLabel(t *testing.T) {
+	tests := map[string]struct {
+		orderLabels map[string]string
+		want        map[string]string
+	}{
+		"order without labels": {
+			orderLabels: nil,
+			want:        nil,
+		},
+		"order without controller class label does not copy other labels": {
+			orderLabels: map[string]string{"foo": "bar"},
+			want:        nil,
+		},
+		"order with controller class label": {
+			orderLabels: map[string]string{
+				"foo":                         "bar",
+				cmapi.ControllerClassLabelKey: "tenant-a",
+			},
+			want: map[string]string{cmapi.ControllerClassLabelKey: "tenant-a"},
+		},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			order := &cmacme.Order{
+				Name:      "test-order",
+				Namespace: "test-namespace",
+				Labels:    tt.orderLabels,
+				Spec: cmacme.OrderSpec{
+					DNSNames: []string{"example.com"},
+				},
+			}
+			authz := cmacme.ACMEAuthorization{
+				Identifier: "example.com",
+				Challenges: []cmacme.ACMEChallenge{acmeChallengeHTTP01()},
+			}
+
+			got, err := buildPartialChallenge(t.Context(), ingressIssuer(), order, authz)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got.Labels)
+		})
+	}
+}

@@ -55,7 +55,7 @@ func (c *controller) Register(ctx *controllerpkg.Context) (workqueue.TypedRateLi
 	c.listenerSetLister = ctx.GWShared.Gateway().V1().ListenerSets().Lister()
 	log := logf.FromContext(ctx.RootContext, ControllerName)
 
-	c.sync = shimhelper.SyncFnFor(ctx.Recorder, log, ctx.CMClient, ctx.SharedInformerFactory.Certmanager().V1().Certificates().Lister(), ctx.IngressShimOptions, ctx.FieldManager)
+	c.sync = shimhelper.SyncFnFor(ctx.Recorder, log, ctx.CMClient, ctx.SharedInformerFactory.Certmanager().V1().Certificates().Lister(), ctx.IngressShimOptions, ctx.ControllerClass, ctx.FieldManager)
 
 	lsInf := ctx.GWShared.Gateway().V1().ListenerSets().Informer()
 
