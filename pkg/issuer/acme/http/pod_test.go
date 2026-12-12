@@ -544,12 +544,8 @@ func TestMergePodObjectMetaWithPodTemplate(t *testing.T) {
 			},
 			PreFn: func(t *testing.T, s *solverFixture) {
 				resultingPod := s.Solver.buildDefaultPod(s.Challenge)
-				resultingPod.Labels = map[string]string{
-					"this is a":                         "label",
-					cmacme.DomainLabelKey:               "44655555555",
-					cmacme.TokenLabelKey:                "1",
-					cmacme.SolverIdentificationLabelKey: "true",
-				}
+				resultingPod.Labels = podLabels(s.Challenge)
+				resultingPod.Labels["this is a"] = "label"
 				resultingPod.Annotations = map[string]string{
 					"sidecar.istio.io/inject":                        "true",
 					"cluster-autoscaler.kubernetes.io/safe-to-evict": "false",
@@ -633,12 +629,8 @@ func TestMergePodObjectMetaWithPodTemplate(t *testing.T) {
 			},
 			PreFn: func(t *testing.T, s *solverFixture) {
 				resultingPod := s.Solver.buildDefaultPod(s.Challenge)
-				resultingPod.Labels = map[string]string{
-					"this is a":                         "label",
-					cmacme.DomainLabelKey:               "44655555555",
-					cmacme.TokenLabelKey:                "1",
-					cmacme.SolverIdentificationLabelKey: "true",
-				}
+				resultingPod.Labels = podLabels(s.Challenge)
+				resultingPod.Labels["this is a"] = "label"
 				resultingPod.Annotations = map[string]string{
 					"sidecar.istio.io/inject":                        "true",
 					"cluster-autoscaler.kubernetes.io/safe-to-evict": "false",
@@ -902,6 +894,51 @@ func TestMergePodObjectMetaWithPodTemplate(t *testing.T) {
 				expectedLabels["custom-extra-label"] = "overridden-by-template"
 				expectedLabels["extra-only-label"] = "extra-only-value"
 				resultingPod.Labels = expectedLabels
+				s.testResources[createdPodKey] = resultingPod
+				s.Builder.Sync()
+			},
+			CheckFn: func(t *testing.T, s *solverFixture, args ...any) {
+				resultingPod := s.testResources[createdPodKey].(*corev1.Pod)
+				resp, ok := args[0].(*corev1.Pod)
+				if !ok {
+					t.Errorf("expected pod to be returned, but got %v", args[0])
+					t.Fail()
+					return
+				}
+				resultingPod.OwnerReferences = resp.OwnerReferences
+				if resp.String() != resultingPod.String() {
+					t.Errorf("unexpected pod generated\nexp=%s\ngot=%s",
+						resultingPod, resp)
+					t.Fail()
+				}
+			},
+		},
+		"should not allow pod template labels to override ACME identity labels": {
+			Challenge: &cmacme.Challenge{
+				Spec: cmacme.ChallengeSpec{
+					DNSName: "example.com",
+					Token:   "token",
+					Key:     "key",
+					Solver: cmacme.ACMEChallengeSolver{
+						HTTP01: &cmacme.ACMEChallengeSolverHTTP01{
+							Ingress: &cmacme.ACMEChallengeSolverHTTP01Ingress{
+								PodTemplate: &cmacme.ACMEChallengeSolverHTTP01IngressPodTemplate{
+									Labels: map[string]string{
+										cmacme.DomainLabelKey:               "other",
+										cmacme.TokenLabelKey:                "other",
+										cmacme.SolverIdentificationLabelKey: "other",
+										"custom-template-label":             "custom-template-value",
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			PreFn: func(t *testing.T, s *solverFixture) {
+				resultingPod := s.Solver.buildDefaultPod(s.Challenge)
+				resultingPod.Labels = podLabels(s.Challenge)
+				resultingPod.Labels["custom-template-label"] = "custom-template-value"
 				s.testResources[createdPodKey] = resultingPod
 				s.Builder.Sync()
 			},
