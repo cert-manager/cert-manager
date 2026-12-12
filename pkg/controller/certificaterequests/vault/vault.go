@@ -19,6 +19,7 @@ package vault
 import (
 	"context"
 
+	"github.com/go-logr/logr"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 
 	internalinformers "github.com/cert-manager/cert-manager/internal/informers"
@@ -80,28 +81,17 @@ func (v *Vault) Sign(ctx context.Context, cr *v1.CertificateRequest, issuerObj v
 	resourceNamespace := v.issuerOptions.ResourceNamespace(issuerObj)
 
 	client, err := v.vaultClientBuilder(ctx, resourceNamespace, v.createTokenFn, v.secretsLister, issuerObj, v.issuerOptions.CanUseAmbientCredentials(issuerObj))
-	if k8sErrors.IsNotFound(err) {
-		message := "Required secret resource not found"
-
-		v.reporter.Pending(cr, err, "SecretMissing", message)
-		log.Error(err, message)
-		return nil, nil
-	}
-
 	if err != nil {
-		message := "Failed to initialise vault client for signing"
-		v.reporter.Pending(cr, err, "VaultInitError", message)
-		log.Error(err, message)
-
-		if cmerrors.IsInvalidData(err) {
-			return nil, nil // Don't retry, wait for the issuer to be updated
-		}
-
-		return nil, err // Return error to requeue and retry
+		return v.pendingClientError(log, cr, err)
 	}
 
 	certDuration := apiutil.DefaultCertDuration(cr.Spec.Duration)
 	certPem, caPem, err := client.Sign(cr.Spec.Request, certDuration)
+	if cause, ok := vaultinternal.TokenRefreshCause(err); ok {
+		// The cached token was rejected and the fresh login failed. Retry
+		// this the way a failure to build the client is retried.
+		return v.pendingClientError(log, cr, cause)
+	}
 	if err != nil {
 		message := "Vault failed to sign certificate"
 
@@ -117,4 +107,28 @@ func (v *Vault) Sign(ctx context.Context, cr *v1.CertificateRequest, issuerObj v
 		Certificate: certPem,
 		CA:          caPem,
 	}, nil
+}
+
+// pendingClientError reports a failure to obtain a Vault token and tells the
+// workqueue whether to retry. A missing Secret waits for a watch event. Invalid
+// issuer data waits for the issuer to change. Any other error is returned so
+// the request is retried.
+func (v *Vault) pendingClientError(log logr.Logger, cr *v1.CertificateRequest, err error) (*issuer.IssueResponse, error) {
+	if k8sErrors.IsNotFound(err) {
+		message := "Required secret resource not found"
+
+		v.reporter.Pending(cr, err, "SecretMissing", message)
+		log.Error(err, message)
+		return nil, nil
+	}
+
+	message := "Failed to initialise vault client for signing"
+	v.reporter.Pending(cr, err, "VaultInitError", message)
+	log.Error(err, message)
+
+	if cmerrors.IsInvalidData(err) {
+		return nil, nil
+	}
+
+	return nil, err
 }

@@ -29,6 +29,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"strings"
 	"testing"
 	"time"
@@ -781,7 +782,7 @@ func TestSetToken(t *testing.T) {
 				listers.SetFakeSecretNamespaceListerGet(nil, errors.New("secret does not exists")),
 			),
 			expectedToken: "",
-			expectedErr:   errors.New("error reading Kubernetes service account token from secret-ref-name: secret does not exists"),
+			expectedErr:   errors.New("while requesting a Vault token using the Kubernetes auth: secret does not exists"),
 		},
 
 		"if kubernetes role auth set but reference secret doesn't contain data at key error": {
@@ -805,7 +806,7 @@ func TestSetToken(t *testing.T) {
 				listers.SetFakeSecretNamespaceListerGet(&corev1.Secret{}, nil),
 			),
 			expectedToken: "",
-			expectedErr:   errors.New(`error reading Kubernetes service account token from secret-ref-name: no data for "my-kube-key" in secret 'test-namespace/secret-ref-name'`),
+			expectedErr:   errors.New(`while requesting a Vault token using the Kubernetes auth: no data for "my-kube-key" in secret 'test-namespace/secret-ref-name'`),
 		},
 
 		"if kubernetes role auth set but errors with a raw request should error": {
@@ -830,7 +831,7 @@ func TestSetToken(t *testing.T) {
 			),
 			fakeClient:    vaultfake.NewFakeClient().WithRawRequest(nil, errors.New("raw request error")),
 			expectedToken: "",
-			expectedErr:   errors.New("error reading Kubernetes service account token from secret-ref-name: error calling Vault server: raw request error"),
+			expectedErr:   errors.New("while requesting a Vault token using the Kubernetes auth: error calling Vault server: raw request error"),
 		},
 
 		"foo": {
@@ -1081,11 +1082,10 @@ func TestSetToken(t *testing.T) {
 			}
 
 			err := v.setToken(t.Context(), test.fakeClient)
-			if ((test.expectedErr == nil) != (err == nil)) &&
-				test.expectedErr != nil &&
-				test.expectedErr.Error() != err.Error() {
-				t.Errorf("unexpected error, exp=%v got=%v",
-					test.expectedErr, err)
+			if test.expectedErr != nil {
+				require.EqualError(t, err, test.expectedErr.Error())
+			} else {
+				require.NoError(t, err)
 			}
 
 			if test.fakeClient.GotToken != test.expectedToken {
@@ -1116,10 +1116,10 @@ func TestRequestTokenWithAWSAuthAmbientCredentialsGate(t *testing.T) {
 		canUseAmbientCredentials: false,
 	}
 
-	// The fake client errors on any Write call; the gate must fire before the
-	// login request is ever sent, so a Write error would indicate the gate was
+	// The fake client errors on any RawRequest; the gate must fire before the
+	// login request is ever sent, so that error would indicate the gate was
 	// bypassed.
-	_, err := v.requestTokenWithAWSAuth(t.Context(), &vaultfake.FakeClient{T: t}, awsIssuer.GetSpec().Vault.Auth.AWS)
+	_, _, err := v.requestTokenWithAWSAuth(t.Context(), &vaultfake.FakeClient{T: t}, awsIssuer.GetSpec().Vault.Auth.AWS)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot authenticate to Vault using ambient AWS credentials")
 }
@@ -1137,9 +1137,9 @@ func TestRequestTokenWithAWSAuthLoginPath(t *testing.T) {
 		mountPath string
 		wantPath  string
 	}{
-		"default mount path":               {mountPath: "", wantPath: "auth/aws/login"},
-		"custom mount path with v1 prefix": {mountPath: "/v1/auth/foo", wantPath: "auth/foo/login"},
-		"mount path without v1 prefix":     {mountPath: "auth/foo", wantPath: "auth/foo/login"},
+		"default mount path":               {mountPath: "", wantPath: "/v1/auth/aws/login"},
+		"custom mount path with v1 prefix": {mountPath: "/v1/auth/foo", wantPath: "/v1/auth/foo/login"},
+		"mount path without v1 prefix":     {mountPath: "auth/foo", wantPath: "/v1/auth/foo/login"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -1163,15 +1163,20 @@ func TestRequestTokenWithAWSAuthLoginPath(t *testing.T) {
 			var gotPath string
 			client := &vaultfake.FakeClient{
 				T: t,
-				WriteFn: func(path string, _ map[string]any) (*vault.Secret, error) {
-					gotPath = path
-					return &vault.Secret{Auth: &vault.SecretAuth{ClientToken: "token"}}, nil
+				RawRequestFn: func(r *vault.Request) (*vault.Response, error) {
+					gotPath = r.URL.Path
+					return &vault.Response{Response: &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(strings.NewReader(`{"auth":{"client_token":"token","lease_duration":90}}`)),
+						Header:     make(http.Header),
+					}}, nil
 				},
 			}
 
-			token, err := v.requestTokenWithAWSAuth(t.Context(), client, awsIssuer.GetSpec().Vault.Auth.AWS)
+			token, lease, err := v.requestTokenWithAWSAuth(t.Context(), client, awsIssuer.GetSpec().Vault.Auth.AWS)
 			require.NoError(t, err)
 			assert.Equal(t, "token", token)
+			assert.Equal(t, 90*time.Second, lease)
 			assert.Equal(t, tt.wantPath, gotPath)
 		})
 	}
@@ -1262,11 +1267,10 @@ func TestAppRoleRef(t *testing.T) {
 			}
 
 			roleID, secretID, err := v.appRoleRef(test.appRole)
-			if ((test.expectedErr == nil) != (err == nil)) &&
-				test.expectedErr != nil &&
-				test.expectedErr.Error() != err.Error() {
-				t.Errorf("unexpected error, exp=%v got=%v",
-					test.expectedErr, err)
+			if test.expectedErr != nil {
+				require.EqualError(t, err, test.expectedErr.Error())
+			} else {
+				require.NoError(t, err)
 			}
 
 			if test.expectedRoleID != roleID {
@@ -1360,11 +1364,10 @@ func TestTokenRef(t *testing.T) {
 			}
 
 			token, err := v.tokenRef("test-name", "test-namespace", test.key)
-			if ((test.expectedErr == nil) != (err == nil)) &&
-				test.expectedErr != nil &&
-				test.expectedErr.Error() != err.Error() {
-				t.Errorf("unexpected error, exp=%v got=%v",
-					test.expectedErr, err)
+			if test.expectedErr != nil {
+				require.EqualError(t, err, test.expectedErr.Error())
+			} else {
+				require.NoError(t, err)
 			}
 
 			if test.expectedToken != token {
@@ -1662,6 +1665,7 @@ type requestTokenWithAppRoleRefT struct {
 	fakeLister *listers.FakeSecretLister
 
 	expectedToken string
+	expectedLease time.Duration
 	expectedErr   error
 }
 
@@ -1754,6 +1758,40 @@ func TestRequestTokenWithAppRoleRef(t *testing.T) {
 			expectedToken: "my-client-token",
 			expectedErr:   nil,
 		},
+		"auth lease_duration is returned with the token": {
+			client: vaultfake.NewFakeClient().WithRawRequest(
+				&vault.Response{
+					Response: &http.Response{
+						Body: io.NopCloser(
+							strings.NewReader(
+								`{"auth":{"client_token":"my-client-token","lease_duration":3600}}`),
+						),
+					},
+				}, nil,
+			),
+			appRole:    basicAppRoleRef,
+			fakeLister: basicSecretLister,
+
+			expectedToken: "my-client-token",
+			expectedLease: time.Hour,
+		},
+		"a top-level lease_duration is not the token ttl": {
+			client: vaultfake.NewFakeClient().WithRawRequest(
+				&vault.Response{
+					Response: &http.Response{
+						Body: io.NopCloser(
+							strings.NewReader(
+								`{"lease_duration":60,"data":{"id":"my-token"}}`),
+						),
+					},
+				}, nil,
+			),
+			appRole:    basicAppRoleRef,
+			fakeLister: basicSecretLister,
+
+			expectedToken: "my-token",
+			expectedLease: 0,
+		},
 	}
 
 	for name, test := range tests {
@@ -1766,17 +1804,20 @@ func TestRequestTokenWithAppRoleRef(t *testing.T) {
 				),
 			}
 
-			token, err := v.requestTokenWithAppRoleRef(test.client, test.appRole)
-			if ((test.expectedErr == nil) != (err == nil)) &&
-				test.expectedErr != nil &&
-				test.expectedErr.Error() != err.Error() {
-				t.Errorf("unexpected error, exp=%v got=%v",
-					test.expectedErr, err)
+			token, lease, err := v.requestTokenWithAppRoleRef(test.client, test.appRole)
+			if test.expectedErr != nil {
+				require.EqualError(t, err, test.expectedErr.Error())
+			} else {
+				require.NoError(t, err)
 			}
 
 			if test.expectedToken != token {
 				t.Errorf("got unexpected token, exp=%s got=%s",
 					test.expectedToken, token)
+			}
+			if test.expectedLease != lease {
+				t.Errorf("got unexpected lease, exp=%s got=%s",
+					test.expectedLease, lease)
 			}
 		})
 	}
@@ -2100,8 +2141,8 @@ func TestAWSLoginPath(t *testing.T) {
 	}
 }
 
-// Write prepends "/v1/" to the path it is given, so the login path must not
-// carry the "/v1" of the mount path, which the default "/v1/auth/aws" does.
+// The login request joins "/v1" onto the path awsLoginPath returns. A mount
+// path that still carries "/v1" would be requested twice.
 func TestAWSLoginPathReachesLoginEndpoint(t *testing.T) {
 	tests := map[string]struct {
 		mountPath string
@@ -2127,8 +2168,13 @@ func TestAWSLoginPathReachesLoginEndpoint(t *testing.T) {
 			client, err := vault.NewClient(cfg)
 			require.NoError(t, err)
 
-			_, err = (&vaultClientWrapper{Client: client}).Write(awsLoginPath(tt.mountPath), map[string]any{"role": "role"})
+			request := client.NewRequest("PUT", path.Join("/v1", awsLoginPath(tt.mountPath)))
+			require.NoError(t, request.SetJSONBody(map[string]any{"role": "role"}))
+			// The concrete method is deprecated. Production calls RawRequest
+			// through the Client interface so the login body keeps num_uses.
+			resp, err := client.RawRequest(request) //nolint:staticcheck
 			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
 			assert.Equal(t, tt.wantPath, gotPath)
 			// Vault routes a PUT or POST to the login handler, a GET is a read.
 			assert.Equal(t, http.MethodPut, gotMethod)

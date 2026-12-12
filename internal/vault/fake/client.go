@@ -18,6 +18,7 @@ package fake
 
 import (
 	"errors"
+	"net/url"
 	"testing"
 
 	vault "github.com/hashicorp/vault/api"
@@ -26,7 +27,6 @@ import (
 type FakeClient struct {
 	NewRequestS  *vault.Request
 	RawRequestFn func(r *vault.Request) (*vault.Response, error)
-	WriteFn      func(path string, data map[string]any) (*vault.Secret, error)
 	GotToken     string
 	T            *testing.T
 }
@@ -64,6 +64,11 @@ func (c *FakeClient) WithRawRequestFn(fn func(t *testing.T, r *vault.Request) (*
 }
 
 func (c *FakeClient) NewRequest(method, requestPath string) *vault.Request {
+	if c.NewRequestS == nil {
+		c.NewRequestS = &vault.Request{}
+	}
+	c.NewRequestS.Method = method
+	c.NewRequestS.URL = &url.URL{Path: requestPath}
 	return c.NewRequestS
 }
 
@@ -72,12 +77,8 @@ func (c *FakeClient) SetToken(v string) {
 }
 
 func (c *FakeClient) RawRequest(r *vault.Request) (*vault.Response, error) {
-	return c.RawRequestFn(r)
-}
-
-func (c *FakeClient) Write(path string, data map[string]any) (*vault.Secret, error) {
-	if c.WriteFn != nil {
-		return c.WriteFn(path, data)
+	if c.RawRequestFn == nil {
+		return nil, errors.New("unexpected RawRequest call")
 	}
-	return nil, errors.New("unexpected Write call")
+	return c.RawRequestFn(r)
 }
