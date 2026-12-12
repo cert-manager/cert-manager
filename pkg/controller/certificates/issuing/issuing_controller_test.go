@@ -2255,3 +2255,42 @@ func mustSerializeApplyStatus(t *testing.T, crt *cmapi.Certificate, status cmapi
 	require.NoError(t, err)
 	return data
 }
+
+// With the ServerSideApply feature gate enabled, the controller moves the
+// status managed fields that its field manager wrote with client-side apply
+// (operation: Update) to server-side apply (operation: Apply), and does
+// nothing else in that sync.
+func TestIssuingController_UpgradesManagedFields(t *testing.T) {
+	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, feature.ServerSideApply, true)
+
+	crt := gen.Certificate("test",
+		gen.SetCertificateNamespace("testns"),
+		gen.SetCertificateSecretName("test-secret"),
+	)
+	crt.ResourceVersion = "1"
+	crt.ManagedFields = testpkg.CSAStatusManagedFields(testpkg.FieldManager)
+
+	builder := &testpkg.Builder{
+		T:                  t,
+		CertManagerObjects: []runtime.Object{crt},
+		ExpectedActions: []testpkg.Action{
+			testpkg.NewManagedFieldsUpgradePatch(cmapi.SchemeGroupVersion.WithResource("certificates"), crt.Namespace, crt.Name, testpkg.FieldManager),
+		},
+	}
+	builder.InitWithRESTConfig()
+	defer builder.Stop()
+
+	w := controllerWrapper{}
+	_, _, err := w.Register(builder.Context)
+	require.NoError(t, err)
+	w.controller.secretsUpdateData = func(context.Context, *cmapi.Certificate, internal.SecretData) error {
+		t.Error("the Secret should not be updated in the sync that upgrades the managed fields of the Certificate")
+		return nil
+	}
+
+	builder.Start()
+
+	err = w.controller.ProcessItem(t.Context(), types.NamespacedName{Namespace: crt.Namespace, Name: crt.Name})
+	require.NoError(t, err)
+	builder.CheckAndFinish(err)
+}
