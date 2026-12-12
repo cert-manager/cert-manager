@@ -796,7 +796,7 @@
     },
     "helm-values.externalIssuers.vault": {
       "default": false,
-      "description": "Install the external vault-issuer (https://github.com/cert-manager/vault-issuer) and disable the in-tree Vault issuer controllers.",
+      "description": "Install the external vault-issuer (https://github.com/cert-manager/vault-issuer) and disable the in-tree Vault issuer controllers.\n\nThis option is experimental. vault-issuer is not yet ready for production use, and this option may change or be removed in a future release.",
       "type": "boolean"
     },
     "helm-values.extraArgs": {
