@@ -2066,6 +2066,25 @@ This startupapicheck is a Helm post-install hook that waits for the webhook endp
 > ```
 
 Enables the startup api check.
+#### **startupapicheck.networkPolicy.enabled** ~ `bool`
+> Default value:
+> ```yaml
+> false
+> ```
+
+Create a network policy for the startupapicheck Job.
+#### **startupapicheck.networkPolicy.egress** ~ `array`
+> Default value:
+> ```yaml
+> - ports:
+>     - port: 443
+>       protocol: TCP
+>     - port: 6443
+>       protocol: TCP
+> ```
+
+Egress rule for the startupapicheck network policy. By default, it allows outbound TCP traffic to any destination on ports 443 and 6443, which are common Kubernetes API server ports. Add a `to` field to restrict the destination. Many network plugins, such as Calico and OVN-Kubernetes, apply the policy after Service DNAT, so they see the port of the API server endpoints, not the port of the `kubernetes` Service. If your API server endpoints listen on a different port (for example, 8443 on minikube), you must add that port. The startupapicheck uses the in-cluster API server address, so it does not need DNS. If you point it at a hostname (for example via `extraArgs` or a proxy in `extraEnv`), add egress rules for DNS and that destination.
+
 #### **startupapicheck.securityContext** ~ `object`
 > Default value:
 > ```yaml
