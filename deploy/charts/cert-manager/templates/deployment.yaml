@@ -81,7 +81,7 @@ spec:
         {{- end }}
       {{- end }}
       containers:
-        - name: {{ include "cert-manager.name" . }}-controller
+        - name: {{ include "cert-manager.containerName" (dict "context" . "suffix" "controller") }}
           image: "{{ template "cert-manager.image" (tuple .Values.image .Values.imageRegistry .Values.imageNamespace (printf ":%s" .Chart.AppVersion)) }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args:

@@ -13,6 +13,21 @@ tests:
           path: spec.template.spec.containers[0].name
           value: my-cert-manager-controller
 
+  - it: should shorten a long nameOverride to keep the container name within 63 characters
+    set:
+      nameOverride: platform-security-certificate-management-production-eu
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: platform-security-certificate-management-production-controller
+
+  - it: should fail when nameOverride cannot be used in a container name
+    set:
+      nameOverride: cert-manager.platform
+    asserts:
+      - failedTemplate:
+          errorPattern: 'nameOverride \(or the chart alias\) "cert-manager.platform" cannot be used in container names'
+
   - it: should set replicaCount
     set:
       replicaCount: 3

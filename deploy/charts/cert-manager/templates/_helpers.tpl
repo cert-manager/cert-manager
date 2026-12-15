@@ -7,6 +7,21 @@ Expand the name of the chart.
 {{- end -}}
 
 {{/*
+Create a container name from "cert-manager.name" and a component suffix.
+Container names are DNS labels, so the name must be valid and is shortened to
+leave room for the suffix within 63 characters.
+Usage: {{ include "cert-manager.containerName" (dict "context" . "suffix" "controller") }}
+*/}}
+{{- define "cert-manager.containerName" -}}
+{{- $name := include "cert-manager.name" .context -}}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $name) -}}
+{{- fail (printf "nameOverride (or the chart alias) %q cannot be used in container names: use only lower-case letters, digits and '-', starting and ending with a letter or digit" $name) -}}
+{{- end -}}
+{{- $trimmedName := $name | trunc (int (sub 62 (len .suffix))) | trimSuffix "-" -}}
+{{- printf "%s-%s" $trimmedName .suffix -}}
+{{- end -}}
+
+{{/*
 Create a default fully qualified app name.
 We truncate at 63 chars because some Kubernetes name fields are limited to this (by the DNS naming spec).
 */}}
