@@ -493,6 +493,7 @@ func TestReachabilityCustomDnsServersFailover(t *testing.T) {
 			first: func(w dns.ResponseWriter, r *dns.Msg) {
 				m := new(dns.Msg)
 				m.SetReply(r)
+				m.SetEdns0(1232, false)
 				_ = w.WriteMsg(m)
 			},
 		},
@@ -568,7 +569,7 @@ func TestReachabilityCustomDnsServersAAAAFailure(t *testing.T) {
 
 	answer := answerHost("127.0.0.1")
 	server := startDNSServer(t, func(w dns.ResponseWriter, r *dns.Msg) {
-		if len(r.Question) == 1 && r.Question[0].Qtype == dns.TypeAAAA {
+		if r.Question[0].Qtype == dns.TypeAAAA {
 			replyRcode(dns.RcodeServerFailure)(w, r)
 			return
 		}
@@ -577,6 +578,29 @@ func TestReachabilityCustomDnsServersAAAAFailure(t *testing.T) {
 
 	if err := testReachability(t.Context(), u, challengeKey, []string{server}, "cert-manager-test"); err != nil {
 		t.Errorf("expected the self check to succeed with the A address, but got: %v", err)
+	}
+}
+
+// TestResolveWithServersIPv6Only ensures that the AAAA address is found when
+// the empty A reply has neither the AA nor the RA flag.
+func TestResolveWithServersIPv6Only(t *testing.T) {
+	answer := answerHost("::1")
+	server := startDNSServer(t, func(w dns.ResponseWriter, r *dns.Msg) {
+		if r.Question[0].Qtype == dns.TypeA {
+			m := new(dns.Msg)
+			m.SetReply(r)
+			_ = w.WriteMsg(m)
+			return
+		}
+		answer(w, r)
+	}, false)
+
+	ips, err := resolveWithServers(t.Context(), challengeHost, []string{server})
+	if err != nil {
+		t.Fatalf("expected the AAAA address, but got: %v", err)
+	}
+	if want := []string{"::1"}; !slices.Equal(ips, want) {
+		t.Errorf("expected %v, but got %v", want, ips)
 	}
 }
 

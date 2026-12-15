@@ -417,14 +417,23 @@ func resolveWithServers(ctx context.Context, host string, dnsServers []string) (
 	return nil, fmt.Errorf("no configured DNS server answered for %q: %w", host, errors.Join(errs...))
 }
 
+var errNoRecursion = errors.New("server does not recurse and is not authoritative")
+
 // lookupHostOnServer asks a single server for the A and then the AAAA records
 // of host. It returns no addresses and a nil error when the server answered but
 // the name has none. Recursion is requested, so a resolver that follows a CNAME
 // returns the address in the same answer section.
 func lookupHostOnServer(ctx context.Context, host, server string) ([]string, error) {
 	var ips []string
+	var noRecursion error
 	for _, qtype := range []uint16{dns.TypeA, dns.TypeAAAA} {
 		response, err := exchangeWithServer(ctx, host, qtype, server)
+		if errors.Is(err, errNoRecursion) {
+			// Some servers reply like this only for the record type that the
+			// name does not have, so the other type is still asked for.
+			noRecursion = err
+			continue
+		}
 		if err != nil {
 			// A server that fails the AAAA query has still answered for A.
 			if len(ips) > 0 {
@@ -443,6 +452,9 @@ func lookupHostOnServer(ctx context.Context, host, server string) ([]string, err
 				ips = append(ips, t.AAAA.String())
 			}
 		}
+	}
+	if len(ips) == 0 && noRecursion != nil {
+		return nil, noRecursion
 	}
 	return ips, nil
 }
@@ -471,7 +483,7 @@ func exchangeWithServer(ctx context.Context, host string, qtype uint16, server s
 		return nil, fmt.Errorf("server replied %s", dns.RcodeToString[response.Rcode])
 	}
 	if response.Rcode == dns.RcodeSuccess && len(response.Answer) == 0 && !response.Authoritative && !response.RecursionAvailable {
-		return nil, errors.New("server does not recurse and is not authoritative")
+		return nil, errNoRecursion
 	}
 	return response, nil
 }
