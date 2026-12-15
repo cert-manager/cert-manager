@@ -87,6 +87,19 @@
       },
     },
     {
+      // kube-openapi must match the version that the k8s.io/* modules
+      // require. A newer digest can fail to compile with them. `go mod tidy`
+      // raises the version when the k8s.io/* modules are updated.
+      description: 'Do not update k8s.io/kube-openapi on its own',
+      matchDatasources: [
+        'go',
+      ],
+      matchPackageNames: [
+        'k8s.io/kube-openapi',
+      ],
+      enabled: false,
+    },
+    {
       description: 'Ignore updates in general on release branches',
       matchBaseBranches: [
         '/^release-.*/',
