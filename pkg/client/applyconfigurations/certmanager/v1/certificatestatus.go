@@ -28,7 +28,7 @@ import (
 // CertificateStatus defines the observed state of Certificate
 type CertificateStatusApplyConfiguration struct {
 	// List of status conditions to indicate the status of certificates.
-	// Known condition types are `Ready` and `Issuing`.
+	// Known condition types are `Ready`, `Issuing`, and `IssuanceFailed`.
 	Conditions []CertificateConditionApplyConfiguration `json:"conditions,omitempty"`
 	// LastFailureTime is set only if the latest issuance for this
 	// Certificate failed and contains the time of the failure. If an

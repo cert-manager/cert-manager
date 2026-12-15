@@ -2837,7 +2837,7 @@ func schema_pkg_apis_certmanager_v1_CertificateCondition(ref common.ReferenceCal
 				Properties: map[string]spec.Schema{
 					"type": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Type of the condition, known values are (`Ready`, `Issuing`).",
+							Description: "Type of the condition, known values are (`Ready`, `Issuing`, `IssuanceFailed`).",
 							Default:     "",
 							Type:        []string{"string"},
 							Format:      "",
@@ -3724,7 +3724,7 @@ func schema_pkg_apis_certmanager_v1_CertificateStatus(ref common.ReferenceCallba
 							},
 						},
 						SchemaProps: spec.SchemaProps{
-							Description: "List of status conditions to indicate the status of certificates. Known condition types are `Ready` and `Issuing`.",
+							Description: "List of status conditions to indicate the status of certificates. Known condition types are `Ready`, `Issuing`, and `IssuanceFailed`.",
 							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
