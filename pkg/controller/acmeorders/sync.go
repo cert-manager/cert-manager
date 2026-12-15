@@ -217,6 +217,27 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 		return err
 	}
 
+	// A final Challenge can leave its Order pending on the server. Poll
+	// until the server reports a new state or its order expires.
+	if acmeOrder.Status == acmeapi.StatusPending {
+		delay := RequeuePeriod
+		if !acmeOrder.Expires.IsZero() {
+			remaining := acmeOrder.Expires.Sub(c.clock.Now())
+			if remaining <= 0 {
+				c.setOrderState(&o.Status, string(cmacme.Errored))
+				o.Status.Reason = fmt.Sprintf("ACME server kept the order pending until it expired at %s", acmeOrder.Expires.Format(time.RFC3339))
+				return nil
+			}
+			delay = min(delay, remaining)
+		}
+		if !anyChallengesFailed(challenges) || !acmeOrder.Expires.IsZero() {
+			c.scheduledWorkQueue.Add(types.NamespacedName{
+				Name:      o.Name,
+				Namespace: o.Namespace,
+			}, delay)
+		}
+	}
+
 	switch {
 	case anyChallengesFailed(challenges):
 		// TODO (@munnerz): instead of waiting for the ACME server to
@@ -252,12 +273,6 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 		// This is probably not needed as at this point the Order's status
 		// should already be Pending, but set it anyway to be explicit.
 		c.setOrderState(&o.Status, string(cmacme.Pending))
-
-		// Re-queue the Order to be processed again after 5 seconds.
-		c.scheduledWorkQueue.Add(types.NamespacedName{
-			Name:      o.Name,
-			Namespace: o.Namespace,
-		}, RequeuePeriod)
 
 		return nil
 
