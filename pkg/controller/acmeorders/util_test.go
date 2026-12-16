@@ -800,6 +800,18 @@ func Test_failedChallengesReason(t *testing.T) {
 			},
 			want: `DNS-01 challenge for "example.com" is invalid: ` + dns + `; DNS-01 challenge for "*.example.com" is invalid: ` + unauthorized,
 		},
+		"one challenge reason names an unreachable problem and another problem": {
+			challenges: []*cmacme.Challenge{challenge(false, cmacme.Invalid, dns+"; "+unauthorized)},
+			want:       `DNS-01 challenge for "example.com" is invalid: ` + dns + "; " + unauthorized,
+		},
+		"one challenge reason names an unreachable problem with another problem as a subproblem": {
+			challenges: []*cmacme.Challenge{challenge(false, cmacme.Invalid, dns+"; subproblems:\n\turn:ietf:params:acme:error:caa: [dns: example.com] CAA record forbids issuance")},
+			want:       `DNS-01 challenge for "example.com" is invalid: ` + dns + "; subproblems:\n\turn:ietf:params:acme:error:caa: [dns: example.com] CAA record forbids issuance",
+		},
+		"a challenge reason without a problem type is not unreachable": {
+			challenges: []*cmacme.Challenge{challenge(false, cmacme.Expired, "")},
+			want:       `DNS-01 challenge for "example.com" is expired`,
+		},
 		"only the first three failed challenges are described, but all of them are checked": {
 			challenges: []*cmacme.Challenge{
 				challenge(false, cmacme.Invalid, dns),

@@ -19,6 +19,8 @@ package acmeorders
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -291,24 +293,28 @@ func anyChallengesFailed(chs []*cmacme.Challenge) bool {
 const maxFailedChallengesInReason = 3
 
 // unreachableACMEProblemTypes are the RFC 8555 section 6.7 error types which
-// say the ACME server could not reach the challenge. Each is the end of the
-// problem type URN followed by the colon that separates it from the detail,
-// so that both the RFC URN prefix and the pre-RFC "urn:acme:error:" prefix
-// still used by some servers match.
-var unreachableACMEProblemTypes = []string{
-	"acme:error:dns:",
-	"acme:error:connection:",
-}
+// say the ACME server could not reach the challenge.
+var unreachableACMEProblemTypes = []string{"dns", "connection"}
 
-// isUnreachableChallengeReason reports whether a Challenge reason quotes one
-// of unreachableACMEProblemTypes.
+// acmeProblemTypeRegexp finds the ACME problem types in a Challenge reason.
+// It matches the end of the problem type URN and the colon that separates
+// it from the detail, so that it finds both the RFC "urn:ietf:params:acme:error:"
+// prefix and the pre-RFC "urn:acme:error:" prefix still used by some servers.
+var acmeProblemTypeRegexp = regexp.MustCompile(`acme:error:([A-Za-z]+):`)
+
+// isUnreachableChallengeReason reports whether a Challenge reason names at
+// least one ACME problem type, and every type it names is one of
+// unreachableACMEProblemTypes. A reason can name several types, because an
+// authorization error lists the error of every challenge in the
+// authorization, and each error can have subproblems.
 func isUnreachableChallengeReason(reason string) bool {
-	for _, problemType := range unreachableACMEProblemTypes {
-		if strings.Contains(reason, problemType) {
-			return true
+	problemTypes := acmeProblemTypeRegexp.FindAllStringSubmatch(reason, -1)
+	for _, problemType := range problemTypes {
+		if !slices.Contains(unreachableACMEProblemTypes, problemType[1]) {
+			return false
 		}
 	}
-	return false
+	return len(problemTypes) > 0
 }
 
 // failedChallengesReason describes the Challenges in a failure state,
