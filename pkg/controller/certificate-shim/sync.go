@@ -369,7 +369,7 @@ func buildCertificates(
 	case *gwapi.Gateway:
 		handleGatewayAPIListeners(ingLike.Spec.Listeners, ingLike, rec, tlsHosts, defaults)
 	default:
-		return nil, nil, fmt.Errorf("buildCertificates: expected ingress or gateway or xlistenerset, got %T", ingLike)
+		return nil, nil, fmt.Errorf("buildCertificates: expected Ingress, Gateway or ListenerSet, got %T", ingLike)
 	}
 
 	for secretRef, hosts := range tlsHosts {
