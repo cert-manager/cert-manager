@@ -123,6 +123,8 @@ func TestAcme_Setup(t *testing.T) {
 		someEmail    = "test@test.com"
 		someEmailURL = fmt.Sprintf("mailto:%s", someEmail)
 
+		someAccountURI = "https://acme-v02.api.letsencrypt.org/acme/acct/1"
+
 		// to be used where we don't care what value is passed
 		someString = "test"
 
@@ -175,6 +177,8 @@ func TestAcme_Setup(t *testing.T) {
 		expectedRegisteredAcc *acmeapi.Account
 		// expected issuer conditions after Setup has been called.
 		expectedConditions []cmapi.IssuerCondition
+		// expected status.acme.uri after Setup has been called.
+		expectedAccountURI string
 		expectedEvents     []string
 		wantsErr           bool
 	}{
@@ -277,6 +281,7 @@ func TestAcme_Setup(t *testing.T) {
 				gen.SetIssuerACMEAccountURL(invalidURL)),
 			kfsKey:                     rsaPrivKey,
 			removeClientShouldBeCalled: true,
+			expectedAccountURI:         invalidURL,
 			expectedConditions: []cmapi.IssuerCondition{
 				*gen.IssuerConditionFrom(readyFalseCondition,
 					gen.SetIssuerConditionReason(errorInvalidURL),
@@ -295,6 +300,7 @@ func TestAcme_Setup(t *testing.T) {
 				gen.AddIssuerCondition(
 					*gen.IssuerConditionFrom(readyTrueCondition,
 						gen.SetIssuerConditionStatus(cmmeta.ConditionTrue)))),
+			expectedAccountURI: acmev2Prod,
 			expectedConditions: []cmapi.IssuerCondition{
 				*gen.IssuerConditionFrom(readyTrueCondition,
 					gen.SetIssuerConditionStatus(cmmeta.ConditionTrue),
@@ -475,7 +481,9 @@ func TestAcme_Setup(t *testing.T) {
 				Key: []byte(eabKey),
 			},
 				Contact: []string{"some@test.com"},
+				URI:     someAccountURI,
 			},
+			expectedAccountURI: someAccountURI,
 			expectedRegisteredAcc: &acmeapi.Account{ExternalAccountBinding: &acmeapi.ExternalAccountBinding{
 				KID: someString,
 				Key: []byte(eabKey),
@@ -667,7 +675,12 @@ func TestAcme_Setup(t *testing.T) {
 					return test.getRegAcc, test.getRegErr
 				},
 				FakeUpdateReg: func(ctx context.Context, a *acmeapi.Account) (*acmeapi.Account, error) {
-					return a, test.updateRegError
+					// The ACME client reads the account URI from the Location
+					// header, which the response to an account update does
+					// not have (RFC 8555 section 7.3.2).
+					updated := *a
+					updated.URI = ""
+					return &updated, test.updateRegError
 				},
 			}
 
@@ -725,6 +738,10 @@ func TestAcme_Setup(t *testing.T) {
 			diffErr := testutil.Diff(test.expectedConditions, gotConditions)
 			if diffErr != nil {
 				t.Errorf("Issuer conditions differ: %v", diffErr)
+			}
+
+			if gotURI := test.issuer.GetStatus().ACMEStatus().URI; gotURI != test.expectedAccountURI {
+				t.Errorf("Expected status.acme.uri %q, got %q", test.expectedAccountURI, gotURI)
 			}
 
 			// Verify that the expected events were recorded.
