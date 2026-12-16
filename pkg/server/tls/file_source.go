@@ -48,8 +48,8 @@ type FileCertificateSource struct {
 	// If not specified, a default of 10s will be used.
 	UpdateInterval time.Duration
 
-	// MaxFailures is the maximum number of times a failure to read data from
-	// disk should be allowed before treating it as fatal.
+	// MaxFailures is the maximum number of consecutive failures to read data
+	// from disk that should be allowed before treating it as fatal.
 	// If not specified, a default of 12 will be used.
 	MaxFailures int
 
@@ -100,6 +100,7 @@ func (f *FileCertificateSource) Start(ctx context.Context) error {
 				}
 				continue
 			}
+			failures = 0
 			f.log.V(logf.DebugLevel).Info("refreshed certificate from data on disk")
 		}
 	}
