@@ -249,7 +249,7 @@ E2E_SETUP_OPTION_BESTPRACTICE ?=
 ## https://github.com/cert-manager/website/blob/release-next/public/docs/installation/best-practice/values.best-practice.yaml
 ##
 ## @category Development
-E2E_SETUP_OPTION_BESTPRACTICE_HELM_VALUES_URL ?= https://raw.githubusercontent.com/cert-manager/website/8336efc6466349e51d28dbb9f8c1c7bd2b654c33/public/docs/installation/best-practice/values.best-practice.yaml
+E2E_SETUP_OPTION_BESTPRACTICE_HELM_VALUES_URL ?= https://raw.githubusercontent.com/cert-manager/website/f32c1294b5d42d60d3e85ccbd92d0c3790593b84/public/docs/installation/best-practice/values.best-practice.yaml
 E2E_SETUP_OPTION_BESTPRACTICE_HELM_VALUES_URL_SUM := $(shell sha256sum <<<$(E2E_SETUP_OPTION_BESTPRACTICE_HELM_VALUES_URL) | cut -d ' ' -f 1)
 
 ## A local Helm values file containing best-practice configuration values.
