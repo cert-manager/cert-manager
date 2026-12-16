@@ -28,6 +28,20 @@ tests:
       - failedTemplate:
           errorPattern: 'nameOverride \(or the chart alias\) "cert-manager.platform" cannot be used in container names'
 
+  - it: should fail when nameOverride contains an upper-case letter
+    set:
+      nameOverride: CertManager
+    asserts:
+      - failedTemplate:
+          errorPattern: 'nameOverride \(or the chart alias\) "CertManager" cannot be used in container names'
+
+  - it: should fail when nameOverride contains an underscore
+    set:
+      nameOverride: cert_manager
+    asserts:
+      - failedTemplate:
+          errorPattern: 'nameOverride \(or the chart alias\) "cert_manager" cannot be used in container names'
+
   - it: should set replicaCount
     set:
       replicaCount: 3
