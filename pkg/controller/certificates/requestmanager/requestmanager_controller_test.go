@@ -17,6 +17,7 @@ limitations under the License.
 package requestmanager
 
 import (
+	"crypto/x509"
 	"fmt"
 	"reflect"
 	"strings"
@@ -821,5 +822,74 @@ func TestProcessItem(t *testing.T) {
 				builder.T.Error(err)
 			}
 		})
+	}
+}
+
+// TestCreateNewCertificateRequestSignatureAlgorithmFollowsKey asserts that the
+// CSR is signed with the hash paired with the signing key's own curve, and not
+// with the hash paired with the default for spec.privateKey.size.
+//
+// A key on the default curve of a later version of cert-manager matches a spec
+// which leaves size unset, so it can reach this point after a rollback.
+func TestCreateNewCertificateRequestSignatureAlgorithmFollowsKey(t *testing.T) {
+	pk, err := pki.GenerateECPrivateKey(pki.ECCurve384)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// spec.privateKey.size and spec.signatureAlgorithm are both left unset, so
+	// that the choice is left to the implicit default.
+	crt := gen.Certificate("test",
+		gen.SetCertificateNamespace("testns"),
+		gen.SetCertificateUID("test"),
+		gen.SetCertificateCommonName("test-signature-algorithm"),
+		gen.SetCertificateKeyAlgorithm(cmapi.ECDSAKeyAlgorithm),
+	)
+
+	builder := &testpkg.Builder{
+		T: t,
+		ExpectedEvents: []string{
+			`Normal Requested Created new CertificateRequest resource "test-1"`,
+		},
+	}
+	builder.Init()
+
+	w := &controllerWrapper{}
+	if _, _, err := w.Register(builder.Context); err != nil {
+		t.Fatal(err)
+	}
+	builder.Start()
+	defer builder.Stop()
+
+	if err := w.controller.createNewCertificateRequest(t.Context(), crt, pk, 1, "exists"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := builder.AllEventsCalled(); err != nil {
+		t.Error(err)
+	}
+
+	var created *cmapi.CertificateRequest
+	for _, action := range builder.FakeCMClient().Actions() {
+		createAction, ok := action.(coretesting.CreateAction)
+		if !ok || action.GetResource().Resource != "certificaterequests" {
+			continue
+		}
+		created, ok = createAction.GetObject().(*cmapi.CertificateRequest)
+		if !ok {
+			t.Fatalf("unexpected object in create action: %T", createAction.GetObject())
+		}
+	}
+	if created == nil {
+		t.Fatal("no CertificateRequest was created")
+	}
+
+	csr, err := pki.DecodeX509CertificateRequestBytes(created.Spec.Request)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := csr.SignatureAlgorithm, x509.ECDSAWithSHA384; got != want {
+		t.Errorf("unexpected signature algorithm on the CSR: got=%v, want=%v", got, want)
 	}
 }

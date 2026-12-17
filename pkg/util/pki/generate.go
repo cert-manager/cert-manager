@@ -45,7 +45,25 @@ const (
 	ECCurve384 = 384
 	// ECCurve521 represents a secp521r1 / NIST P-521 ECDSA key.
 	ECCurve521 = 521
+
+	// DefaultECDSAKeySize is the curve used for ECDSA keys when
+	// spec.privateKey.size is not set. Key generation, key matching and CSR
+	// signature algorithm selection all read it.
+	DefaultECDSAKeySize = ECCurve256
 )
+
+// laterDefaultECDSAKeySizes lists the values of DefaultECDSAKeySize in later
+// versions of cert-manager.
+//
+// A Certificate that leaves spec.privateKey.size unset does not record which
+// default its stored key was generated under. A key on one of these curves is
+// therefore treated as matching such a spec, so that rolling back from a later
+// version of cert-manager does not by itself re-key Certificates
+// (rotationPolicy Always) or block their renewal (rotationPolicy Never). New
+// keys are always generated with DefaultECDSAKeySize.
+//
+// Pin spec.privateKey.size to opt out of the default.
+var laterDefaultECDSAKeySizes = []int{ECCurve384}
 
 // GeneratePrivateKeyForCertificate will generate a private key suitable for
 // the provided cert-manager Certificate resource, taking into account the
@@ -66,7 +84,7 @@ func GeneratePrivateKeyForCertificate(crt *v1.Certificate) (crypto.Signer, error
 
 		return GenerateRSAPrivateKey(keySize)
 	case v1.ECDSAKeyAlgorithm:
-		keySize := ECCurve256
+		keySize := DefaultECDSAKeySize
 
 		if crt.Spec.PrivateKey.Size > 0 {
 			keySize = crt.Spec.PrivateKey.Size
