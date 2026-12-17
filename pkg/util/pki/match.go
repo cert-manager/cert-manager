@@ -27,6 +27,7 @@ import (
 	"encoding/asn1"
 	"fmt"
 	"net"
+	"slices"
 
 	"k8s.io/apimachinery/pkg/util/sets"
 
@@ -41,6 +42,10 @@ import (
 // supported.
 // The function panics if the CertificateSpec contains an unknown key algorithm,
 // since this should have been caught by the CertificateSpec validation already.
+//
+// Where spec.privateKey.size is unset, the key is matched against the implicit
+// default for its algorithm. For ECDSA, keys on a curve that is the default in
+// a later version of cert-manager also match; see laterDefaultECDSAKeySizes.
 func PrivateKeyMatchesSpec(pk crypto.PrivateKey, spec cmapi.CertificateSpec) []string {
 	spec = *spec.DeepCopy()
 	if spec.PrivateKey == nil {
@@ -91,12 +96,22 @@ func ecdsaPrivateKeyMatchesSpec(pk crypto.PrivateKey, spec cmapi.CertificateSpec
 	//  defaulting performed within the Kubernetes apiserver here.
 	//  This requires careful handling in order to not interrupt users upgrading
 	//  from older versions.
-	// The default EC curve type is EC256
-	expectedKeySize := ECCurve256
+	keySize := ecdsaPk.Curve.Params().BitSize
+
+	// A pinned size is matched exactly.
 	if spec.PrivateKey.Size > 0 {
-		expectedKeySize = spec.PrivateKey.Size
+		if spec.PrivateKey.Size != keySize {
+			violations = append(violations, "spec.privateKey.size")
+		}
+		return violations
 	}
-	if expectedKeySize != ecdsaPk.Curve.Params().BitSize {
+
+	// Otherwise the implicit default applies. Keys on the default curve of a
+	// later version of cert-manager are accepted too, so that a rollback from
+	// that version does not by itself re-key every ECDSA Certificate in the
+	// cluster. See laterDefaultECDSAKeySizes.
+	if keySize != DefaultECDSAKeySize &&
+		!slices.Contains(laterDefaultECDSAKeySizes, keySize) {
 		violations = append(violations, "spec.privateKey.size")
 	}
 	return violations

@@ -483,6 +483,53 @@ O7WnDn8nuLFdW+NzzbIrTw==
 	}
 }
 
+// TestLaterDefaultECDSAIsSelfConsistent asserts that a key generated under the
+// default of a later version of cert-manager is accepted for a spec which
+// leaves the size unset, and that the signature algorithm chosen for it
+// follows its own curve and not the default curve.
+//
+// This is the combination reached after a rollback from that later version,
+// when the stored key is reused.
+func TestLaterDefaultECDSAIsSelfConsistent(t *testing.T) {
+	crt := buildCertificateWithKeyParams(v1.ECDSAKeyAlgorithm, 0)
+
+	for _, keySize := range laterDefaultECDSAKeySizes {
+		t.Run(fmt.Sprintf("P-%d", keySize), func(t *testing.T) {
+			key, err := GenerateECPrivateKey(keySize)
+			if err != nil {
+				t.Fatalf("unexpected error generating key: %v", err)
+			}
+
+			if violations := PrivateKeyMatchesSpec(key, crt.Spec); len(violations) > 0 {
+				t.Errorf("expected a key on a later default curve to match a spec which leaves the size unset, but got violations: %v", violations)
+			}
+
+			// Without the key, only the spec is available, so the default is
+			// assumed.
+			_, specSigAlgo, err := SignatureAlgorithm(crt)
+			if err != nil {
+				t.Fatalf("unexpected error determining signature algorithm: %v", err)
+			}
+			if specSigAlgo != x509.ECDSAWithSHA256 {
+				t.Errorf("expected the spec alone to give %s, but got %s", x509.ECDSAWithSHA256, specSigAlgo)
+			}
+
+			// With the key, its own curve wins.
+			_, keySigAlgo, err := SignatureAlgorithmForKey(crt, key.Public())
+			if err != nil {
+				t.Fatalf("unexpected error determining signature algorithm: %v", err)
+			}
+			wantSigAlgo, err := signatureAlgorithmFromPublicKey(x509.ECDSA, key.Curve)
+			if err != nil {
+				t.Fatalf("unexpected error determining expected signature algorithm: %v", err)
+			}
+			if keySigAlgo != wantSigAlgo {
+				t.Errorf("expected the key's own curve to give %s, but got %s", wantSigAlgo, keySigAlgo)
+			}
+		})
+	}
+}
+
 func TestPublicKeysEqualECDSA(t *testing.T) {
 	key1, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
