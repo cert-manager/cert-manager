@@ -516,11 +516,17 @@ func ensureEmailUpToDate(ctx context.Context, cl client.Interface, acc *acmeapi.
 		}
 		acc.Contact = emailurl
 
+		// The ACME client reads the account URI from the Location header,
+		// which the response to an account update does not have (RFC 8555
+		// section 7.3.2). Keep the URI that we already know.
+		accountURI := acc.URI
+
 		var err error
 		acc, err = cl.UpdateReg(ctx, acc)
 		if err != nil {
 			return nil, "", err
 		}
+		acc.URI = accountURI
 
 		// update the registeredEmail var so it is updated properly in the status below
 		registeredEmail = specEmail
