@@ -417,23 +417,14 @@ func resolveWithServers(ctx context.Context, host string, dnsServers []string) (
 	return nil, fmt.Errorf("no configured DNS server answered for %q: %w", host, errors.Join(errs...))
 }
 
-var errNoRecursion = errors.New("server does not recurse and is not authoritative")
-
 // lookupHostOnServer asks a single server for the A and then the AAAA records
 // of host. It returns no addresses and a nil error when the server answered but
 // the name has none. Recursion is requested, so a resolver that follows a CNAME
 // returns the address in the same answer section.
 func lookupHostOnServer(ctx context.Context, host, server string) ([]string, error) {
 	var ips []string
-	var noRecursion error
 	for _, qtype := range []uint16{dns.TypeA, dns.TypeAAAA} {
 		response, err := exchangeWithServer(ctx, host, qtype, server)
-		if errors.Is(err, errNoRecursion) {
-			// Some servers reply like this only for the record type that the
-			// name does not have, so the other type is still asked for.
-			noRecursion = err
-			continue
-		}
 		if err != nil {
 			// A server that fails the AAAA query has still answered for A.
 			if len(ips) > 0 {
@@ -453,17 +444,13 @@ func lookupHostOnServer(ctx context.Context, host, server string) ([]string, err
 			}
 		}
 	}
-	if len(ips) == 0 && noRecursion != nil {
-		return nil, noRecursion
-	}
 	return ips, nil
 }
 
 // exchangeWithServer sends one query to server. Only a success or NXDOMAIN reply
-// counts as an answer; any other response code, or an empty success from a
-// server that neither recurses nor is authoritative, is returned as an error so
-// that the caller moves on to the next server. A truncated UDP reply is retried
-// over TCP.
+// counts as an answer; any other response code is returned as an error so that
+// the caller moves on to the next server. A truncated UDP reply is retried over
+// TCP.
 func exchangeWithServer(ctx context.Context, host string, qtype uint16, server string) (*dns.Msg, error) {
 	msg := new(dns.Msg)
 	msg.SetQuestion(dns.Fqdn(host), qtype)
@@ -481,9 +468,6 @@ func exchangeWithServer(ctx context.Context, host string, qtype uint16, server s
 	}
 	if response.Rcode != dns.RcodeSuccess && response.Rcode != dns.RcodeNameError {
 		return nil, fmt.Errorf("server replied %s", dns.RcodeToString[response.Rcode])
-	}
-	if response.Rcode == dns.RcodeSuccess && len(response.Answer) == 0 && !response.Authoritative && !response.RecursionAvailable {
-		return nil, errNoRecursion
 	}
 	return response, nil
 }

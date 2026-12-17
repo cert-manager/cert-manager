@@ -411,12 +411,11 @@ func runDNSServer(t *testing.T, server *dns.Server) {
 }
 
 // answerHost replies to A and AAAA queries for challengeHost with the matching
-// ips, as a recursive resolver would.
+// ips.
 func answerHost(ips ...string) dns.HandlerFunc {
 	return func(w dns.ResponseWriter, r *dns.Msg) {
 		m := new(dns.Msg)
 		m.SetReply(r)
-		m.RecursionAvailable = true
 		for _, q := range r.Question {
 			if q.Name != dns.Fqdn(challengeHost) {
 				continue
@@ -487,15 +486,6 @@ func TestReachabilityCustomDnsServersFailover(t *testing.T) {
 		{
 			name:  "first server replies REFUSED",
 			first: replyRcode(dns.RcodeRefused),
-		},
-		{
-			name: "first server does not recurse",
-			first: func(w dns.ResponseWriter, r *dns.Msg) {
-				m := new(dns.Msg)
-				m.SetReply(r)
-				m.SetEdns0(1232, false)
-				_ = w.WriteMsg(m)
-			},
 		},
 		{
 			// NXDOMAIN is an answer, so the next server is not asked.
@@ -578,29 +568,6 @@ func TestReachabilityCustomDnsServersAAAAFailure(t *testing.T) {
 
 	if err := testReachability(t.Context(), u, challengeKey, []string{server}, "cert-manager-test"); err != nil {
 		t.Errorf("expected the self check to succeed with the A address, but got: %v", err)
-	}
-}
-
-// TestResolveWithServersIPv6Only ensures that the AAAA address is found when
-// the empty A reply has neither the AA nor the RA flag.
-func TestResolveWithServersIPv6Only(t *testing.T) {
-	answer := answerHost("::1")
-	server := startDNSServer(t, func(w dns.ResponseWriter, r *dns.Msg) {
-		if r.Question[0].Qtype == dns.TypeA {
-			m := new(dns.Msg)
-			m.SetReply(r)
-			_ = w.WriteMsg(m)
-			return
-		}
-		answer(w, r)
-	}, false)
-
-	ips, err := resolveWithServers(t.Context(), challengeHost, []string{server})
-	if err != nil {
-		t.Fatalf("expected the AAAA address, but got: %v", err)
-	}
-	if want := []string{"::1"}; !slices.Equal(ips, want) {
-		t.Errorf("expected %v, but got %v", want, ips)
 	}
 }
 
