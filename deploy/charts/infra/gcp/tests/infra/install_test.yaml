@@ -1,0 +1,68 @@
+suite: Cloud DNS chart inputs
+templates:
+  - templates/iampolicymember-zone.yaml
+  - templates/iampolicymember-workloadidentity.yaml
+set:
+  projectId: dns-example-project
+  zones: [example-public]
+tests:
+  - it: should require the DNS project
+    set:
+      projectId: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: projectId is required
+        template: templates/iampolicymember-zone.yaml
+
+  - it: should require at least one named zone
+    set:
+      zones: []
+    asserts:
+      - failedTemplate:
+          errorMessage: zones must contain at least one Cloud DNS managed zone name
+        template: templates/iampolicymember-zone.yaml
+
+  - it: should reject duplicate zone grants
+    set:
+      zones: [example-public, example-public]
+    asserts:
+      - failedTemplate:
+          errorMessage: zones must not contain duplicate names
+        template: templates/iampolicymember-zone.yaml
+
+  - it: should reject a DNS suffix as a managed zone name
+    set:
+      zones: [example.com]
+    asserts:
+      - failedTemplate:
+          errorMessage: 'invalid Cloud DNS managed zone name "example.com"'
+        template: templates/iampolicymember-zone.yaml
+
+  - it: should require an explicit ID when reusing an account
+    set:
+      googleServiceAccount.create: false
+    asserts:
+      - failedTemplate:
+          errorMessage: googleServiceAccount.id is required when googleServiceAccount.create is false
+        template: templates/iampolicymember-workloadidentity.yaml
+---
+suite: Install notes
+templates:
+  - templates/NOTES.txt
+set:
+  projectId: dns-example-project
+  zones: [example-public]
+  googleServiceAccount.id: cert-manager-dns01
+tests:
+  - it: should explain the Config Connector prerequisite and controller and issuer setup
+    asserts:
+      - matchRegexRaw:
+          pattern: Config Connector must already be running
+      - matchRegexRaw:
+          pattern: 'iam\.gke\.io/gcp-service-account: "cert-manager-dns01@dns-example-project\.iam\.gserviceaccount\.com"'
+      - matchRegexRaw:
+          pattern: 'cloudDNS\.hostedZoneName'
+      - matchRegexRaw:
+          pattern: example-public
+      - matchRegexRaw:
+          pattern: --issuer-ambient-credentials

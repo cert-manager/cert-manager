@@ -1,0 +1,27 @@
+# ID of the Google Cloud project that owns the DNS zones and the Google service account. Required.
+projectId: ""
+
+# Cloud DNS managed zone names in projectId. Supply at least one name.
+# These are Google Cloud resource names, such as example-public, rather than DNS suffixes.
+zones: []
+
+# +docs:section=Google service account
+googleServiceAccount:
+  # Create a dedicated Google service account for the DNS-01 solver.
+  create: true
+
+  # Google service account ID without the project or email suffix.
+  # The default is derived from the release name, namespace and project.
+  # Set this to the ID of an existing dedicated account when create is false.
+  id: ""
+
+# +docs:section=GKE Workload Identity Federation
+workloadIdentity:
+  # Project ID of the GKE workload identity pool. Defaults to projectId.
+  projectId: ""
+
+  # Namespace of the cert-manager controller's Kubernetes service account.
+  namespace: cert-manager
+
+  # Name of the cert-manager controller's Kubernetes service account.
+  serviceAccountName: cert-manager
