@@ -231,6 +231,9 @@ func validateCertificateSpec(crt, oldCrt *internalcmapi.CertificateSpec, fldPath
 		el = append(el, validateCertificateRenewal(crt, fldPath)...)
 	}
 
+	if crt.DeletionPolicy != "" && !utilfeature.DefaultFeatureGate.Enabled(feature.CertificateDeletionPolicy) {
+		el = append(el, field.Forbidden(fldPath.Child("deletionPolicy"), "Feature gate CertificateDeletionPolicy must be enabled on both webhook and controller to use the `deletionPolicy` field"))
+	}
 	switch crt.DeletionPolicy {
 	case "", internalcmapi.CertificateDeletionPolicyDelete, internalcmapi.CertificateDeletionPolicyOrphan:
 	default:

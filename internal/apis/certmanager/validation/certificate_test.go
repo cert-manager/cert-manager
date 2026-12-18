@@ -1107,6 +1107,28 @@ func TestValidateUpdateCertificateRejectsChangedRenewBeforePercentageBelowMinimu
 	assert.Empty(t, warnings)
 }
 
+func TestValidateCertificate_DeletionPolicyFeatureGateDisabled(t *testing.T) {
+	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultMutableFeatureGate, feature.CertificateDeletionPolicy, false)
+	fldPath := field.NewPath("spec")
+
+	crt := &internalcmapi.Certificate{
+		Spec: internalcmapi.CertificateSpec{
+			CommonName:     "testcn",
+			SecretName:     "abc",
+			IssuerRef:      validIssuerRef,
+			DeletionPolicy: internalcmapi.CertificateDeletionPolicyDelete,
+		},
+	}
+	errs, _ := ValidateCertificate(someAdmissionRequest, crt)
+	assert.ElementsMatch(t, []*field.Error{
+		field.Forbidden(fldPath.Child("deletionPolicy"), "Feature gate CertificateDeletionPolicy must be enabled on both webhook and controller to use the `deletionPolicy` field"),
+	}, errs)
+
+	crt.Spec.DeletionPolicy = ""
+	errs, _ = ValidateCertificate(someAdmissionRequest, crt)
+	assert.Empty(t, errs, "an unset field must still be accepted while the gate is disabled")
+}
+
 func TestValidateDuration(t *testing.T) {
 	usefulDurations := map[string]*metav1.Duration{
 		"one second":  {Duration: time.Second},

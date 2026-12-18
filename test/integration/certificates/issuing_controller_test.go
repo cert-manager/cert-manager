@@ -1040,9 +1040,8 @@ func Test_IssuingController_OwnerReference(t *testing.T) {
 // Test_IssuingController_DeletionPolicy checks that spec.deletionPolicy drives
 // the owner reference on the Secret of a Certificate that does not need
 // issuance: switching to Delete adds the reference and switching back to Orphan
-// removes it, both without creating a CertificateRequest. It also checks that a
-// Certificate never gains an owner reference on a Secret annotated with another
-// Certificate's name, whatever its policy says.
+// removes it, both without creating a CertificateRequest. It also checks that
+// metadata reconciliation skips a Secret annotated for another Certificate.
 func Test_IssuingController_DeletionPolicy(t *testing.T) {
 	const (
 		fieldManager = "cert-manager-issuing-test"
@@ -1072,7 +1071,7 @@ func Test_IssuingController_DeletionPolicy(t *testing.T) {
 	stopController := framework.StartInformersAndController(t, factory, cmFactory, c)
 	defer stopController()
 
-	ns, err := kubeClient.CoreV1().Namespaces().Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "deletion-policy-test"}}, metav1.CreateOptions{})
+	ns, err := kubeClient.CoreV1().Namespaces().Create(t.Context(), &corev1.Namespace{Name: "deletion-policy-test"}, metav1.CreateOptions{})
 	require.NoError(t, err)
 
 	// newPair creates a Secret that already holds a valid certificate for the
@@ -1090,7 +1089,7 @@ func Test_IssuingController_DeletionPolicy(t *testing.T) {
 		}, mods...)...)
 		bundle := testcrypto.MustCreateCryptoBundle(t, crt, &clock.RealClock{})
 		_, err := kubeClient.CoreV1().Secrets(ns.Name).Create(t.Context(), &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: secretName, Annotations: secretAnnotations},
+			Namespace: ns.Name, Name: secretName, Annotations: secretAnnotations,
 			Data: map[string][]byte{
 				"ca.crt":  bundle.CertBytes,
 				"tls.crt": bundle.CertBytes,
@@ -1142,7 +1141,7 @@ func Test_IssuingController_DeletionPolicy(t *testing.T) {
 	}, time.Second*5, time.Millisecond*50, "expected Secret to lose the owner reference to the Certificate: %#+v", ownerReferences("owner-secret"))
 	requireNoIssuance(crt)
 
-	t.Log("a Certificate with deletionPolicy Delete never gains an owner reference on a Secret annotated with another Certificate's name")
+	t.Log("metadata reconciliation skips a Secret annotated for another Certificate")
 	newPair("intruder", "foreign-secret", map[string]string{cmapi.CertificateNameKey: "someone-else"},
 		gen.SetCertificateDeletionPolicy(cmapi.CertificateDeletionPolicyDelete))
 	require.Never(t, func() bool {

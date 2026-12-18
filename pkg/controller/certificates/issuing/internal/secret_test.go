@@ -371,14 +371,12 @@ func Test_SecretsManager(t *testing.T) {
 			certificateOptions: controllerpkg.CertificateOptions{EnableOwnerRef: true},
 			certificate:        gen.CertificateFrom(baseCertBundle.Certificate, gen.SetCertificateDeletionPolicy(cmapi.CertificateDeletionPolicyOrphan)),
 			existingSecret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace:       gen.DefaultTestNamespace,
-					Name:            "output",
-					Annotations:     map[string]string{cmapi.CertificateNameKey: "test"},
-					OwnerReferences: []metav1.OwnerReference{gen.CertificateRef("test", "test-uid")},
-				},
-				Data: map[string][]byte{corev1.TLSCertKey: []byte("foo"), corev1.TLSPrivateKeyKey: []byte("foo"), cmmeta.TLSCAKey: []byte("foo")},
-				Type: corev1.SecretTypeTLS,
+				Namespace:       gen.DefaultTestNamespace,
+				Name:            "output",
+				Annotations:     map[string]string{cmapi.CertificateNameKey: "test"},
+				OwnerReferences: []metav1.OwnerReference{gen.CertificateRef("test", "test-uid")},
+				Data:            map[string][]byte{corev1.TLSCertKey: []byte("foo"), corev1.TLSPrivateKeyKey: []byte("foo"), cmmeta.TLSCAKey: []byte("foo")},
+				Type:            corev1.SecretTypeTLS,
 			},
 			secretData: SecretData{
 				Certificate: baseCertBundle.CertBytes, CA: []byte("test-ca"), PrivateKey: []byte("test-key"),
@@ -419,13 +417,11 @@ func Test_SecretsManager(t *testing.T) {
 			certificateOptions: controllerpkg.CertificateOptions{EnableOwnerRef: false},
 			certificate:        gen.CertificateFrom(baseCertBundle.Certificate, gen.SetCertificateDeletionPolicy(cmapi.CertificateDeletionPolicyDelete)),
 			existingSecret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace:   gen.DefaultTestNamespace,
-					Name:        "output",
-					Annotations: map[string]string{cmapi.CertificateNameKey: "other"},
-				},
-				Data: map[string][]byte{corev1.TLSCertKey: []byte("foo"), corev1.TLSPrivateKeyKey: []byte("foo"), cmmeta.TLSCAKey: []byte("foo")},
-				Type: corev1.SecretTypeTLS,
+				Namespace:   gen.DefaultTestNamespace,
+				Name:        "output",
+				Annotations: map[string]string{cmapi.CertificateNameKey: "other"},
+				Data:        map[string][]byte{corev1.TLSCertKey: []byte("foo"), corev1.TLSPrivateKeyKey: []byte("foo"), cmmeta.TLSCAKey: []byte("foo")},
+				Type:        corev1.SecretTypeTLS,
 			},
 			// ensureSecretData passes the certificate name it finds on the
 			// existing Secret, so the annotation keeps naming the owner.

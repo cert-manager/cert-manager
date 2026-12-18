@@ -83,6 +83,16 @@ const (
 	// Certificate resources.
 	// Github Issue: https://github.com/cert-manager/cert-manager/issues/6393
 	OtherNames featuregate.Feature = "OtherNames"
+
+	// Owner: @ruslan-shaydullin
+	// Beta: v1.23
+	//
+	// CertificateDeletionPolicy enables the spec.deletionPolicy field of the
+	// Certificate resource, which lets each Certificate decide whether its
+	// Secret is deleted together with it. When the gate is disabled the
+	// webhook rejects Certificates that set the field.
+	// Github Issue: https://github.com/cert-manager/cert-manager/issues/9085
+	CertificateDeletionPolicy featuregate.Feature = "CertificateDeletionPolicy"
 )
 
 func init() {
@@ -103,4 +113,5 @@ var webhookFeatureGates = map[featuregate.Feature]featuregate.FeatureSpec{
 	LiteralCertificateSubject:          {Default: true, PreRelease: featuregate.Beta},
 	NameConstraints:                    {Default: true, PreRelease: featuregate.Beta},
 	OtherNames:                         {Default: true, PreRelease: featuregate.Beta},
+	CertificateDeletionPolicy:          {Default: true, PreRelease: featuregate.Beta},
 }

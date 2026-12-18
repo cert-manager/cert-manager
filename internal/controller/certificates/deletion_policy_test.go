@@ -21,9 +21,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
 
+	"github.com/cert-manager/cert-manager/internal/controller/feature"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
+	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
 	"github.com/cert-manager/cert-manager/test/unit/gen"
 )
 
@@ -68,9 +70,7 @@ func Test_EffectiveDeletionPolicy(t *testing.T) {
 
 func Test_SecretOwnerReferenceExpected(t *testing.T) {
 	secretAnnotatedWith := func(owner string) *corev1.Secret {
-		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-			Annotations: map[string]string{cmapi.CertificateNameKey: owner},
-		}}
+		return &corev1.Secret{Annotations: map[string]string{cmapi.CertificateNameKey: owner}}
 	}
 
 	tests := map[string]struct {
@@ -126,4 +126,16 @@ func Test_SecretOwnerReferenceExpected(t *testing.T) {
 			assert.Equal(t, test.expSource, gotSource)
 		})
 	}
+}
+
+func Test_EffectiveDeletionPolicy_FeatureGateDisabled(t *testing.T) {
+	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultMutableFeatureGate, feature.CertificateDeletionPolicy, false)
+
+	crt := gen.Certificate("test", gen.SetCertificateDeletionPolicy(cmapi.CertificateDeletionPolicyDelete))
+	gotPolicy, gotSource := EffectiveDeletionPolicy(crt, cmapi.CertificateDeletionPolicyOrphan)
+	assert.Equal(t, cmapi.CertificateDeletionPolicyOrphan, gotPolicy)
+	assert.Equal(t, "spec.deletionPolicy ignored because the CertificateDeletionPolicy feature gate is disabled, controller default Orphan", gotSource)
+
+	expected, _ := SecretOwnerReferenceExpected(crt, &corev1.Secret{}, cmapi.CertificateDeletionPolicyOrphan)
+	assert.False(t, expected, "a Delete field must not produce an owner reference while the gate is disabled")
 }

@@ -327,12 +327,24 @@ type CertificateSpec struct {
 	// Certificate is deleted. With `Orphan`, the Secret is left in place and
 	// keeps serving its last certificate, which is no longer renewed.
 	//
+	// Warning: `Delete` can let a Certificate author delete an existing Secret
+	// in the same namespace even without permission to delete Secrets.
+	// An owner reference is skipped when the `cert-manager.io/certificate-name`
+	// annotation names a different Certificate at the time of the check.
+	// An unannotated Secret has no such protection, and issuance can replace
+	// the annotation. Use a dedicated Secret for each Certificate.
+	//
 	// Changing this field on an existing Certificate adds or removes the owner
 	// reference on the Secret without re-issuing the certificate.
 	//
 	// If unset, the controller-wide default applies: `Delete` when the
 	// controller runs with `--enable-certificate-owner-ref=true`, otherwise
 	// `Orphan`.
+	//
+	// This is a Beta feature enabled by default. It sits behind the
+	// `CertificateDeletionPolicy` feature gate: with the gate disabled on the
+	// webhook the field is rejected, and with the gate disabled on the
+	// controller the field is ignored.
 	// +optional
 	DeletionPolicy CertificateDeletionPolicy `json:"deletionPolicy,omitempty"`
 

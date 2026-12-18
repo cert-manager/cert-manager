@@ -2364,7 +2364,7 @@ func Test_SecretOwnerReference_DeletionPolicy(t *testing.T) {
 		"Delete field with Orphan default on a Secret without owner reference flags both checks": {
 			policy: cmapi.CertificateDeletionPolicyDelete, defaultPolicy: cmapi.CertificateDeletionPolicyOrphan,
 			secret: func(crt *cmapi.Certificate) *corev1.Secret {
-				return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Annotations: annotated(crt.Name)}}
+				return &corev1.Secret{Annotations: annotated(crt.Name)}
 			},
 			expManagedFieldViolation: true,
 			expManagedFieldMessage:   "unexpected managed Secret Owner Reference field on Secret, owner reference expected true: spec.deletionPolicy=Delete",
@@ -2374,21 +2374,17 @@ func Test_SecretOwnerReference_DeletionPolicy(t *testing.T) {
 		"Delete field with Orphan default on a Secret carrying the managed owner reference passes": {
 			policy: cmapi.CertificateDeletionPolicyDelete, defaultPolicy: cmapi.CertificateDeletionPolicyOrphan,
 			secret: func(crt *cmapi.Certificate) *corev1.Secret {
-				return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-					Annotations:     annotated(crt.Name),
+				return &corev1.Secret{Annotations: annotated(crt.Name),
 					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(crt, cmapi.SchemeGroupVersion.WithKind("Certificate"))},
-					ManagedFields:   managedOwnerRef(fieldManager, string(crt.UID)),
-				}}
+					ManagedFields:   managedOwnerRef(fieldManager, string(crt.UID))}
 			},
 		},
 		"Orphan field with Delete default on a Secret carrying the managed owner reference flags the managed field check only": {
 			policy: cmapi.CertificateDeletionPolicyOrphan, defaultPolicy: cmapi.CertificateDeletionPolicyDelete,
 			secret: func(crt *cmapi.Certificate) *corev1.Secret {
-				return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-					Annotations:     annotated(crt.Name),
+				return &corev1.Secret{Annotations: annotated(crt.Name),
 					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(crt, cmapi.SchemeGroupVersion.WithKind("Certificate"))},
-					ManagedFields:   managedOwnerRef(fieldManager, string(crt.UID)),
-				}}
+					ManagedFields:   managedOwnerRef(fieldManager, string(crt.UID))}
 			},
 			expManagedFieldViolation: true,
 			expManagedFieldMessage:   "unexpected managed Secret Owner Reference field on Secret, owner reference expected false: spec.deletionPolicy=Orphan",
@@ -2396,29 +2392,27 @@ func Test_SecretOwnerReference_DeletionPolicy(t *testing.T) {
 		"Orphan field with Delete default on a Secret without owner reference passes": {
 			policy: cmapi.CertificateDeletionPolicyOrphan, defaultPolicy: cmapi.CertificateDeletionPolicyDelete,
 			secret: func(crt *cmapi.Certificate) *corev1.Secret {
-				return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Annotations: annotated(crt.Name)}}
+				return &corev1.Secret{Annotations: annotated(crt.Name)}
 			},
 		},
 		"Delete field on a Secret owned by another Certificate expects no owner reference": {
 			policy: cmapi.CertificateDeletionPolicyDelete, defaultPolicy: cmapi.CertificateDeletionPolicyOrphan,
 			secret: func(crt *cmapi.Certificate) *corev1.Secret {
-				return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Annotations: annotated("other")}}
+				return &corev1.Secret{Annotations: annotated("other")}
 			},
 		},
 		"Delete default on a Secret owned by another Certificate expects no owner reference": {
 			policy: "", defaultPolicy: cmapi.CertificateDeletionPolicyDelete,
 			secret: func(crt *cmapi.Certificate) *corev1.Secret {
-				return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Annotations: annotated("other")}}
+				return &corev1.Secret{Annotations: annotated("other")}
 			},
 		},
 		"Delete field on a Secret owned by another Certificate that still carries this Certificate's managed owner reference flags the managed field check": {
 			policy: cmapi.CertificateDeletionPolicyDelete, defaultPolicy: cmapi.CertificateDeletionPolicyOrphan,
 			secret: func(crt *cmapi.Certificate) *corev1.Secret {
-				return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-					Annotations:     annotated("other"),
+				return &corev1.Secret{Annotations: annotated("other"),
 					OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(crt, cmapi.SchemeGroupVersion.WithKind("Certificate"))},
-					ManagedFields:   managedOwnerRef(fieldManager, string(crt.UID)),
-				}}
+					ManagedFields:   managedOwnerRef(fieldManager, string(crt.UID))}
 			},
 			expManagedFieldViolation: true,
 			expManagedFieldMessage:   `unexpected managed Secret Owner Reference field on Secret, owner reference expected false: Secret is owned by Certificate "other" according to its cert-manager.io/certificate-name annotation`,
@@ -2426,21 +2420,17 @@ func Test_SecretOwnerReference_DeletionPolicy(t *testing.T) {
 		"Orphan field with a foreign owner reference set by another manager passes": {
 			policy: cmapi.CertificateDeletionPolicyOrphan, defaultPolicy: cmapi.CertificateDeletionPolicyDelete,
 			secret: func(crt *cmapi.Certificate) *corev1.Secret {
-				return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-					Annotations:     annotated(crt.Name),
+				return &corev1.Secret{Annotations: annotated(crt.Name),
 					OwnerReferences: []metav1.OwnerReference{fooRef},
-					ManagedFields:   managedOwnerRef("foo-manager", "not-cert"),
-				}}
+					ManagedFields:   managedOwnerRef("foo-manager", "not-cert")}
 			},
 		},
 		"Delete field with both a foreign and the managed owner reference passes": {
 			policy: cmapi.CertificateDeletionPolicyDelete, defaultPolicy: cmapi.CertificateDeletionPolicyOrphan,
 			secret: func(crt *cmapi.Certificate) *corev1.Secret {
-				return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-					Annotations:     annotated(crt.Name),
+				return &corev1.Secret{Annotations: annotated(crt.Name),
 					OwnerReferences: []metav1.OwnerReference{fooRef, *metav1.NewControllerRef(crt, cmapi.SchemeGroupVersion.WithKind("Certificate"))},
-					ManagedFields:   managedOwnerRef(fieldManager, string(crt.UID)),
-				}}
+					ManagedFields:   managedOwnerRef(fieldManager, string(crt.UID))}
 			},
 		},
 	}

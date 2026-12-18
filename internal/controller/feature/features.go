@@ -207,6 +207,16 @@ const (
 	// falls back to the existing renewal logic. This featuregate also respects the existing
 	// renewal windows configurations if specified.
 	ACMEUseARI featuregate.Feature = "ACMEUseARI"
+
+	// Owner: @ruslan-shaydullin
+	// Beta: v1.23
+	//
+	// CertificateDeletionPolicy enables the spec.deletionPolicy field of the
+	// Certificate resource, which lets each Certificate decide whether its
+	// Secret is deleted together with it. When the gate is disabled the
+	// controller ignores the field and applies the controller-wide default.
+	// Github Issue: https://github.com/cert-manager/cert-manager/issues/9085
+	CertificateDeletionPolicy featuregate.Feature = "CertificateDeletionPolicy"
 )
 
 func init() {
@@ -234,6 +244,7 @@ var defaultCertManagerFeatureGates = map[featuregate.Feature]featuregate.Feature
 	DefaultPrivateKeyRotationPolicyAlways:            {Default: true, PreRelease: featuregate.GA},
 	ACMEHTTP01IngressPathTypeExact:                   {Default: true, PreRelease: featuregate.Beta},
 	ACMEUseARI:                                       {Default: false, PreRelease: featuregate.Alpha},
+	CertificateDeletionPolicy:                        {Default: true, PreRelease: featuregate.Beta},
 
 	// NB: Deprecated + removed feature gates are kept here.
 	// `featuregate.Deprecated` exists, but will cause the featuregate library

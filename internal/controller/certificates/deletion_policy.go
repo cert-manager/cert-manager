@@ -21,19 +21,24 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
+	"github.com/cert-manager/cert-manager/internal/controller/feature"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
+	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
 )
 
 // EffectiveDeletionPolicy returns the deletion policy that applies to crt,
-// which is spec.deletionPolicy when it is set and defaultPolicy otherwise,
+// which is spec.deletionPolicy when set and enabled, or defaultPolicy otherwise,
 // together with a short description of where the value came from for log and
 // event messages. An empty defaultPolicy means Orphan.
 func EffectiveDeletionPolicy(crt *cmapi.Certificate, defaultPolicy cmapi.CertificateDeletionPolicy) (cmapi.CertificateDeletionPolicy, string) {
-	if crt.Spec.DeletionPolicy != "" {
-		return crt.Spec.DeletionPolicy, fmt.Sprintf("spec.deletionPolicy=%s", crt.Spec.DeletionPolicy)
-	}
 	if defaultPolicy == "" {
 		defaultPolicy = cmapi.CertificateDeletionPolicyOrphan
+	}
+	if crt.Spec.DeletionPolicy != "" {
+		if !utilfeature.DefaultFeatureGate.Enabled(feature.CertificateDeletionPolicy) {
+			return defaultPolicy, fmt.Sprintf("spec.deletionPolicy ignored because the CertificateDeletionPolicy feature gate is disabled, controller default %s", defaultPolicy)
+		}
+		return crt.Spec.DeletionPolicy, fmt.Sprintf("spec.deletionPolicy=%s", crt.Spec.DeletionPolicy)
 	}
 	return defaultPolicy, fmt.Sprintf("spec.deletionPolicy unset, controller default %s", defaultPolicy)
 }
@@ -41,14 +46,9 @@ func EffectiveDeletionPolicy(crt *cmapi.Certificate, defaultPolicy cmapi.Certifi
 // SecretOwnerReferenceExpected reports whether secret must carry a controller
 // reference to crt, and why.
 //
-// The reference is expected only when the effective deletion policy of crt is
-// Delete and secret is the Secret crt owns. A Secret is owned by crt when its
-// cert-manager.io/certificate-name annotation names crt, or when the
-// annotation is absent: a Secret that is about to be created, or one written
-// before cert-manager started annotating Secrets. A Secret annotated with
-// another Certificate's name never receives crt's owner reference, whatever
-// the policy says, so a Certificate that points at a Secret it does not own
-// cannot have that Secret garbage collected.
+// With Delete, skip the reference if the current annotation names a
+// different Certificate. This check is not an authorization boundary.
+// The annotation may be absent, and issuance can overwrite it.
 func SecretOwnerReferenceExpected(crt *cmapi.Certificate, secret *corev1.Secret, defaultPolicy cmapi.CertificateDeletionPolicy) (bool, string) {
 	policy, source := EffectiveDeletionPolicy(crt, defaultPolicy)
 	if policy != cmapi.CertificateDeletionPolicyDelete {
