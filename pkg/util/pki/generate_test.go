@@ -21,6 +21,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -53,8 +54,11 @@ func buildCertificateWithKeyAndSigParams(keyAlgo v1.PrivateKeyAlgorithm, keySize
 }
 
 func ecCurveForKeySize(keySize int) (elliptic.Curve, error) {
+	if keySize == 0 {
+		keySize = DefaultECDSAKeySize
+	}
 	switch keySize {
-	case 0, ECCurve256:
+	case ECCurve256:
 		return elliptic.P256(), nil
 	case ECCurve384:
 		return elliptic.P384(), nil
@@ -160,6 +164,43 @@ func TestGeneratePrivateKeyForCertificate(t *testing.T) {
 			keyAlgo:   v1.Ed25519KeyAlgorithm,
 			expectErr: false,
 		},
+		{
+			name:      "mldsa with keysize not specified",
+			keyAlgo:   v1.MLDSAKeyAlgorithm,
+			expectErr: false,
+		},
+		{
+			name:      "mldsa key with keysize 44",
+			keyAlgo:   v1.MLDSAKeyAlgorithm,
+			keySize:   44,
+			expectErr: false,
+		},
+		{
+			name:      "mldsa key with keysize 65",
+			keyAlgo:   v1.MLDSAKeyAlgorithm,
+			keySize:   65,
+			expectErr: false,
+		},
+		{
+			name:      "mldsa key with keysize 87",
+			keyAlgo:   v1.MLDSAKeyAlgorithm,
+			keySize:   87,
+			expectErr: false,
+		},
+		{
+			name:         "mldsa key with unsupported keysize",
+			keyAlgo:      v1.MLDSAKeyAlgorithm,
+			keySize:      256,
+			expectErr:    true,
+			expectErrStr: "unsupported ML-DSA key size specified",
+		},
+		{
+			name:         "mldsa key with negative keysize",
+			keyAlgo:      v1.MLDSAKeyAlgorithm,
+			keySize:      -1,
+			expectErr:    true,
+			expectErrStr: "unsupported ML-DSA key size specified",
+		},
 	}
 
 	testFn := func(test testT) func(*testing.T) {
@@ -183,7 +224,7 @@ func TestGeneratePrivateKeyForCertificate(t *testing.T) {
 					return
 				}
 
-				if test.keyAlgo == "rsa" {
+				if test.keyAlgo == v1.RSAKeyAlgorithm {
 					// For rsa algorithm, if keysize is not provided, the default of 2048 will be used
 					expectedRsaKeySize := 2048
 					if test.keySize != 0 {
@@ -203,9 +244,9 @@ func TestGeneratePrivateKeyForCertificate(t *testing.T) {
 					}
 				}
 
-				if test.keyAlgo == "ecdsa" {
-					// For ecdsa algorithm, if keysize is not provided, the default of 256 will be used
-					expectedEcdsaKeySize := ECCurve256
+				if test.keyAlgo == v1.ECDSAKeyAlgorithm {
+					// For ecdsa algorithm, if keysize is not provided, DefaultECDSAKeySize will be used
+					expectedEcdsaKeySize := DefaultECDSAKeySize
 					if test.keySize != 0 {
 						expectedEcdsaKeySize = test.keySize
 					}
@@ -235,11 +276,33 @@ func TestGeneratePrivateKeyForCertificate(t *testing.T) {
 					}
 				}
 
-				if test.keyAlgo == "ed25519" {
+				if test.keyAlgo == v1.Ed25519KeyAlgorithm {
 					// For eddsa algorithm keysize is ignored
 					_, ok := privateKey.(ed25519.PrivateKey)
 					if !ok {
 						t.Errorf("expected ed25519 private key, but got %T", privateKey)
+						return
+					}
+				}
+
+				if test.keyAlgo == v1.MLDSAKeyAlgorithm {
+					// For mldsa algorithm, if keysize is not provided, ML-DSA-44 will be used
+					expectedParams := mldsa.MLDSA44()
+					switch test.keySize {
+					case MLDSA65:
+						expectedParams = mldsa.MLDSA65()
+					case MLDSA87:
+						expectedParams = mldsa.MLDSA87()
+					}
+
+					key, ok := privateKey.(*mldsa.PrivateKey)
+					if !ok {
+						t.Errorf("expected mldsa private key, but got %T", privateKey)
+						return
+					}
+
+					if actualParams := key.PublicKey().Parameters(); actualParams != expectedParams {
+						t.Errorf("expected %s, but got %s", expectedParams, actualParams)
 						return
 					}
 				}
@@ -483,6 +546,154 @@ O7WnDn8nuLFdW+NzzbIrTw==
 	}
 }
 
+// TestDefaultedECDSAIsSelfConsistent asserts that a Certificate requesting ECDSA
+// without pinning a size is handled consistently by every site that applies the
+// implicit default: the generated key is on DefaultECDSAKeySize, the chosen
+// signature algorithm matches that curve, and the key is accepted as matching the
+// spec it came from. A partial change to any one of those sites would leave the
+// controllers fighting each other, so assert all three together.
+func TestDefaultedECDSAIsSelfConsistent(t *testing.T) {
+	crt := buildCertificateWithKeyParams(v1.ECDSAKeyAlgorithm, 0)
+
+	key, err := GeneratePrivateKeyForCertificate(crt)
+	if err != nil {
+		t.Fatalf("unexpected error generating key: %v", err)
+	}
+
+	ecdsaKey, ok := key.(*ecdsa.PrivateKey)
+	if !ok {
+		t.Fatalf("expected an ecdsa private key, but got %T", key)
+	}
+
+	if ecdsaKey.Curve.Params().BitSize != DefaultECDSAKeySize {
+		t.Errorf("expected a P-%d key, but got %s", DefaultECDSAKeySize, ecdsaKey.Curve.Params().Name)
+	}
+
+	_, sigAlgo, err := SignatureAlgorithm(crt)
+	if err != nil {
+		t.Fatalf("unexpected error determining signature algorithm: %v", err)
+	}
+
+	if sigAlgo != x509.ECDSAWithSHA384 {
+		t.Errorf("expected signature algorithm %s, but got %s", x509.ECDSAWithSHA384, sigAlgo)
+	}
+
+	if violations := PrivateKeyMatchesSpec(key, crt.Spec); len(violations) > 0 {
+		t.Errorf("expected the generated key to match the spec it was generated from, but got violations: %v", violations)
+	}
+}
+
+// TestPreviousDefaultECDSAIsSelfConsistent is the counterpart to
+// TestDefaultedECDSAIsSelfConsistent for a key generated under a previous
+// default: it is still accepted for a spec which leaves the size unset, and
+// the signature algorithm chosen for it follows its own curve rather than the
+// curve the current default would have produced.
+//
+// This is the combination reached by a Certificate whose key predates a change
+// to the default and whose rotationPolicy is Never, so the key is reused
+// rather than replaced.
+func TestPreviousDefaultECDSAIsSelfConsistent(t *testing.T) {
+	crt := buildCertificateWithKeyParams(v1.ECDSAKeyAlgorithm, 0)
+
+	for _, keySize := range previousDefaultECDSAKeySizes {
+		t.Run(fmt.Sprintf("P-%d", keySize), func(t *testing.T) {
+			key, err := GenerateECPrivateKey(keySize)
+			if err != nil {
+				t.Fatalf("unexpected error generating key: %v", err)
+			}
+
+			if violations := PrivateKeyMatchesSpec(key, crt.Spec); len(violations) > 0 {
+				t.Errorf("expected a key on a previous default curve to match a spec which leaves the size unset, but got violations: %v", violations)
+			}
+
+			gotSize, ok := UsesPreviousDefaultECDSAKeySize(key, crt.Spec)
+			if !ok || gotSize != keySize {
+				t.Errorf("expected UsesPreviousDefaultECDSAKeySize to report (%d, true), but got (%d, %v)", keySize, gotSize, ok)
+			}
+
+			// Without the key, only the spec is available, so the current
+			// default is assumed.
+			_, specSigAlgo, err := SignatureAlgorithm(crt)
+			if err != nil {
+				t.Fatalf("unexpected error determining signature algorithm: %v", err)
+			}
+			if specSigAlgo != x509.ECDSAWithSHA384 {
+				t.Errorf("expected the spec alone to give %s, but got %s", x509.ECDSAWithSHA384, specSigAlgo)
+			}
+
+			// With the key, its own curve wins.
+			_, keySigAlgo, err := SignatureAlgorithmForKey(crt, key.Public())
+			if err != nil {
+				t.Fatalf("unexpected error determining signature algorithm: %v", err)
+			}
+			wantSigAlgo, err := signatureAlgorithmFromPublicKey(x509.ECDSA, key.Curve)
+			if err != nil {
+				t.Fatalf("unexpected error determining expected signature algorithm: %v", err)
+			}
+			if keySigAlgo != wantSigAlgo {
+				t.Errorf("expected the key's own curve to give %s, but got %s", wantSigAlgo, keySigAlgo)
+			}
+		})
+	}
+}
+
+// TestUsesPreviousDefaultECDSAKeySize covers the cases where a key is not on a
+// superseded default and so should not be reported as one.
+func TestUsesPreviousDefaultECDSAKeySize(t *testing.T) {
+	currentDefaultKey, err := GenerateECPrivateKey(DefaultECDSAKeySize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousDefaultKey, err := GenerateECPrivateKey(previousDefaultECDSAKeySizes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	rsaKey, err := GenerateRSAPrivateKey(MinRSAKeySize)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := map[string]struct {
+		key    crypto.PrivateKey
+		spec   v1.CertificateSpec
+		want   int
+		wantOK bool
+	}{
+		"a key on a previous default, with the size unset": {
+			key:    previousDefaultKey,
+			spec:   v1.CertificateSpec{PrivateKey: &v1.CertificatePrivateKey{Algorithm: v1.ECDSAKeyAlgorithm}},
+			want:   previousDefaultECDSAKeySizes[0],
+			wantOK: true,
+		},
+		"a key on the current default": {
+			key:  currentDefaultKey,
+			spec: v1.CertificateSpec{PrivateKey: &v1.CertificatePrivateKey{Algorithm: v1.ECDSAKeyAlgorithm}},
+		},
+		// The user asked for this curve, so there is nothing to report.
+		"a key on a previous default, with that size pinned": {
+			key:  previousDefaultKey,
+			spec: v1.CertificateSpec{PrivateKey: &v1.CertificatePrivateKey{Algorithm: v1.ECDSAKeyAlgorithm, Size: previousDefaultECDSAKeySizes[0]}},
+		},
+		"a non-ECDSA key": {
+			key:  rsaKey,
+			spec: v1.CertificateSpec{PrivateKey: &v1.CertificatePrivateKey{Algorithm: v1.RSAKeyAlgorithm}},
+		},
+		"a nil privateKey block": {
+			key:  previousDefaultKey,
+			spec: v1.CertificateSpec{},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			got, gotOK := UsesPreviousDefaultECDSAKeySize(test.key, test.spec)
+			if got != test.want || gotOK != test.wantOK {
+				t.Errorf("expected (%d, %v), but got (%d, %v)", test.want, test.wantOK, got, gotOK)
+			}
+		})
+	}
+}
+
 func TestPublicKeysEqualECDSA(t *testing.T) {
 	key1, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -578,5 +789,108 @@ func TestPublicKeysEqualRSA(t *testing.T) {
 
 	if match {
 		t.Errorf("got an incorrect match from different RSA keys:\npub1: %#v\npub2: %#v\n", pub1, pub2)
+	}
+}
+
+func TestPrivateKeyEncodingsMLDSA(t *testing.T) {
+	// ML-DSA keys are always PKCS#8 encoded, because there is no PKCS#1
+	// encoding for them; a PKCS#1 (or empty) encoding is ignored.
+	for _, keyEncoding := range []v1.PrivateKeyEncoding{"", v1.PKCS1, v1.PKCS8} {
+		for _, params := range []mldsa.Parameters{mldsa.MLDSA44(), mldsa.MLDSA65(), mldsa.MLDSA87()} {
+			t.Run(fmt.Sprintf("%s with %q key encoding", params, keyEncoding), func(t *testing.T) {
+				key, err := GenerateMLDSAPrivateKey(params)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				encodedKey, err := EncodePrivateKey(key, keyEncoding)
+				if err != nil {
+					t.Fatalf("expected no err, but got '%q'", err)
+				}
+
+				block, _, err := pem.SafeDecodePrivateKey(encodedKey)
+				if err != nil {
+					t.Fatalf("expected no PEM decode err but got %s", err)
+				}
+
+				if block.Type != "PRIVATE KEY" {
+					t.Errorf("expected PEM block type %q, but got %q", "PRIVATE KEY", block.Type)
+				}
+
+				decodedKey, err := DecodePrivateKeyBytes(encodedKey)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if !key.Equal(decodedKey) {
+					t.Error("expected decoded key to be equal to the original key")
+				}
+			})
+		}
+	}
+}
+
+func TestPublicKeysEqualMLDSA(t *testing.T) {
+	key1, err := GenerateMLDSAPrivateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	key2, err := GenerateMLDSAPrivateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// note the different parameter set
+	key3, err := GenerateMLDSAPrivateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rsaKey, err := DecodePrivateKeyBytes([]byte(hardcodedTestKey))
+	if err != nil {
+		t.Fatalf("couldn't parse RSA test key: %v", err)
+	}
+
+	pub1, err := PublicKeyForPrivateKey(key1)
+	if err != nil {
+		t.Fatalf("unexpected error from PublicKeyForPrivateKey: %v", err)
+	}
+
+	tests := []struct {
+		name  string
+		b     any
+		match bool
+	}{
+		{name: "same key", b: key1.Public(), match: true},
+		{name: "different key with the same parameter set", b: key2.Public(), match: false},
+		{name: "different parameter set", b: key3.Public(), match: false},
+		{name: "different key type", b: rsaKey.Public(), match: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			match, err := PublicKeysEqual(pub1, test.b)
+			if err != nil {
+				t.Fatalf("unexpected error from PublicKeysEqual: %v", err)
+			}
+
+			if match != test.match {
+				t.Errorf("expected match to be %v, but got %v", test.match, match)
+			}
+		})
+	}
+}
+
+func TestPublicKeysEqualUnknownKeyType(t *testing.T) {
+	type unknownPublicKey struct{}
+
+	match, err := PublicKeysEqual(unknownPublicKey{}, unknownPublicKey{})
+	if err == nil {
+		t.Error("expected an error for an unknown public key type, but got none")
+	}
+
+	if match {
+		t.Error("expected no match for an unknown public key type")
 	}
 }

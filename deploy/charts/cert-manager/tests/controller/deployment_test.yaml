@@ -172,6 +172,107 @@ tests:
           path: spec.template.spec.containers[0].args
           content: "--extra-flag=value"
 
+  - it: should not disable in-tree issuer controllers by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers=-certificaterequests-issuer-vault,-certificatesigningrequests-issuer-vault"
+
+  - it: should disable in-tree vault issuer controllers when the external vault issuer is enabled
+    set:
+      externalIssuers:
+        vault: true
+      extraArgs:
+        - --controllers=*,-certificaterequests-approver
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers=-certificaterequests-issuer-vault,-certificatesigningrequests-issuer-vault"
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers=*,-certificaterequests-approver"
+
+  # The external vault-issuer and cert-manager each resolve ClusterIssuer
+  # Secrets from their own --cluster-resource-namespace. The chart refuses to
+  # render a pair that disagree.
+  #
+  # The sub-chart's own default is only visible to the parent when the
+  # dependency is present in charts/, which it is not in a fresh checkout, so
+  # these tests set vault-issuer.app.issuer.clusterResourceNamespace explicitly
+  # rather than relying on it.
+  - it: should render the external vault issuer when installed into the vault-issuer cluster resource namespace
+    release:
+      namespace: cert-manager
+    set:
+      externalIssuers:
+        vault: true
+      vault-issuer:
+        app:
+          issuer:
+            clusterResourceNamespace: cert-manager
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--cluster-resource-namespace=$(POD_NAMESPACE)"
+
+  - it: should fail when the release namespace differs from the vault-issuer cluster resource namespace
+    release:
+      namespace: my-certs
+    set:
+      externalIssuers:
+        vault: true
+      vault-issuer:
+        app:
+          issuer:
+            clusterResourceNamespace: cert-manager
+    asserts:
+      - failedTemplate:
+          errorPattern: 'vault-issuer.app.issuer.clusterResourceNamespace is "cert-manager" but cert-manager.s clusterResourceNamespace is "my-certs"'
+
+  - it: should fail when clusterResourceNamespace differs from the vault-issuer cluster resource namespace
+    set:
+      externalIssuers:
+        vault: true
+      clusterResourceNamespace: shared-secrets
+      vault-issuer:
+        app:
+          issuer:
+            clusterResourceNamespace: cert-manager
+    asserts:
+      - failedTemplate:
+          errorPattern: 'is "cert-manager" but cert-manager.s clusterResourceNamespace is "shared-secrets".*--set vault-issuer.app.issuer.clusterResourceNamespace=shared-secrets'
+
+  - it: should render the external vault issuer when both cluster resource namespaces are set to the same value
+    release:
+      namespace: my-certs
+    set:
+      externalIssuers:
+        vault: true
+      clusterResourceNamespace: shared-secrets
+      vault-issuer:
+        app:
+          issuer:
+            clusterResourceNamespace: shared-secrets
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--cluster-resource-namespace=shared-secrets"
+
+  - it: should treat an empty vault-issuer cluster resource namespace as the release namespace
+    release:
+      namespace: my-certs
+    set:
+      externalIssuers:
+        vault: true
+      vault-issuer:
+        app:
+          issuer:
+            clusterResourceNamespace: ""
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--cluster-resource-namespace=$(POD_NAMESPACE)"
+
   - it: should set DNS01 recursive nameservers
     set:
       dns01RecursiveNameservers: "8.8.8.8:53,1.1.1.1:53"

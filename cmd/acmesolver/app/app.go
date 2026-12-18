@@ -67,7 +67,7 @@ func NewACMESolverCommand(_ context.Context) *cobra.Command {
 				}
 			}()
 
-			if err := s.Listen(log); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := s.Listen(runCtx, log); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				return err
 			}
 
@@ -78,15 +78,14 @@ func NewACMESolverCommand(_ context.Context) *cobra.Command {
 	}
 
 	cmd.Flags().IntVar(&s.ListenPort, "listen-port", 8089, "the port number to listen on for connections")
+	cmd.Flags().BoolVar(&s.ProxyProtocol, "proxy-protocol", false, "require a PROXY protocol v1 or v2 header on every connection")
 	cmd.Flags().StringVar(&s.Domain, "domain", "", "the domain name to verify")
 	cmd.Flags().StringVar(&s.Token, "token", "", "the challenge token to verify against")
 	cmd.Flags().StringVar(&s.Key, "key", "", "the challenge key to respond with")
 
+	// The controller passes its own --logging-format to solver Pods when it is
+	// not the default.
 	logf.AddFlagsNonDeprecated(logOptions, cmd.Flags())
-
-	// TODO: the controller hard-codes the solver container args, so nothing can
-	// set these on a solver Pod yet. Part of
-	// https://github.com/cert-manager/cert-manager/issues/6021
 
 	return cmd
 }

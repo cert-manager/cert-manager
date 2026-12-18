@@ -152,7 +152,11 @@ type CertificateRequestSpec struct {
 	// ExtKeyUsage extension, these extensions must have the same values
 	// as specified here without any additional values.
 	//
-	// If unset, defaults to `digital signature` and `key encipherment`.
+	// If unset, defaults to `digital signature` and `key encipherment`, or to
+	// `digital signature` alone if the CSR has an ECDSA, Ed25519 or ML-DSA
+	// public key. A CSR with an ECDSA or Ed25519 public key which encodes
+	// `digital signature` and `key encipherment` is also accepted, and is
+	// issued with those usages.
 	// +optional
 	// +listType=atomic
 	Usages []KeyUsage `json:"usages,omitempty"`

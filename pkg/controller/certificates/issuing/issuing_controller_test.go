@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	coretesting "k8s.io/client-go/testing"
+	"k8s.io/component-base/featuregate"
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	fakeclock "k8s.io/utils/clock/testing"
 
@@ -87,6 +88,9 @@ func TestIssuingController(t *testing.T) {
 		// otherwise wires up to return a valid temporary certificate.
 		localTemporarySigner localTemporarySignerFn
 
+		// featureGates, if set, are applied for this case only.
+		featureGates map[featuregate.Feature]bool
+
 		expectedErr bool
 	}
 
@@ -112,6 +116,16 @@ func TestIssuingController(t *testing.T) {
 			LastTransitionTime: &metaFixedClockStart,
 		}),
 	)
+
+	// withNameConstraints adds spec.nameConstraints. The requests in
+	// exampleBundle have no NameConstraints extension, which is what the
+	// requestmanager builds for such a Certificate when the NameConstraints
+	// feature gate is off.
+	withNameConstraints := func(crt *cmapi.Certificate) {
+		crt.Spec.NameConstraints = &cmapi.NameConstraints{
+			Permitted: &cmapi.NameConstraintItem{DNSDomains: []string{"example.com"}},
+		}
+	}
 
 	// incompleteRequest builds the state this fix is about: a
 	// CertificateRequest for the revision being issued that has a failureTime
@@ -931,6 +945,77 @@ func TestIssuingController(t *testing.T) {
 			expectedErr: false,
 		},
 
+		"if certificate with nameConstraints is in Issuing state, the NameConstraints feature gate is off, and the ready CertificateRequest has no NameConstraints extension, store the signed certificate": {
+			featureGates: map[featuregate.Feature]bool{feature.NameConstraints: false},
+			certificate:  exampleBundle.Certificate,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{
+					gen.CertificateFrom(issuingCert, withNameConstraints),
+					gen.CertificateRequestFrom(exampleBundle.CertificateRequestReady,
+						gen.AddCertificateRequestAnnotations(map[string]string{
+							cmapi.CertificateRequestRevisionAnnotationKey: "2", // Current Certificate revision=1
+						}),
+					)},
+				KubeObjects: []runtime.Object{
+					&corev1.Secret{
+						ObjectMeta: nextPrivateKeySecretMeta(exampleBundle.Certificate),
+						Data: map[string][]byte{
+							corev1.TLSPrivateKeyKey: exampleBundle.PrivateKeyBytes,
+						},
+					},
+				},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(
+						cmapi.SchemeGroupVersion.WithResource("certificates"),
+						"status",
+						exampleBundle.Certificate.Namespace,
+						gen.CertificateFrom(exampleBundle.Certificate,
+							gen.SetCertificateRevision(2),
+							withNameConstraints,
+						),
+					)),
+				},
+				ExpectedEvents: []string{
+					"Normal Issuing The certificate has been successfully issued",
+				},
+			},
+			expSecretUpdateDataCall: &internal.SecretData{
+				Certificate:     exampleBundle.CertificateRequestReady.Status.Certificate,
+				PrivateKey:      exampleBundle.PrivateKeyBytes,
+				CA:              nil,
+				CertificateName: "test",
+				IssuerName:      "ca-issuer",
+				IssuerKind:      "Issuer",
+				IssuerGroup:     "foo.io",
+			},
+			expectedErr: false,
+		},
+
+		"if certificate with nameConstraints is in Issuing state, the NameConstraints feature gate is on, and the ready CertificateRequest has no NameConstraints extension, do nothing": {
+			featureGates: map[featuregate.Feature]bool{feature.NameConstraints: true},
+			certificate:  exampleBundle.Certificate,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{
+					gen.CertificateFrom(issuingCert, withNameConstraints),
+					gen.CertificateRequestFrom(exampleBundle.CertificateRequestReady,
+						gen.AddCertificateRequestAnnotations(map[string]string{
+							cmapi.CertificateRequestRevisionAnnotationKey: "2", // Current Certificate revision=1
+						}),
+					)},
+				KubeObjects: []runtime.Object{
+					&corev1.Secret{
+						ObjectMeta: nextPrivateKeySecretMeta(exampleBundle.Certificate),
+						Data: map[string][]byte{
+							corev1.TLSPrivateKeyKey: exampleBundle.PrivateKeyBytes,
+						},
+					},
+				},
+				ExpectedActions: []testpkg.Action{},
+				ExpectedEvents:  []string{},
+			},
+			expectedErr: false,
+		},
+
 		"if certificate is in Issuing state, one CertificateRequests, and is ready, store the signed certificate, ca, and private key to an existing secret, and log an event": {
 			certificate: exampleBundle.Certificate,
 			builder: &testpkg.Builder{
@@ -949,15 +1034,13 @@ func TestIssuingController(t *testing.T) {
 						},
 					},
 					&corev1.Secret{
-						ObjectMeta: metav1.ObjectMeta{
-							Namespace: exampleBundle.Certificate.Namespace,
-							Name:      "output",
-							Annotations: map[string]string{
-								"my-custom": "annotation",
-							},
-							Labels: map[string]string{},
+						Namespace: exampleBundle.Certificate.Namespace,
+						Name:      "output",
+						Annotations: map[string]string{
+							"my-custom": "annotation",
 						},
-						Type: corev1.SecretTypeTLS,
+						Labels: map[string]string{},
+						Type:   corev1.SecretTypeTLS,
 					},
 				},
 				ExpectedActions: []testpkg.Action{
@@ -1003,15 +1086,13 @@ func TestIssuingController(t *testing.T) {
 						},
 					},
 					&corev1.Secret{
-						ObjectMeta: metav1.ObjectMeta{
-							Namespace: exampleBundle.Certificate.Namespace,
-							Name:      "output",
-							Annotations: map[string]string{
-								"my-custom": "annotation",
-							},
-							Labels: map[string]string{},
+						Namespace: exampleBundle.Certificate.Namespace,
+						Name:      "output",
+						Annotations: map[string]string{
+							"my-custom": "annotation",
 						},
-						Type: corev1.SecretTypeTLS,
+						Labels: map[string]string{},
+						Type:   corev1.SecretTypeTLS,
 					},
 				},
 				ExpectedActions: []testpkg.Action{
@@ -1058,15 +1139,13 @@ func TestIssuingController(t *testing.T) {
 						},
 					},
 					&corev1.Secret{
-						ObjectMeta: metav1.ObjectMeta{
-							Namespace: exampleBundle.Certificate.Namespace,
-							Name:      "output",
-							Annotations: map[string]string{
-								"my-custom": "annotation",
-							},
-							Labels: map[string]string{},
+						Namespace: exampleBundle.Certificate.Namespace,
+						Name:      "output",
+						Annotations: map[string]string{
+							"my-custom": "annotation",
 						},
-						Type: corev1.SecretTypeTLS,
+						Labels: map[string]string{},
+						Type:   corev1.SecretTypeTLS,
 					},
 				},
 				ExpectedActions: []testpkg.Action{
@@ -1187,12 +1266,10 @@ func TestIssuingController(t *testing.T) {
 						},
 					},
 					&corev1.Secret{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      exampleBundle.Certificate.Spec.SecretName,
-							Namespace: exampleBundle.Certificate.Namespace,
-							Annotations: map[string]string{
-								"my-custom": "annotation",
-							},
+						Name:      exampleBundle.Certificate.Spec.SecretName,
+						Namespace: exampleBundle.Certificate.Namespace,
+						Annotations: map[string]string{
+							"my-custom": "annotation",
 						},
 						Data: nil,
 						Type: corev1.SecretTypeTLS,
@@ -1233,14 +1310,12 @@ func TestIssuingController(t *testing.T) {
 						},
 					},
 					&corev1.Secret{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      exampleBundle.Certificate.Spec.SecretName,
-							Namespace: exampleBundle.Certificate.Namespace,
-							Annotations: map[string]string{
-								"my-custom": "annotation",
-							},
-							Labels: map[string]string{},
+						Name:      exampleBundle.Certificate.Spec.SecretName,
+						Namespace: exampleBundle.Certificate.Namespace,
+						Annotations: map[string]string{
+							"my-custom": "annotation",
 						},
+						Labels: map[string]string{},
 						Data: map[string][]byte{
 							corev1.TLSCertKey:       exampleBundleAlt.CertBytes,
 							corev1.TLSPrivateKeyKey: exampleBundleAlt.PrivateKeyBytes,
@@ -1276,14 +1351,12 @@ func TestIssuingController(t *testing.T) {
 						},
 					},
 					&corev1.Secret{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      exampleBundle.Certificate.Spec.SecretName,
-							Namespace: exampleBundle.Certificate.Namespace,
-							Annotations: map[string]string{
-								"my-custom": "annotation",
-							},
-							Labels: map[string]string{},
+						Name:      exampleBundle.Certificate.Spec.SecretName,
+						Namespace: exampleBundle.Certificate.Namespace,
+						Annotations: map[string]string{
+							"my-custom": "annotation",
 						},
+						Labels: map[string]string{},
 						Data: map[string][]byte{
 							corev1.TLSPrivateKeyKey: []byte("abc"),
 						},
@@ -1325,14 +1398,12 @@ func TestIssuingController(t *testing.T) {
 						},
 					},
 					&corev1.Secret{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      exampleBundle.Certificate.Spec.SecretName,
-							Namespace: exampleBundle.Certificate.Namespace,
-							Annotations: map[string]string{
-								"my-custom": "annotation",
-							},
-							Labels: map[string]string{},
+						Name:      exampleBundle.Certificate.Spec.SecretName,
+						Namespace: exampleBundle.Certificate.Namespace,
+						Annotations: map[string]string{
+							"my-custom": "annotation",
 						},
+						Labels: map[string]string{},
 						Data: map[string][]byte{
 							corev1.TLSCertKey:       exampleBundle.LocalTemporaryCertificateBytes, // Cert not valid but still matches private key
 							corev1.TLSPrivateKeyKey: exampleBundle.PrivateKeyBytes,
@@ -1864,6 +1935,9 @@ func TestIssuingController(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
+			for f, enabled := range test.featureGates {
+				featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, f, enabled)
+			}
 			fixedClock.SetTime(fixedClockStart)
 			test.builder.Clock = fixedClock
 			test.builder.T = t
@@ -1968,15 +2042,13 @@ func TestIssuingController_ServerSideApplyFailedIssuanceAttempts(t *testing.T) {
 				KubeObjects: []runtime.Object{
 					nextPrivateKeySecret,
 					&corev1.Secret{
-						ObjectMeta: metav1.ObjectMeta{
-							Namespace: exampleBundle.Certificate.Namespace,
-							Name:      "output",
-							Annotations: map[string]string{
-								"my-custom": "annotation",
-							},
-							Labels: map[string]string{},
+						Namespace: exampleBundle.Certificate.Namespace,
+						Name:      "output",
+						Annotations: map[string]string{
+							"my-custom": "annotation",
 						},
-						Type: corev1.SecretTypeTLS,
+						Labels: map[string]string{},
+						Type:   corev1.SecretTypeTLS,
 					},
 				},
 				ExpectedEvents: []string{
@@ -2174,8 +2246,10 @@ func failedIssuanceFixture(t *testing.T) failedIssuanceObjects {
 func mustSerializeApplyStatus(t *testing.T, crt *cmapi.Certificate, status cmapi.CertificateStatus) []byte {
 	t.Helper()
 	data, err := json.Marshal(&cmapi.Certificate{
-		TypeMeta:   metav1.TypeMeta{Kind: cmapi.CertificateKind, APIVersion: cmapi.SchemeGroupVersion.Identifier()},
-		ObjectMeta: metav1.ObjectMeta{Namespace: crt.Namespace, Name: crt.Name},
+		Kind:       cmapi.CertificateKind,
+		APIVersion: cmapi.SchemeGroupVersion.Identifier(),
+		Namespace:  crt.Namespace,
+		Name:       crt.Name,
 		Status:     status,
 	})
 	require.NoError(t, err)

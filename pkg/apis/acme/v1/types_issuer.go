@@ -323,7 +323,7 @@ type ACMEChallengeSolverHTTP01GatewayHTTPRoute struct {
 	// When solving an HTTP-01 challenge, cert-manager creates an HTTPRoute.
 	// cert-manager needs to know which parentRefs should be used when creating
 	// the HTTPRoute. Usually, the parentRef references a Gateway. See:
-	// https://gateway-api.sigs.k8s.io/api-types/httproute/#attaching-to-gateways
+	// https://gateway-api.sigs.k8s.io/reference/api-types/httproute/#attaching-to-gateways
 	// +optional
 	// +listType=atomic
 	ParentRefs []gwapi.ParentReference `json:"parentRefs,omitempty"`
@@ -862,6 +862,9 @@ type ACMEIssuerDNS01ProviderRFC2136 struct {
 	// when ``tsigSecretSecretRef`` and ``tsigKeyName`` are defined.
 	// Supported values are (case-insensitive): ``HMACMD5`` (default),
 	// ``HMACSHA1``, ``HMACSHA256`` or ``HMACSHA512``.
+	//
+	// ``HMACMD5`` and ``HMACSHA1`` are not recommended (RFC 8945 section 6).
+	// Use ``HMACSHA256`` or ``HMACSHA512`` instead.
 	// +optional
 	TSIGAlgorithm string `json:"tsigAlgorithm,omitempty"`
 

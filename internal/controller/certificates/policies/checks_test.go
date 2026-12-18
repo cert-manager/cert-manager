@@ -17,6 +17,7 @@ limitations under the License.
 package policies
 
 import (
+	"crypto/mldsa"
 	"testing"
 	"time"
 
@@ -24,11 +25,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	fakeclock "k8s.io/utils/clock/testing"
 
+	"github.com/cert-manager/cert-manager/internal/controller/feature"
 	"github.com/cert-manager/cert-manager/internal/pem"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
+	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
 	"github.com/cert-manager/cert-manager/pkg/util/pki"
 	testcrypto "github.com/cert-manager/cert-manager/test/unit/crypto"
 	"github.com/cert-manager/cert-manager/test/unit/gen"
@@ -66,12 +70,11 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 	}
 	ariSecret := func(notAfter time.Time) *corev1.Secret {
 		return &corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "something",
-				Annotations: map[string]string{
-					cmapi.IssuerNameAnnotationKey:  "testissuer",
-					cmapi.IssuerKindAnnotationKey:  "IssuerKind",
-					cmapi.IssuerGroupAnnotationKey: "group.example.com",
-				},
+			Name: "something",
+			Annotations: map[string]string{
+				cmapi.IssuerNameAnnotationKey:  "testissuer",
+				cmapi.IssuerKindAnnotationKey:  "IssuerKind",
+				cmapi.IssuerGroupAnnotationKey: "group.example.com",
 			},
 			Data: map[string][]byte{
 				corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
@@ -106,14 +109,15 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 		},
 		"trigger issuance as Secret does not contain any data": {
 			certificate: &cmapi.Certificate{Spec: cmapi.CertificateSpec{SecretName: "something"}},
-			secret:      &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "something"}},
+			secret:      &corev1.Secret{Name: "something"},
 			reason:      MissingData,
 			message:     "Issuing certificate as Secret does not contain any data",
 			reissue:     true,
 		},
 		"trigger issuance as Secret is missing private key": {
 			certificate: &cmapi.Certificate{Spec: cmapi.CertificateSpec{SecretName: "something"}},
-			secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "something"},
+			secret: &corev1.Secret{
+				Name: "something",
 				Data: map[string][]byte{corev1.TLSCertKey: []byte("test")},
 			},
 			reason:  MissingData,
@@ -122,7 +126,8 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 		},
 		"trigger issuance as Secret is missing certificate": {
 			certificate: &cmapi.Certificate{Spec: cmapi.CertificateSpec{SecretName: "something"}},
-			secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "something"},
+			secret: &corev1.Secret{
+				Name: "something",
 				Data: map[string][]byte{corev1.TLSPrivateKeyKey: []byte("test")},
 			},
 			reason:  MissingData,
@@ -131,7 +136,8 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 		},
 		"trigger issuance as Secret contains corrupt private key and certificate data": {
 			certificate: &cmapi.Certificate{Spec: cmapi.CertificateSpec{SecretName: "something"}},
-			secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "something"},
+			secret: &corev1.Secret{
+				Name: "something",
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: []byte("test"),
 					corev1.TLSCertKey:       []byte("test"),
@@ -143,7 +149,8 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 		},
 		"trigger issuance as Secret contains corrupt certificate data": {
 			certificate: &cmapi.Certificate{Spec: cmapi.CertificateSpec{SecretName: "something"}},
-			secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "something"},
+			secret: &corev1.Secret{
+				Name: "something",
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: testcrypto.MustCreatePEMPrivateKey(t),
 					corev1.TLSCertKey:       []byte("test"),
@@ -155,7 +162,8 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 		},
 		"trigger issuance as Secret contains corrupt private key data": {
 			certificate: &cmapi.Certificate{Spec: cmapi.CertificateSpec{SecretName: "something"}},
-			secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "something"},
+			secret: &corev1.Secret{
+				Name: "something",
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: []byte("invalid"),
 					corev1.TLSCertKey: testcrypto.MustCreateCert(t, testcrypto.MustCreatePEMPrivateKey(t),
@@ -169,7 +177,8 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 		},
 		"trigger issuance as Secret contains a non-matching key-pair": {
 			certificate: &cmapi.Certificate{Spec: cmapi.CertificateSpec{SecretName: "something"}},
-			secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "something"},
+			secret: &corev1.Secret{
+				Name: "something",
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: testcrypto.MustCreatePEMPrivateKey(t),
 					corev1.TLSCertKey: testcrypto.MustCreateCert(t, testcrypto.MustCreatePEMPrivateKey(t),
@@ -189,10 +198,9 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			}},
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "something",
-					Annotations: map[string]string{
-						cmapi.IssuerNameAnnotationKey: "oldissuer",
-					},
+				Name: "something",
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey: "oldissuer",
 				},
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
@@ -214,11 +222,10 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			}},
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "something",
-					Annotations: map[string]string{
-						cmapi.IssuerNameAnnotationKey: "testissuer",
-						cmapi.IssuerKindAnnotationKey: "OldIssuerKind",
-					},
+				Name: "something",
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey: "testissuer",
+					cmapi.IssuerKindAnnotationKey: "OldIssuerKind",
 				},
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
@@ -241,12 +248,11 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			}},
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "something",
-					Annotations: map[string]string{
-						cmapi.IssuerNameAnnotationKey:  "testissuer",
-						cmapi.IssuerKindAnnotationKey:  "IssuerKind",
-						cmapi.IssuerGroupAnnotationKey: "new.example.com",
-					},
+				Name: "something",
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey:  "testissuer",
+					cmapi.IssuerKindAnnotationKey:  "IssuerKind",
+					cmapi.IssuerGroupAnnotationKey: "new.example.com",
 				},
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
@@ -261,7 +267,8 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 		},
 		"trigger issuance as private key properties do not meet the requested properties": {
 			certificate: &cmapi.Certificate{Spec: cmapi.CertificateSpec{SecretName: "something"}},
-			secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "something"},
+			secret: &corev1.Secret{
+				Name: "something",
 				Data: func() map[string][]byte {
 					// generate a 521 bit EC private key, which is not the type of key
 					// configured in the Certificate resource
@@ -290,7 +297,8 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 		},
 		"trigger if the Secret contains a different private key than was used to sign the CSR": {
 			certificate: &cmapi.Certificate{Spec: cmapi.CertificateSpec{SecretName: "something"}},
-			secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "something"},
+			secret: &corev1.Secret{
+				Name: "something",
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
 					corev1.TLSCertKey: testcrypto.MustCreateCert(
@@ -325,12 +333,11 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			}},
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "something",
-					Annotations: map[string]string{
-						cmapi.IssuerNameAnnotationKey:  "testissuer",
-						cmapi.IssuerKindAnnotationKey:  "IssuerKind",
-						cmapi.IssuerGroupAnnotationKey: "group.example.com",
-					},
+				Name: "something",
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey:  "testissuer",
+					cmapi.IssuerKindAnnotationKey:  "IssuerKind",
+					cmapi.IssuerGroupAnnotationKey: "group.example.com",
 				},
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
@@ -366,12 +373,11 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			}},
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "something",
-					Annotations: map[string]string{
-						cmapi.IssuerNameAnnotationKey:  "testissuer",
-						cmapi.IssuerKindAnnotationKey:  "IssuerKind",
-						cmapi.IssuerGroupAnnotationKey: "group.example.com",
-					},
+				Name: "something",
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey:  "testissuer",
+					cmapi.IssuerKindAnnotationKey:  "IssuerKind",
+					cmapi.IssuerGroupAnnotationKey: "group.example.com",
 				},
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
@@ -404,12 +410,11 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			}},
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "something",
-					Annotations: map[string]string{
-						cmapi.IssuerNameAnnotationKey:  "testissuer",
-						cmapi.IssuerKindAnnotationKey:  "IssuerKind",
-						cmapi.IssuerGroupAnnotationKey: "group.example.com",
-					},
+				Name: "something",
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey:  "testissuer",
+					cmapi.IssuerKindAnnotationKey:  "IssuerKind",
+					cmapi.IssuerGroupAnnotationKey: "group.example.com",
 				},
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
@@ -432,12 +437,11 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			}},
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "something",
-					Annotations: map[string]string{
-						cmapi.IssuerNameAnnotationKey:  "testissuer",
-						cmapi.IssuerKindAnnotationKey:  "IssuerKind",
-						cmapi.IssuerGroupAnnotationKey: "group.example.com",
-					},
+				Name: "something",
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey:  "testissuer",
+					cmapi.IssuerKindAnnotationKey:  "IssuerKind",
+					cmapi.IssuerGroupAnnotationKey: "group.example.com",
 				},
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
@@ -463,12 +467,11 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			},
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "something",
-					Annotations: map[string]string{
-						cmapi.IssuerNameAnnotationKey:  "testissuer",
-						cmapi.IssuerKindAnnotationKey:  "IssuerKind",
-						cmapi.IssuerGroupAnnotationKey: "group.example.com",
-					},
+				Name: "something",
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey:  "testissuer",
+					cmapi.IssuerKindAnnotationKey:  "IssuerKind",
+					cmapi.IssuerGroupAnnotationKey: "group.example.com",
 				},
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
@@ -481,7 +484,7 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			},
 			reason:  Renewing,
-			message: "Renewing certificate as renewal was scheduled at 0001-01-01 00:00:00 +0000 UTC",
+			message: "Renewing certificate as renewal was scheduled at 0000-12-31 23:56:00 +0000 UTC",
 			reissue: true,
 		},
 		"trigger renewal if renewalTime is in the past": {
@@ -500,12 +503,11 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			},
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "something",
-					Annotations: map[string]string{
-						cmapi.IssuerNameAnnotationKey:  "testissuer",
-						cmapi.IssuerKindAnnotationKey:  "IssuerKind",
-						cmapi.IssuerGroupAnnotationKey: "group.example.com",
-					},
+				Name: "something",
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey:  "testissuer",
+					cmapi.IssuerKindAnnotationKey:  "IssuerKind",
+					cmapi.IssuerGroupAnnotationKey: "group.example.com",
 				},
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
@@ -518,7 +520,40 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			},
 			reason:  Renewing,
-			message: "Renewing certificate as renewal was scheduled at 0000-12-31 23:59:00 +0000 UTC",
+			message: "Renewing certificate as renewal was scheduled at 0000-12-31 23:56:00 +0000 UTC",
+			reissue: true,
+		},
+		"trigger renewal if renewalTime is nil and certificate is nearing expiry": {
+			certificate: &cmapi.Certificate{
+				Spec: cmapi.CertificateSpec{
+					CommonName: "example.com",
+					IssuerRef: cmmeta.IssuerReference{
+						Name:  "testissuer",
+						Kind:  "IssuerKind",
+						Group: "group.example.com",
+					},
+					RenewBefore: &metav1.Duration{Duration: time.Minute * 5},
+				},
+			},
+			secret: &corev1.Secret{
+				Name: "something",
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey:  "testissuer",
+					cmapi.IssuerKindAnnotationKey:  "IssuerKind",
+					cmapi.IssuerGroupAnnotationKey: "group.example.com",
+				},
+				Data: map[string][]byte{
+					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
+					corev1.TLSCertKey: testcrypto.MustCreateCertWithNotBeforeAfter(t, staticFixedPrivateKey,
+						&cmapi.Certificate{Spec: cmapi.CertificateSpec{CommonName: "example.com"}},
+						clock.Now().Add(time.Minute*-30),
+						// expires in 1 minute time
+						clock.Now().Add(time.Minute*1),
+					),
+				},
+			},
+			reason:  Renewing,
+			message: "Renewing certificate as renewal was scheduled at 0000-12-31 23:56:00 +0000 UTC",
 			reissue: true,
 		},
 		"does not trigger renewal if the x509 cert has been re-issued, but Certificate's renewal time has not been updated yet": {
@@ -537,12 +572,11 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			},
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "something",
-					Annotations: map[string]string{
-						cmapi.IssuerNameAnnotationKey:  "testissuer",
-						cmapi.IssuerKindAnnotationKey:  "IssuerKind",
-						cmapi.IssuerGroupAnnotationKey: "group.example.com",
-					},
+				Name: "something",
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey:  "testissuer",
+					cmapi.IssuerKindAnnotationKey:  "IssuerKind",
+					cmapi.IssuerGroupAnnotationKey: "group.example.com",
 				},
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
@@ -571,12 +605,11 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			},
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "something",
-					Annotations: map[string]string{
-						cmapi.IssuerNameAnnotationKey:  "testissuer",
-						cmapi.IssuerKindAnnotationKey:  "IssuerKind",
-						cmapi.IssuerGroupAnnotationKey: "group.example.com",
-					},
+				Name: "something",
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey:  "testissuer",
+					cmapi.IssuerKindAnnotationKey:  "IssuerKind",
+					cmapi.IssuerGroupAnnotationKey: "group.example.com",
 				},
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
@@ -599,7 +632,7 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			},
 			reason:  Renewing,
-			message: "Renewing certificate as renewal was scheduled at <nil>",
+			message: "Renewing certificate as renewal was scheduled at 0000-12-31 23:00:00 +0000 UTC",
 			reissue: true,
 		},
 		"trigger renewal at the ARI window start when the stored renewal time lies outside the window": {
@@ -614,7 +647,7 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			},
 			reason:  Renewing,
-			message: "Renewing certificate as renewal was scheduled at 0001-01-04 00:00:00 +0000 UTC",
+			message: "Renewing certificate as renewal was scheduled at 0000-12-31 23:00:00 +0000 UTC",
 			reissue: true,
 		},
 		"does not trigger renewal before the jittered renewal time inside an open ARI window": {
@@ -676,12 +709,11 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 				},
 			},
 			secret: &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: "something",
-					Annotations: map[string]string{
-						cmapi.IssuerNameAnnotationKey:  "testissuer",
-						cmapi.IssuerKindAnnotationKey:  "IssuerKind",
-						cmapi.IssuerGroupAnnotationKey: "group.example.com",
-					},
+				Name: "something",
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey:  "testissuer",
+					cmapi.IssuerKindAnnotationKey:  "IssuerKind",
+					cmapi.IssuerGroupAnnotationKey: "group.example.com",
 				},
 				Data: map[string][]byte{
 					corev1.TLSPrivateKeyKey: staticFixedPrivateKey,
@@ -714,6 +746,121 @@ func Test_NewTriggerPolicyChain(t *testing.T) {
 			if test.reissue != reissue {
 				t.Errorf("unexpected 'reissue' exp=%v, got=%v", test.reissue, reissue)
 			}
+		})
+	}
+}
+
+func Test_SecretPrivateKeyMismatchesSpec(t *testing.T) {
+	mldsaPEMPrivateKey := func(t *testing.T, params mldsa.Parameters) []byte {
+		pk, err := pki.GenerateMLDSAPrivateKey(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkData, err := pki.EncodePKCS8PrivateKey(pk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pkData
+	}
+	ecdsaPEMPrivateKey := func(t *testing.T, keySize int) []byte {
+		pk, err := pki.GenerateECPrivateKey(keySize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pkData, err := pki.EncodePKCS8PrivateKey(pk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pkData
+	}
+	rsaKey := testcrypto.MustCreatePEMPrivateKey(t)
+	mldsa44Key := mldsaPEMPrivateKey(t, mldsa.MLDSA44())
+	mldsa65Key := mldsaPEMPrivateKey(t, mldsa.MLDSA65())
+	ecdsaP256Key := ecdsaPEMPrivateKey(t, pki.ECCurve256)
+	ecdsaP384Key := ecdsaPEMPrivateKey(t, pki.ECCurve384)
+
+	tests := map[string]struct {
+		key        []byte
+		privateKey *cmapi.CertificatePrivateKey
+		reason     string
+		message    string
+		reissue    bool
+	}{
+		"trigger issuance when the algorithm changes from RSA to MLDSA": {
+			key:        rsaKey,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.MLDSAKeyAlgorithm},
+			reason:     SecretMismatch,
+			message:    "Existing private key is not up to date for spec: [spec.privateKey.algorithm]",
+			reissue:    true,
+		},
+		"trigger issuance when the algorithm changes from MLDSA to ECDSA": {
+			key:        mldsa65Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm},
+			reason:     SecretMismatch,
+			message:    "Existing private key is not up to date for spec: [spec.privateKey.algorithm]",
+			reissue:    true,
+		},
+		"trigger issuance when the ML-DSA parameter set changes from 65 to 87": {
+			key:        mldsa65Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.MLDSAKeyAlgorithm, Size: 87},
+			reason:     SecretMismatch,
+			message:    "Existing private key is not up to date for spec: [spec.privateKey.size]",
+			reissue:    true,
+		},
+		"trigger issuance when an ML-DSA-65 key is stored and size is unset": {
+			key:        mldsa65Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.MLDSAKeyAlgorithm},
+			reason:     SecretMismatch,
+			message:    "Existing private key is not up to date for spec: [spec.privateKey.size]",
+			reissue:    true,
+		},
+		"do nothing if an ML-DSA-65 key matches size 65": {
+			key:        mldsa65Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.MLDSAKeyAlgorithm, Size: 65},
+		},
+		"do nothing if an ML-DSA-44 key is stored and size is unset": {
+			key:        mldsa44Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.MLDSAKeyAlgorithm},
+		},
+		"do nothing if a P-384 key is stored and ECDSA size is unset": {
+			key:        ecdsaP384Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm},
+		},
+		// This function is in both the trigger and the readiness policy
+		// chains, so were a P-256 key to be reported as mismatching here,
+		// raising the implicit default for ECDSA would re-issue every
+		// affected Certificate in the cluster as soon as the new controller
+		// rolled out, and mark them all not Ready in the meantime. See
+		// previousDefaultECDSAKeySizes in pkg/util/pki.
+		"do nothing if a P-256 key, a previous default, is stored and ECDSA size is unset": {
+			key:        ecdsaP256Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm},
+		},
+		"do nothing if a P-256 key is stored and ECDSA size is pinned to 256": {
+			key:        ecdsaP256Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm, Size: 256},
+		},
+		// Pinning a size is how a user moves an existing Certificate onto a
+		// particular curve, so it must still trigger issuance.
+		"trigger issuance when a P-256 key is stored and ECDSA size is pinned to 384": {
+			key:        ecdsaP256Key,
+			privateKey: &cmapi.CertificatePrivateKey{Algorithm: cmapi.ECDSAKeyAlgorithm, Size: 384},
+			reason:     SecretMismatch,
+			message:    "Existing private key is not up to date for spec: [spec.privateKey.size]",
+			reissue:    true,
+		},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			reason, message, reissue := SecretPrivateKeyMismatchesSpec(Input{
+				Certificate: &cmapi.Certificate{Spec: cmapi.CertificateSpec{PrivateKey: test.privateKey}},
+				Secret: &corev1.Secret{Data: map[string][]byte{
+					corev1.TLSPrivateKeyKey: test.key,
+				}},
+			})
+			assert.Equal(t, test.reason, reason)
+			assert.Equal(t, test.message, message)
+			assert.Equal(t, test.reissue, reissue)
 		})
 	}
 }
@@ -820,7 +967,7 @@ func Test_SecretManagedLabelsAndAnnotationsManagedFieldsMismatch(t *testing.T) {
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
 			gotReason, gotMessage, gotViolation := SecretManagedLabelsAndAnnotationsManagedFieldsMismatch(fieldManager)(Input{
-				Secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{ManagedFields: test.secretManagedFields}, Data: test.secretData},
+				Secret: &corev1.Secret{ManagedFields: test.secretManagedFields, Data: test.secretData},
 			})
 
 			assert.Equal(t, test.expReason, gotReason, "unexpected reason")
@@ -840,31 +987,31 @@ func Test_SecretSecretTemplateMismatch(t *testing.T) {
 	}{
 		"if SecretTemplate is nil, Secret Annotations and Labels are nil, return false": {
 			tmpl:         nil,
-			secret:       &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Annotations: nil, Labels: nil}},
+			secret:       &corev1.Secret{Annotations: nil, Labels: nil},
 			expViolation: false,
 			expReason:    "",
 			expMessage:   "",
 		},
 		"if SecretTemplate is nil, Secret Annotations are nil, Labels are non-nil, return false": {
 			tmpl:         nil,
-			secret:       &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Annotations: nil, Labels: map[string]string{"foo": "bar"}}},
+			secret:       &corev1.Secret{Annotations: nil, Labels: map[string]string{"foo": "bar"}},
 			expViolation: false,
 			expReason:    "",
 			expMessage:   "",
 		},
 		"if SecretTemplate is nil, Secret Annotations are non-nil, Labels are nil, return false": {
 			tmpl:         nil,
-			secret:       &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"foo": "bar"}, Labels: nil}},
+			secret:       &corev1.Secret{Annotations: map[string]string{"foo": "bar"}, Labels: nil},
 			expViolation: false,
 			expReason:    "",
 			expMessage:   "",
 		},
 		"if SecretTemplate is nil, Secret Annotations and Labels are non-nil, return false": {
 			tmpl: nil,
-			secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			secret: &corev1.Secret{
 				Annotations: map[string]string{"foo": "bar"},
 				Labels:      map[string]string{"bar": "foo"},
-			}},
+			},
 			expViolation: false,
 			expReason:    "",
 			expMessage:   "",
@@ -874,10 +1021,10 @@ func Test_SecretSecretTemplateMismatch(t *testing.T) {
 				Annotations: map[string]string{"foo1": "bar1", "foo2": "bar2"},
 				Labels:      map[string]string{"abc": "123", "def": "456"},
 			},
-			secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			secret: &corev1.Secret{
 				Annotations: map[string]string{"foo1": "bar1", "foo2": "bar2"},
 				Labels:      nil,
-			}},
+			},
 			expViolation: false,
 			expReason:    "",
 			expMessage:   "",
@@ -887,10 +1034,10 @@ func Test_SecretSecretTemplateMismatch(t *testing.T) {
 				Annotations: map[string]string{"foo1": "bar1", "foo2": "bar2"},
 				Labels:      map[string]string{"abc": "123", "def": "456"},
 			},
-			secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			secret: &corev1.Secret{
 				Annotations: nil,
 				Labels:      map[string]string{"abc": "123", "def": "456"},
-			}},
+			},
 			expViolation: false,
 			expReason:    "",
 			expMessage:   "",
@@ -900,10 +1047,10 @@ func Test_SecretSecretTemplateMismatch(t *testing.T) {
 				Annotations: map[string]string{"foo1": "bar1", "foo2": "bar2"},
 				Labels:      map[string]string{"abc": "123", "def": "456"},
 			},
-			secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			secret: &corev1.Secret{
 				Annotations: map[string]string{"foo1": "bar2", "foo2": "bar1"},
 				Labels:      map[string]string{"abc": "123", "def": "456"},
-			}},
+			},
 			expViolation: true,
 			expReason:    SecretTemplateMismatch,
 			expMessage:   "Certificate's SecretTemplate Annotations missing or incorrect value on Secret",
@@ -913,10 +1060,10 @@ func Test_SecretSecretTemplateMismatch(t *testing.T) {
 				Annotations: map[string]string{"foo1": "bar1", "foo2": "bar2"},
 				Labels:      map[string]string{"abc": "123", "def": "456"},
 			},
-			secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			secret: &corev1.Secret{
 				Annotations: map[string]string{"foo1": "bar1", "foo2": "bar2"},
 				Labels:      map[string]string{"abc": "456", "def": "123"},
-			}},
+			},
 			expViolation: true,
 			expReason:    SecretTemplateMismatch,
 			expMessage:   "Certificate's SecretTemplate Labels missing or incorrect value on Secret",
@@ -926,10 +1073,10 @@ func Test_SecretSecretTemplateMismatch(t *testing.T) {
 				Annotations: map[string]string{"foo1": "bar1", "foo2": "bar2"},
 				Labels:      map[string]string{"abc": "123", "def": "456"},
 			},
-			secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			secret: &corev1.Secret{
 				Annotations: map[string]string{"foo1": "bar1", "foo2": "bar2"},
 				Labels:      map[string]string{"abc": "123", "def": "456"},
-			}},
+			},
 			expViolation: false,
 			expReason:    "",
 			expMessage:   "",
@@ -1229,7 +1376,7 @@ func Test_SecretSecretTemplateManagedFieldsMismatch(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			gotReason, gotMessage, gotViolation := SecretSecretTemplateManagedFieldsMismatch(fieldManager)(Input{
 				Certificate: &cmapi.Certificate{Spec: cmapi.CertificateSpec{SecretTemplate: test.tmpl}},
-				Secret:      &corev1.Secret{ObjectMeta: metav1.ObjectMeta{ManagedFields: test.secretManagedFields}, Data: map[string][]byte{}},
+				Secret:      &corev1.Secret{ManagedFields: test.secretManagedFields, Data: map[string][]byte{}},
 			})
 
 			assert.Equal(t, test.expReason, gotReason, "unexpected reason")
@@ -1572,14 +1719,12 @@ func Test_SecretAdditionalOutputFormatsManagedFieldsMismatch(t *testing.T) {
 					AdditionalOutputFormats: []cmapi.CertificateAdditionalOutputFormat{}},
 				},
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: "not-cert-manager", FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: "not-cert-manager", FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:tls-combined.pem": {}
 							}}`)},
-						},
 					},
 				},
 			},
@@ -1593,14 +1738,12 @@ func Test_SecretAdditionalOutputFormatsManagedFieldsMismatch(t *testing.T) {
 					AdditionalOutputFormats: []cmapi.CertificateAdditionalOutputFormat{}},
 				},
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: "not-cert-manager", FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: "not-cert-manager", FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:key.der": {}
 							}}`)},
-						},
 					},
 				},
 			},
@@ -1614,15 +1757,13 @@ func Test_SecretAdditionalOutputFormatsManagedFieldsMismatch(t *testing.T) {
 					AdditionalOutputFormats: []cmapi.CertificateAdditionalOutputFormat{}},
 				},
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: "not-cert-manager", FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: "not-cert-manager", FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:tls-combined.pem": {},
 								"f:key.der": {}
 							}}`)},
-						},
 					},
 				},
 			},
@@ -1636,14 +1777,12 @@ func Test_SecretAdditionalOutputFormatsManagedFieldsMismatch(t *testing.T) {
 					AdditionalOutputFormats: []cmapi.CertificateAdditionalOutputFormat{}},
 				},
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:tls-combined.pem": {}
 							}}`)},
-						},
 					},
 				},
 			},
@@ -1657,14 +1796,12 @@ func Test_SecretAdditionalOutputFormatsManagedFieldsMismatch(t *testing.T) {
 					AdditionalOutputFormats: []cmapi.CertificateAdditionalOutputFormat{}},
 				},
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:key.der": {}
 							}}`)},
-						},
 					},
 				},
 			},
@@ -1678,15 +1815,13 @@ func Test_SecretAdditionalOutputFormatsManagedFieldsMismatch(t *testing.T) {
 					AdditionalOutputFormats: []cmapi.CertificateAdditionalOutputFormat{}},
 				},
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:tls-combined.pem": {},
 								"f:key.der": {}
 							}}`)},
-						},
 					},
 				},
 			},
@@ -1702,14 +1837,12 @@ func Test_SecretAdditionalOutputFormatsManagedFieldsMismatch(t *testing.T) {
 					}},
 				},
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: "not-cert-manager", FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: "not-cert-manager", FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:tls-combined.pem": {}
 							}}`)},
-						},
 					},
 				},
 			},
@@ -1725,14 +1858,12 @@ func Test_SecretAdditionalOutputFormatsManagedFieldsMismatch(t *testing.T) {
 					}},
 				},
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: "not-cert-manager", FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: "not-cert-manager", FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:key.der": {}
 							}}`)},
-						},
 					},
 				},
 			},
@@ -1749,15 +1880,13 @@ func Test_SecretAdditionalOutputFormatsManagedFieldsMismatch(t *testing.T) {
 					}},
 				},
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: "not-cert-manager", FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: "not-cert-manager", FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:tls-combined.pem": {},
 								"f:key.der": {}
 							}}`)},
-						},
 					},
 				},
 			},
@@ -1773,14 +1902,12 @@ func Test_SecretAdditionalOutputFormatsManagedFieldsMismatch(t *testing.T) {
 					}},
 				},
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:tls-combined.pem": {}
 							}}`)},
-						},
 					},
 				},
 			},
@@ -1796,14 +1923,12 @@ func Test_SecretAdditionalOutputFormatsManagedFieldsMismatch(t *testing.T) {
 					}},
 				},
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:key.der": {}
 							}}`)},
-						},
 					},
 				},
 			},
@@ -1820,15 +1945,13 @@ func Test_SecretAdditionalOutputFormatsManagedFieldsMismatch(t *testing.T) {
 					}},
 				},
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:key.der": {},
 								"f:tls-combined.pem": {}
 							}}`)},
-						},
 					},
 				},
 			},
@@ -1845,19 +1968,17 @@ func Test_SecretAdditionalOutputFormatsManagedFieldsMismatch(t *testing.T) {
 					}},
 				},
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:key.der": {}
 							}}`)},
-							{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
+						{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:tls-combined.pem": {}
 							}}`)},
-						},
 					},
 				},
 			},
@@ -1874,21 +1995,19 @@ func Test_SecretAdditionalOutputFormatsManagedFieldsMismatch(t *testing.T) {
 					}},
 				},
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: fieldManager, FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:tls-combined.pem": {},
 								"f:key.der": {}
 							}}`)},
-							{Manager: "not-cert-manager", FieldsV1: metav1.NewFieldsV1(`
+						{Manager: "not-cert-manager", FieldsV1: metav1.NewFieldsV1(`
 							{"f:data": {
 								".": {},
 								"f:key.der": {},
 								"f:tls-combined.pem": {}
 							}}`)},
-						},
 					},
 				},
 			},
@@ -1937,14 +2056,12 @@ func Test_SecretOwnerReferenceManagedFieldMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: "cert-manager-test", FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: "cert-manager-test", FieldsV1: metav1.NewFieldsV1(`
 							{"f:metadata": {
 								"f:ownerReferences": {
 								"k:{\"uid\":\"4c71e68f-5271-4b8d-9df5-5eb71d130d7d\"}": {}
 							}}}`)},
-						},
 					},
 				},
 			},
@@ -1957,14 +2074,12 @@ func Test_SecretOwnerReferenceManagedFieldMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: "cert-manager-test", FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: "cert-manager-test", FieldsV1: metav1.NewFieldsV1(`
 								{"f:metadata": {
 								"f:ownerReferences": {
 								"k:{\"uid\":\"uid-123\"}": {}
 							}}}`)},
-						},
 					},
 				},
 			},
@@ -1977,14 +2092,12 @@ func Test_SecretOwnerReferenceManagedFieldMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: "not-cert-manager-test", FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: "not-cert-manager-test", FieldsV1: metav1.NewFieldsV1(`
 								{"f:metadata": {
 								"f:ownerReferences": {
 								"k:{\"uid\":\"uid-123\"}": {}
 							}}}`)},
-						},
 					},
 				},
 			},
@@ -2008,14 +2121,12 @@ func Test_SecretOwnerReferenceManagedFieldMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: "cert-manager-test", FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: "cert-manager-test", FieldsV1: metav1.NewFieldsV1(`
 								{"f:metadata": {
 								"f:ownerReferences": {
 								"k:{\"uid\":\"4c71e68f-5271-4b8d-9df5-5eb71d130d7d\"}": {}
 							}}}`)},
-						},
 					},
 				},
 			},
@@ -2028,14 +2139,12 @@ func Test_SecretOwnerReferenceManagedFieldMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: "cert-manager-test", FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: "cert-manager-test", FieldsV1: metav1.NewFieldsV1(`
 								{"f:metadata": {
 								"f:ownerReferences": {
 								"k:{\"uid\":\"uid-123\"}": {}
 							}}}`)},
-						},
 					},
 				},
 			},
@@ -2048,14 +2157,12 @@ func Test_SecretOwnerReferenceManagedFieldMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						ManagedFields: []metav1.ManagedFieldsEntry{
-							{Manager: "not-cert-manager-test", FieldsV1: metav1.NewFieldsV1(`
+					ManagedFields: []metav1.ManagedFieldsEntry{
+						{Manager: "not-cert-manager-test", FieldsV1: metav1.NewFieldsV1(`
 								{"f:metadata": {
 								"f:ownerReferences": {
 								"k:{\"uid\":\"uid-123\"}": {}
 							}}}`)},
-						},
 					},
 				},
 			},
@@ -2103,10 +2210,8 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						OwnerReferences: []metav1.OwnerReference{
-							{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
-						},
+					OwnerReferences: []metav1.OwnerReference{
+						{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
 					},
 				},
 			},
@@ -2119,11 +2224,9 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						OwnerReferences: []metav1.OwnerReference{
-							{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
-							{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
-						},
+					OwnerReferences: []metav1.OwnerReference{
+						{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
+						{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
 					},
 				},
 			},
@@ -2136,12 +2239,10 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						OwnerReferences: []metav1.OwnerReference{
-							{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
-							{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
-							{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Name: "test-certificate", UID: types.UID("uid-123"), Controller: new(true), BlockOwnerDeletion: new(true)},
-						},
+					OwnerReferences: []metav1.OwnerReference{
+						{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
+						{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
+						{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Name: "test-certificate", UID: types.UID("uid-123"), Controller: new(true), BlockOwnerDeletion: new(true)},
 					},
 				},
 			},
@@ -2154,12 +2255,10 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						OwnerReferences: []metav1.OwnerReference{
-							{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
-							{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
-							{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Name: "foo", UID: types.UID("uid-123"), Controller: new(true), BlockOwnerDeletion: new(true)},
-						},
+					OwnerReferences: []metav1.OwnerReference{
+						{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
+						{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
+						{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Name: "foo", UID: types.UID("uid-123"), Controller: new(true), BlockOwnerDeletion: new(true)},
 					},
 				},
 			},
@@ -2183,10 +2282,8 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						OwnerReferences: []metav1.OwnerReference{
-							{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
-						},
+					OwnerReferences: []metav1.OwnerReference{
+						{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
 					},
 				},
 			},
@@ -2199,11 +2296,9 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						OwnerReferences: []metav1.OwnerReference{
-							{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
-							{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
-						},
+					OwnerReferences: []metav1.OwnerReference{
+						{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
+						{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
 					},
 				},
 			},
@@ -2216,12 +2311,10 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						OwnerReferences: []metav1.OwnerReference{
-							{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
-							{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
-							{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Name: "test-certificate", UID: types.UID("uid-123"), Controller: new(true), BlockOwnerDeletion: new(true)},
-						},
+					OwnerReferences: []metav1.OwnerReference{
+						{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
+						{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
+						{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Name: "test-certificate", UID: types.UID("uid-123"), Controller: new(true), BlockOwnerDeletion: new(true)},
 					},
 				},
 			},
@@ -2234,12 +2327,10 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						OwnerReferences: []metav1.OwnerReference{
-							{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
-							{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
-							{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Name: "foo", UID: types.UID("uid-123"), Controller: new(true), BlockOwnerDeletion: new(true)},
-						},
+					OwnerReferences: []metav1.OwnerReference{
+						{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
+						{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
+						{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Name: "foo", UID: types.UID("uid-123"), Controller: new(true), BlockOwnerDeletion: new(true)},
 					},
 				},
 			},
@@ -2252,12 +2343,10 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						OwnerReferences: []metav1.OwnerReference{
-							{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
-							{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
-							{APIVersion: "acme.cert-manager.io/v1", Kind: "Certificate", Name: "test-certificate", UID: types.UID("uid-123"), Controller: new(true), BlockOwnerDeletion: new(true)},
-						},
+					OwnerReferences: []metav1.OwnerReference{
+						{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
+						{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
+						{APIVersion: "acme.cert-manager.io/v1", Kind: "Certificate", Name: "test-certificate", UID: types.UID("uid-123"), Controller: new(true), BlockOwnerDeletion: new(true)},
 					},
 				},
 			},
@@ -2270,12 +2359,10 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						OwnerReferences: []metav1.OwnerReference{
-							{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
-							{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
-							{APIVersion: "cert-manager.io/v1", Kind: "Issuer", Name: "test-certificate", UID: types.UID("uid-123"), Controller: new(true), BlockOwnerDeletion: new(true)},
-						},
+					OwnerReferences: []metav1.OwnerReference{
+						{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
+						{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
+						{APIVersion: "cert-manager.io/v1", Kind: "Issuer", Name: "test-certificate", UID: types.UID("uid-123"), Controller: new(true), BlockOwnerDeletion: new(true)},
 					},
 				},
 			},
@@ -2288,12 +2375,10 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						OwnerReferences: []metav1.OwnerReference{
-							{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
-							{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
-							{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Name: "test-certificate", UID: types.UID("uid-123"), Controller: new(false), BlockOwnerDeletion: new(true)},
-						},
+					OwnerReferences: []metav1.OwnerReference{
+						{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
+						{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
+						{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Name: "test-certificate", UID: types.UID("uid-123"), Controller: new(false), BlockOwnerDeletion: new(true)},
 					},
 				},
 			},
@@ -2306,12 +2391,10 @@ func Test_SecretOwnerReferenceMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						OwnerReferences: []metav1.OwnerReference{
-							{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
-							{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
-							{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Name: "test-certificate", UID: types.UID("uid-123"), Controller: new(true), BlockOwnerDeletion: new(false)},
-						},
+					OwnerReferences: []metav1.OwnerReference{
+						{APIVersion: "foo.bar/v1", Kind: "Foo", Name: "foo", UID: types.UID("abc"), Controller: new(false), BlockOwnerDeletion: new(false)},
+						{APIVersion: "bar.foo/v1", Kind: "Bar", Name: "bar", UID: types.UID("def"), Controller: new(true), BlockOwnerDeletion: new(true)},
+						{APIVersion: "cert-manager.io/v1", Kind: "Certificate", Name: "test-certificate", UID: types.UID("uid-123"), Controller: new(true), BlockOwnerDeletion: new(false)},
 					},
 				},
 			},
@@ -2483,10 +2566,8 @@ func Test_SecretCertificateNameAnnotationsMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						Annotations: map[string]string{
-							cmapi.CertificateNameKey: "test-certificate",
-						},
+					Annotations: map[string]string{
+						cmapi.CertificateNameKey: "test-certificate",
 					},
 				},
 			},
@@ -2498,10 +2579,8 @@ func Test_SecretCertificateNameAnnotationsMismatch(t *testing.T) {
 			input: Input{
 				Certificate: crt,
 				Secret: &corev1.Secret{
-					ObjectMeta: metav1.ObjectMeta{
-						Annotations: map[string]string{
-							cmapi.CertificateNameKey: "foo",
-						},
+					Annotations: map[string]string{
+						cmapi.CertificateNameKey: "foo",
 					},
 				},
 			},
@@ -2519,4 +2598,358 @@ func Test_SecretCertificateNameAnnotationsMismatch(t *testing.T) {
 			assert.Equal(t, test.expViolation, gotViolation)
 		})
 	}
+}
+
+// The controller only puts the NameConstraints extension in a CertificateRequest
+// if the NameConstraints feature gate is on. With the gate off, a Certificate
+// that has spec.nameConstraints must still match the request generated for it.
+func Test_CurrentCertificateRequestMismatchesSpec_NameConstraints(t *testing.T) {
+	pk := testcrypto.MustCreatePEMPrivateKey(t)
+	issuerRef := cmmeta.IssuerReference{Name: "testissuer", Kind: "IssuerKind", Group: "group.example.com"}
+	crt := &cmapi.Certificate{Spec: cmapi.CertificateSpec{
+		CommonName: "example.com",
+		IsCA:       true,
+		IssuerRef:  issuerRef,
+		NameConstraints: &cmapi.NameConstraints{
+			Permitted: &cmapi.NameConstraintItem{DNSDomains: []string{"example.com"}},
+		},
+	}}
+	input := Input{
+		Certificate: crt,
+		CurrentRevisionRequest: &cmapi.CertificateRequest{Spec: cmapi.CertificateRequestSpec{
+			IsCA:      true,
+			IssuerRef: issuerRef,
+			// Like the request the controller generates with the feature gate off,
+			// this one does not have the NameConstraints extension.
+			Request: testcrypto.MustGenerateCSRImpl(t, pk, crt),
+		}},
+	}
+
+	t.Run("feature gate off", func(t *testing.T) {
+		featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultMutableFeatureGate, feature.NameConstraints, false)
+
+		reason, message, mismatch := CurrentCertificateRequestMismatchesSpec(input)
+		assert.False(t, mismatch, "reason=%q message=%q", reason, message)
+	})
+
+	t.Run("feature gate on", func(t *testing.T) {
+		featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultMutableFeatureGate, feature.NameConstraints, true)
+
+		reason, message, mismatch := CurrentCertificateRequestMismatchesSpec(input)
+		assert.True(t, mismatch)
+		assert.Equal(t, RequestChanged, reason)
+		assert.Equal(t, "Fields on existing CertificateRequest resource not up to date: [spec.nameConstraints]", message)
+	})
+}
+
+func Test_CurrentCertificateNearingExpiry_RenewalDisabled(t *testing.T) {
+	clock := &fakeclock.FakeClock{}
+	pk := testcrypto.MustCreatePEMPrivateKey(t)
+	certPEM := testcrypto.MustCreateCert(t, pk, &cmapi.Certificate{
+		Spec: cmapi.CertificateSpec{CommonName: "example.com"},
+	})
+	input := Input{
+		Certificate: &cmapi.Certificate{
+			Spec: cmapi.CertificateSpec{
+				Renewal: &cmapi.CertificateRenewal{
+					Policy: cmapi.CertificateRenewalPolicyDisabled,
+				},
+			},
+		},
+		Secret: &corev1.Secret{
+			Data: map[string][]byte{corev1.TLSCertKey: certPEM},
+		},
+	}
+
+	reason, message, violation := CurrentCertificateNearingExpiry(clock)(input)
+	assert.Equal(t, "", reason)
+	assert.Equal(t, "", message)
+	assert.False(t, violation)
+}
+
+// Test_CurrentCertificateNearingExpiry_WindowError covers the renewal-window
+// error path (here an invalid cron expression). pki.RenewalTime previously
+// returned a nil time with an error, which crash-looped the trigger controller
+// with a nil pointer panic. It now returns the deterministic renewBefore-based
+// time alongside the error, so renewal is gated on that time and the error
+// surfaces as a WindowError violation only once renewal is actually due; a
+// certificate nowhere near expiry must not be flagged for re-issuance.
+func Test_CurrentCertificateNearingExpiry_WindowError(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	notBefore := now
+	notAfter := now.Add(30 * 24 * time.Hour)
+	pk := testcrypto.MustCreatePEMPrivateKey(t)
+	certPEM := testcrypto.MustCreateCertWithNotBeforeAfter(t, pk, &cmapi.Certificate{
+		Spec: cmapi.CertificateSpec{CommonName: "example.com"},
+	}, notBefore, notAfter)
+	input := Input{
+		Certificate: &cmapi.Certificate{
+			Spec: cmapi.CertificateSpec{
+				Renewal: &cmapi.CertificateRenewal{
+					Policy: cmapi.CertificateRenewalPolicyRenewBefore,
+					Windows: []cmapi.CertificateRenewalWindows{{
+						Cron:           "not a valid cron",
+						WindowDuration: &metav1.Duration{Duration: 5 * time.Minute},
+					}},
+				},
+			},
+		},
+		Secret: &corev1.Secret{
+			Data: map[string][]byte{corev1.TLSCertKey: certPEM},
+		},
+	}
+
+	t.Run("not yet due: no premature re-issuance despite the window error", func(t *testing.T) {
+		clock := fakeclock.NewFakeClock(now)
+		reason, message, violation := CurrentCertificateNearingExpiry(clock)(input)
+		assert.False(t, violation)
+		assert.Equal(t, "", reason)
+		assert.Equal(t, "", message)
+	})
+
+	t.Run("due: surface the window error as a violation", func(t *testing.T) {
+		// Past the certificate's NotAfter, so renewal is unambiguously due.
+		clock := fakeclock.NewFakeClock(notAfter.Add(time.Hour))
+		reason, _, violation := CurrentCertificateNearingExpiry(clock)(input)
+		assert.True(t, violation)
+		assert.Equal(t, WindowError, reason)
+	})
+}
+
+// Test_CurrentCertificateNearingExpiry_ARIMissesRenewalWindows asserts the Trigger Controller
+// baseline behaviour for issue #9639 when an ARI suggested window misses every spec.renewal.windows window.
+// See https://github.com/cert-manager/cert-manager/issues/9639
+func Test_CurrentCertificateNearingExpiry_ARIMissesRenewalWindows(t *testing.T) {
+	tests := map[string]struct {
+		certLifetime     time.Duration
+		renewBefore      time.Duration
+		renewalWindow    cmapi.CertificateRenewalWindows
+		ariWindowStart   time.Duration
+		ariWindowEnd     time.Duration
+		scheduledOffset  time.Duration
+		userWindowOffset time.Duration
+	}{
+		"90-day cert: user window at Day 30, ARI window at Days 60-65, renewal scheduled at Day 62": {
+			certLifetime: 90 * 24 * time.Hour,
+			renewBefore:  70 * 24 * time.Hour, // day 20
+			renewalWindow: cmapi.CertificateRenewalWindows{
+				Timezone:       "UTC",
+				WindowDuration: &metav1.Duration{Duration: 2 * time.Hour},
+				Cron:           "0 12 31 1 *", // Jan 31 12:00 (day 30 for notBefore=Jan 1)
+			},
+			ariWindowStart:   60 * 24 * time.Hour,
+			ariWindowEnd:     65 * 24 * time.Hour,
+			scheduledOffset:  62 * 24 * time.Hour,                             // Day 62
+			userWindowOffset: 30*24*time.Hour + 12*time.Hour + 30*time.Minute, // Day 30 12:30 (inside window)
+		},
+		"6-day short-lived cert: user window on Friday Day 1, ARI window at Days 4-5, renewal scheduled at Day 4.5": {
+			certLifetime: 6 * 24 * time.Hour,
+			renewBefore:  5 * 24 * time.Hour, // day 1 (Jan 2 00:00)
+			renewalWindow: cmapi.CertificateRenewalWindows{
+				Timezone:       "UTC",
+				WindowDuration: &metav1.Duration{Duration: 2 * time.Hour},
+				Cron:           "0 10 * * 5", // Friday 10:00 (day 1 for notBefore=Jan 1 Thursday)
+			},
+			ariWindowStart:   4 * 24 * time.Hour,                           // day 4 (Jan 5)
+			ariWindowEnd:     5 * 24 * time.Hour,                           // day 5 (Jan 6)
+			scheduledOffset:  4*24*time.Hour + 12*time.Hour,                // Day 4.5 (Jan 5 12:00)
+			userWindowOffset: 24*time.Hour + 10*time.Hour + 30*time.Minute, // Day 1 10:30 (inside window)
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			notBefore := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			notAfter := notBefore.Add(tc.certLifetime)
+			pk := testcrypto.MustCreatePEMPrivateKey(t)
+			certPEM := testcrypto.MustCreateCertWithNotBeforeAfter(t, pk, &cmapi.Certificate{
+				Spec: cmapi.CertificateSpec{CommonName: "example.com"},
+			}, notBefore, notAfter)
+
+			ariStart := notBefore.Add(tc.ariWindowStart)
+			ariEnd := notBefore.Add(tc.ariWindowEnd)
+			scheduledTime := notBefore.Add(tc.scheduledOffset)
+
+			crt := &cmapi.Certificate{
+				Spec: cmapi.CertificateSpec{
+					CommonName: "example.com",
+					IssuerRef: cmmeta.IssuerReference{
+						Name:  "test-issuer",
+						Kind:  cmapi.IssuerKind,
+						Group: "cert-manager.io",
+					},
+					RenewBefore: &metav1.Duration{Duration: tc.renewBefore},
+					Renewal: &cmapi.CertificateRenewal{
+						Policy:  cmapi.CertificateRenewalPolicyRenewBefore,
+						Windows: []cmapi.CertificateRenewalWindows{tc.renewalWindow},
+					},
+				},
+				Status: cmapi.CertificateStatus{
+					RenewalTime: &metav1.Time{Time: scheduledTime},
+				},
+			}
+
+			secret := &corev1.Secret{
+				Annotations: map[string]string{
+					cmapi.IssuerNameAnnotationKey:  "test-issuer",
+					cmapi.IssuerKindAnnotationKey:  cmapi.IssuerKind,
+					cmapi.IssuerGroupAnnotationKey: "cert-manager.io",
+				},
+				Data: map[string][]byte{
+					corev1.TLSCertKey:       certPEM,
+					corev1.TLSPrivateKeyKey: pk,
+				},
+			}
+
+			input := Input{
+				Certificate: crt,
+				Secret:      secret,
+				ARIRenewalInfo: &acmeapi.RenewalInfoResponse{
+					SuggestedWindow: acmeapi.RenewalInfoWindow{
+						Start: ariStart,
+						End:   ariEnd,
+					},
+				},
+			}
+
+			// Point 1: Before renewal window (Day 0.5)
+			t.Run("early: no renewal", func(t *testing.T) {
+				clock := fakeclock.NewFakeClock(notBefore.Add(12 * time.Hour))
+				reason, message, violation := CurrentCertificateNearingExpiry(clock)(input)
+				assert.False(t, violation)
+				assert.Equal(t, "", reason)
+				assert.Equal(t, "", message)
+
+				chainReason, _, chainReissue := NewTriggerPolicyChain(clock).Evaluate(input)
+				assert.False(t, chainReissue)
+				assert.Equal(t, "", chainReason)
+			})
+
+			// Point 2: During user's configured renewal window: Trigger Controller defers to ARI and does NOT reissue!
+			t.Run("during user renewal window: ignored by trigger controller because ARI window is in future", func(t *testing.T) {
+				clock := fakeclock.NewFakeClock(notBefore.Add(tc.userWindowOffset))
+				reason, message, violation := CurrentCertificateNearingExpiry(clock)(input)
+				assert.False(t, violation)
+				assert.Equal(t, "", reason)
+				assert.Equal(t, "", message)
+
+				chainReason, _, chainReissue := NewTriggerPolicyChain(clock).Evaluate(input)
+				assert.False(t, chainReissue)
+				assert.Equal(t, "", chainReason)
+			})
+
+			// Point 3: At ARI window start, but before scheduled renewal time: no renewal yet
+			t.Run("at ARI window start before scheduled time: no renewal", func(t *testing.T) {
+				clock := fakeclock.NewFakeClock(ariStart)
+				reason, message, violation := CurrentCertificateNearingExpiry(clock)(input)
+				assert.False(t, violation)
+				assert.Equal(t, "", reason)
+				assert.Equal(t, "", message)
+
+				chainReason, _, chainReissue := NewTriggerPolicyChain(clock).Evaluate(input)
+				assert.False(t, chainReissue)
+				assert.Equal(t, "", chainReason)
+			})
+
+			// Point 4: At scheduled ARI renewal time: renewal triggers with reason Renewing (not WindowError)
+			t.Run("at scheduled ARI renewal time: triggers renewal with reason Renewing", func(t *testing.T) {
+				clock := fakeclock.NewFakeClock(scheduledTime)
+				reason, message, violation := CurrentCertificateNearingExpiry(clock)(input)
+				assert.True(t, violation)
+				assert.Equal(t, Renewing, reason)
+				assert.Contains(t, message, "Renewing certificate as renewal was scheduled at")
+
+				chainReason, chainMessage, chainReissue := NewTriggerPolicyChain(clock).Evaluate(input)
+				assert.True(t, chainReissue)
+				assert.Equal(t, Renewing, chainReason)
+				assert.Contains(t, chainMessage, "Renewing certificate as renewal was scheduled at")
+			})
+		})
+	}
+}
+
+// Test_CurrentCertificateNearingExpiry_ARIWithRenewalWindows asserts CurrentCertificateNearingExpiry
+// baseline behaviour for issue #9639 when spec.renewal.windows is set.
+// See https://github.com/cert-manager/cert-manager/issues/9639
+func Test_CurrentCertificateNearingExpiry_ARIWithRenewalWindows(t *testing.T) {
+	notBefore := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	pk := testcrypto.MustCreatePEMPrivateKey(t)
+	certPEM := testcrypto.MustCreateCertWithNotBeforeAfter(t, pk, &cmapi.Certificate{
+		Spec: cmapi.CertificateSpec{
+			CommonName: "example.com",
+		},
+	}, notBefore, notBefore.Add(90*24*time.Hour))
+
+	renewalWindow := cmapi.CertificateRenewalWindows{
+		Timezone:       "UTC",
+		WindowDuration: &metav1.Duration{Duration: 2 * time.Hour},
+		Cron:           "0 12 31 1 *", // Jan 31 12:00 (Day 30)
+	}
+
+	makeInput := func(statusRenewalTime time.Time, ariStart, ariEnd time.Time) Input {
+		return Input{
+			Certificate: &cmapi.Certificate{
+				Spec: cmapi.CertificateSpec{
+					RenewBefore: &metav1.Duration{Duration: 70 * 24 * time.Hour},
+					Renewal: &cmapi.CertificateRenewal{
+						Policy:  cmapi.CertificateRenewalPolicyRenewBefore,
+						Windows: []cmapi.CertificateRenewalWindows{renewalWindow},
+					},
+				},
+				Status: cmapi.CertificateStatus{
+					RenewalTime: &metav1.Time{Time: statusRenewalTime},
+				},
+			},
+			Secret: &corev1.Secret{
+				Data: map[string][]byte{
+					corev1.TLSCertKey: certPEM,
+				},
+			},
+			ARIRenewalInfo: &acmeapi.RenewalInfoResponse{
+				SuggestedWindow: acmeapi.RenewalInfoWindow{
+					Start: ariStart,
+					End:   ariEnd,
+				},
+			},
+		}
+	}
+
+	t.Run("status.renewalTime outside suggested window: renews at window.Start", func(t *testing.T) {
+		// status.renewalTime is in the user's renewal window (Day 30), outside ARI window (Days 60-65).
+		userWindowTime := time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC)
+		ariStart := notBefore.Add(60 * 24 * time.Hour)
+		ariEnd := notBefore.Add(65 * 24 * time.Hour)
+		input := makeInput(userWindowTime, ariStart, ariEnd)
+
+		t.Run("at status.renewalTime before window.Start: no renewal", func(t *testing.T) {
+			clock := fakeclock.NewFakeClock(userWindowTime)
+			reason, message, violation := CurrentCertificateNearingExpiry(clock)(input)
+			assert.False(t, violation)
+			assert.Equal(t, "", reason)
+			assert.Equal(t, "", message)
+		})
+
+		t.Run("at window.Start: triggers renewal", func(t *testing.T) {
+			clock := fakeclock.NewFakeClock(ariStart)
+			reason, message, violation := CurrentCertificateNearingExpiry(clock)(input)
+			assert.True(t, violation)
+			assert.Equal(t, Renewing, reason)
+			assert.Equal(t, "Renewing certificate as renewal was scheduled at "+ariStart.String(), message)
+		})
+	})
+
+	t.Run("suggested window already ended: renews immediately", func(t *testing.T) {
+		// ARI window (Days 10-15) has already ended at Day 20, before user's renewal window (Day 30).
+		userWindowTime := time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC)
+		ariStart := notBefore.Add(10 * 24 * time.Hour)
+		ariEnd := notBefore.Add(15 * 24 * time.Hour)
+		input := makeInput(userWindowTime, ariStart, ariEnd)
+
+		clock := fakeclock.NewFakeClock(notBefore.Add(20 * 24 * time.Hour))
+		reason, message, violation := CurrentCertificateNearingExpiry(clock)(input)
+		assert.True(t, violation)
+		assert.Equal(t, Renewing, reason)
+		assert.Equal(t, "Renewing certificate as renewal was scheduled at "+ariStart.String(), message)
+	})
 }

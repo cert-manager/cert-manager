@@ -123,6 +123,8 @@ func TestAcme_Setup(t *testing.T) {
 		someEmail    = "test@test.com"
 		someEmailURL = fmt.Sprintf("mailto:%s", someEmail)
 
+		someAccountURI = "https://acme-v02.api.letsencrypt.org/acme/acct/1"
+
 		// to be used where we don't care what value is passed
 		someString = "test"
 
@@ -175,6 +177,8 @@ func TestAcme_Setup(t *testing.T) {
 		expectedRegisteredAcc *acmeapi.Account
 		// expected issuer conditions after Setup has been called.
 		expectedConditions []cmapi.IssuerCondition
+		// expected status.acme.uri after Setup has been called.
+		expectedAccountURI string
 		expectedEvents     []string
 		wantsErr           bool
 	}{
@@ -277,6 +281,7 @@ func TestAcme_Setup(t *testing.T) {
 				gen.SetIssuerACMEAccountURL(invalidURL)),
 			kfsKey:                     rsaPrivKey,
 			removeClientShouldBeCalled: true,
+			expectedAccountURI:         invalidURL,
 			expectedConditions: []cmapi.IssuerCondition{
 				*gen.IssuerConditionFrom(readyFalseCondition,
 					gen.SetIssuerConditionReason(errorInvalidURL),
@@ -295,6 +300,7 @@ func TestAcme_Setup(t *testing.T) {
 				gen.AddIssuerCondition(
 					*gen.IssuerConditionFrom(readyTrueCondition,
 						gen.SetIssuerConditionStatus(cmmeta.ConditionTrue)))),
+			expectedAccountURI: acmev2Prod,
 			expectedConditions: []cmapi.IssuerCondition{
 				*gen.IssuerConditionFrom(readyTrueCondition,
 					gen.SetIssuerConditionStatus(cmmeta.ConditionTrue),
@@ -475,7 +481,9 @@ func TestAcme_Setup(t *testing.T) {
 				Key: []byte(eabKey),
 			},
 				Contact: []string{"some@test.com"},
+				URI:     someAccountURI,
 			},
+			expectedAccountURI: someAccountURI,
 			expectedRegisteredAcc: &acmeapi.Account{ExternalAccountBinding: &acmeapi.ExternalAccountBinding{
 				KID: someString,
 				Key: []byte(eabKey),
@@ -667,7 +675,12 @@ func TestAcme_Setup(t *testing.T) {
 					return test.getRegAcc, test.getRegErr
 				},
 				FakeUpdateReg: func(ctx context.Context, a *acmeapi.Account) (*acmeapi.Account, error) {
-					return a, test.updateRegError
+					// The ACME client reads the account URI from the Location
+					// header, which the response to an account update does
+					// not have (RFC 8555 section 7.3.2).
+					updated := *a
+					updated.URI = ""
+					return &updated, test.updateRegError
 				},
 			}
 
@@ -725,6 +738,10 @@ func TestAcme_Setup(t *testing.T) {
 			diffErr := testutil.Diff(test.expectedConditions, gotConditions)
 			if diffErr != nil {
 				t.Errorf("Issuer conditions differ: %v", diffErr)
+			}
+
+			if gotURI := test.issuer.GetStatus().ACMEStatus().URI; gotURI != test.expectedAccountURI {
+				t.Errorf("Expected status.acme.uri %q, got %q", test.expectedAccountURI, gotURI)
 			}
 
 			// Verify that the expected events were recorded.
@@ -975,10 +992,8 @@ func TestValidateDNSSolvers(t *testing.T) {
 			},
 			secrets: []*corev1.Secret{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "acme-dns-secret",
-						Namespace: "default",
-					},
+					Name:      "acme-dns-secret",
+					Namespace: "default",
 					Data: map[string][]byte{
 						"account": []byte("test-account-data"),
 					},
@@ -1057,10 +1072,8 @@ func TestValidateDNSSolvers(t *testing.T) {
 			},
 			secrets: []*corev1.Secret{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "akamai-secret",
-						Namespace: "default",
-					},
+					Name:      "akamai-secret",
+					Namespace: "default",
 					Data: map[string][]byte{
 						"client-secret": []byte("test-client-secret"),
 						"client-token":  []byte("test-client-token"),
@@ -1127,10 +1140,8 @@ func TestValidateDNSSolvers(t *testing.T) {
 								DNS01: &cmacme.ACMEChallengeSolverDNS01{
 									AzureDNS: &cmacme.ACMEIssuerDNS01ProviderAzureDNS{
 										ClientSecret: &cmmeta.SecretKeySelector{
-											LocalObjectReference: cmmeta.LocalObjectReference{
-												Name: "azure-secret",
-											},
-											Key: "client-secret",
+											Name: "azure-secret",
+											Key:  "client-secret",
 										},
 									},
 								},
@@ -1141,10 +1152,8 @@ func TestValidateDNSSolvers(t *testing.T) {
 			},
 			secrets: []*corev1.Secret{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "azure-secret",
-						Namespace: "default",
-					},
+					Name:      "azure-secret",
+					Namespace: "default",
 					Data: map[string][]byte{
 						"client-secret": []byte("test-client-secret"),
 					},
@@ -1190,10 +1199,8 @@ func TestValidateDNSSolvers(t *testing.T) {
 								DNS01: &cmacme.ACMEChallengeSolverDNS01{
 									CloudDNS: &cmacme.ACMEIssuerDNS01ProviderCloudDNS{
 										ServiceAccount: &cmmeta.SecretKeySelector{
-											LocalObjectReference: cmmeta.LocalObjectReference{
-												Name: "clouddns-sa",
-											},
-											Key: "service-account-key",
+											Name: "clouddns-sa",
+											Key:  "service-account-key",
 										},
 									},
 								},
@@ -1204,10 +1211,8 @@ func TestValidateDNSSolvers(t *testing.T) {
 			},
 			secrets: []*corev1.Secret{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "clouddns-sa",
-						Namespace: "default",
-					},
+					Name:      "clouddns-sa",
+					Namespace: "default",
 					Data: map[string][]byte{
 						"service-account-key": []byte("test-sa-key"),
 					},
@@ -1229,10 +1234,8 @@ func TestValidateDNSSolvers(t *testing.T) {
 								DNS01: &cmacme.ACMEChallengeSolverDNS01{
 									CloudDNS: &cmacme.ACMEIssuerDNS01ProviderCloudDNS{
 										ServiceAccount: &cmmeta.SecretKeySelector{
-											LocalObjectReference: cmmeta.LocalObjectReference{
-												Name: "missing-secret",
-											},
-											Key: "service-account-key",
+											Name: "missing-secret",
+											Key:  "service-account-key",
 										},
 									},
 								},
@@ -1260,16 +1263,12 @@ func TestValidateDNSSolvers(t *testing.T) {
 								DNS01: &cmacme.ACMEChallengeSolverDNS01{
 									Cloudflare: &cmacme.ACMEIssuerDNS01ProviderCloudflare{
 										APIKey: &cmmeta.SecretKeySelector{
-											LocalObjectReference: cmmeta.LocalObjectReference{
-												Name: "cloudflare-api-key",
-											},
-											Key: "api-key",
+											Name: "cloudflare-api-key",
+											Key:  "api-key",
 										},
 										APIToken: &cmmeta.SecretKeySelector{
-											LocalObjectReference: cmmeta.LocalObjectReference{
-												Name: "cloudflare-api-token",
-											},
-											Key: "api-token",
+											Name: "cloudflare-api-token",
+											Key:  "api-token",
 										},
 									},
 								},
@@ -1280,19 +1279,15 @@ func TestValidateDNSSolvers(t *testing.T) {
 			},
 			secrets: []*corev1.Secret{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "cloudflare-api-key",
-						Namespace: "default",
-					},
+					Name:      "cloudflare-api-key",
+					Namespace: "default",
 					Data: map[string][]byte{
 						"api-key": []byte("test-api-key"),
 					},
 				},
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "cloudflare-api-token",
-						Namespace: "default",
-					},
+					Name:      "cloudflare-api-token",
+					Namespace: "default",
 					Data: map[string][]byte{
 						"api-token": []byte("test-api-token"),
 					},
@@ -1314,10 +1309,8 @@ func TestValidateDNSSolvers(t *testing.T) {
 								DNS01: &cmacme.ACMEChallengeSolverDNS01{
 									Cloudflare: &cmacme.ACMEIssuerDNS01ProviderCloudflare{
 										APIToken: &cmmeta.SecretKeySelector{
-											LocalObjectReference: cmmeta.LocalObjectReference{
-												Name: "cloudflare-api-token",
-											},
-											Key: "api-token",
+											Name: "cloudflare-api-token",
+											Key:  "api-token",
 										},
 									},
 								},
@@ -1328,10 +1321,8 @@ func TestValidateDNSSolvers(t *testing.T) {
 			},
 			secrets: []*corev1.Secret{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "cloudflare-api-token",
-						Namespace: "default",
-					},
+					Name:      "cloudflare-api-token",
+					Namespace: "default",
 					Data: map[string][]byte{
 						"api-token": []byte("test-api-token"),
 					},
@@ -1369,10 +1360,8 @@ func TestValidateDNSSolvers(t *testing.T) {
 			},
 			secrets: []*corev1.Secret{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "do-token",
-						Namespace: "default",
-					},
+					Name:      "do-token",
+					Namespace: "default",
 					Data: map[string][]byte{
 						"token": []byte("test-token"),
 					},
@@ -1439,10 +1428,8 @@ func TestValidateDNSSolvers(t *testing.T) {
 			},
 			secrets: []*corev1.Secret{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "tsig-secret",
-						Namespace: "default",
-					},
+					Name:      "tsig-secret",
+					Namespace: "default",
 					Data: map[string][]byte{
 						"tsig-key": []byte("test-tsig-key"),
 					},
@@ -1530,10 +1517,8 @@ func TestValidateDNSSolvers(t *testing.T) {
 											Key: "secret-access-key",
 										},
 										SecretAccessKeyID: &cmmeta.SecretKeySelector{
-											LocalObjectReference: cmmeta.LocalObjectReference{
-												Name: "route53-access-key-id",
-											},
-											Key: "access-key-id",
+											Name: "route53-access-key-id",
+											Key:  "access-key-id",
 										},
 									},
 								},
@@ -1544,19 +1529,15 @@ func TestValidateDNSSolvers(t *testing.T) {
 			},
 			secrets: []*corev1.Secret{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "route53-secret",
-						Namespace: "default",
-					},
+					Name:      "route53-secret",
+					Namespace: "default",
 					Data: map[string][]byte{
 						"secret-access-key": []byte("test-secret-access-key"),
 					},
 				},
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "route53-access-key-id",
-						Namespace: "default",
-					},
+					Name:      "route53-access-key-id",
+					Namespace: "default",
 					Data: map[string][]byte{
 						"access-key-id": []byte("test-access-key-id"),
 					},
@@ -1635,10 +1616,8 @@ func TestValidateDNSSolvers(t *testing.T) {
 			},
 			secrets: []*corev1.Secret{
 				{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      "do-token",
-						Namespace: "default",
-					},
+					Name:      "do-token",
+					Namespace: "default",
 					Data: map[string][]byte{
 						"token": []byte("test-token"),
 					},
@@ -1671,8 +1650,8 @@ func TestValidateDNSSolvers(t *testing.T) {
 			t.Parallel()
 
 			clusterIssuer := &cmapi.ClusterIssuer{
-				ObjectMeta: metav1.ObjectMeta{Name: tt.objectMeta.Name},
-				Spec:       tt.spec,
+				Name: tt.objectMeta.Name,
+				Spec: tt.spec,
 			}
 
 			runValidateDNSSolversTest(t, a, clusterIssuer, tt.wantWarnings, tt.wantWarningCount)

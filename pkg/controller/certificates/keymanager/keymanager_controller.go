@@ -56,6 +56,10 @@ const (
 	reasonCannotRegenerateKey = "CannotRegenerateKey"
 	reasonDeleted             = "Deleted"
 	reasonNotOwned            = "NotOwned"
+	reasonGenerateFailed      = "GenerateFailed"
+	reasonMLDSADisabled       = "MLDSAPrivateKeysDisabled"
+	reasonReused              = "Reused"
+	reasonReusedLegacyKey     = "ReusedLegacyKey"
 )
 
 var (
@@ -255,7 +259,7 @@ func (c *controller) createNextPrivateKeyRotationPolicyNever(ctx context.Context
 	}
 	violations := pki.PrivateKeyMatchesSpec(pk, crt.Spec)
 	if len(violations) > 0 {
-		c.recorder.Eventf(crt, corev1.EventTypeWarning, reasonCannotRegenerateKey, "User intervention required: existing private key in Secret %q does not match requirements on Certificate resource, mismatching fields: %v, but cert-manager cannot create new private key as the Certificate's .spec.privateKey.rotationPolicy is unset or set to Never. To allow cert-manager to create a new private key you can set .spec.privateKey.rotationPolicy to 'Always' (this will result in the private key being regenerated every time a cert is renewed) ", crt.Spec.SecretName, violations)
+		c.recorder.Eventf(crt, corev1.EventTypeWarning, reasonCannotRegenerateKey, "User intervention required: existing private key in Secret %q does not match requirements on Certificate resource, mismatching fields: %v, but cert-manager cannot create new private key as the Certificate's .spec.privateKey.rotationPolicy is set to 'Never'. To allow cert-manager to create a new private key you can set .spec.privateKey.rotationPolicy to 'Always' (this will result in the private key being regenerated every time a cert is renewed) ", crt.Spec.SecretName, violations)
 		// There is no next private key, so do not leave a stale or untrusted
 		// name in the status field while we wait for the user.
 		return c.setNextPrivateKeySecretName(ctx, crt, nil)
@@ -266,14 +270,35 @@ func (c *controller) createNextPrivateKeyRotationPolicyNever(ctx context.Context
 		return err
 	}
 
-	c.recorder.Event(crt, corev1.EventTypeNormal, "Reused", fmt.Sprintf("Reusing private key stored in existing Secret resource %q", s.Name))
+	c.recorder.Event(crt, corev1.EventTypeNormal, reasonReused, fmt.Sprintf("Reusing private key stored in existing Secret resource %q", s.Name))
+
+	// This is the only path on which a key stays on a superseded default
+	// indefinitely: rotationPolicy Never forbids replacing it, so unlike a
+	// Certificate with rotationPolicy Always it will not move to the current
+	// default by being renewed. Say so, otherwise nothing in the cluster
+	// reports that the key is on an older curve than a new Certificate would
+	// get.
+	if keySize, ok := pki.UsesPreviousDefaultECDSAKeySize(pk, crt.Spec); ok {
+		c.recorder.Eventf(crt, corev1.EventTypeNormal, reasonReusedLegacyKey,
+			"The private key in Secret %q is a P-%d key, generated under a previous default for spec.privateKey.size; a new Certificate would get a P-%d key. It is still valid and cert-manager will keep using it, but will not replace it because spec.privateKey.rotationPolicy is 'Never'. To move to P-%d, set spec.privateKey.rotationPolicy to 'Always'; the next renewal will then generate a new key. To stay on P-%d, record that by setting spec.privateKey.size to %d",
+			s.Name, keySize, pki.DefaultECDSAKeySize, pki.DefaultECDSAKeySize, keySize, keySize)
+	}
 
 	return c.setNextPrivateKeySecretName(ctx, crt, &nextPkSecret.Name)
 }
 
 func (c *controller) createAndSetNextPrivateKey(ctx context.Context, crt *cmapi.Certificate) error {
+	// The trigger controller doesn't start issuance for ML-DSA Certificates
+	// while the MLDSAPrivateKeys feature gate is disabled, so this is only
+	// defence in depth. Retrying wouldn't help, so no error is returned.
+	if crt.Spec.PrivateKey.Algorithm == cmapi.MLDSAKeyAlgorithm && !utilfeature.DefaultFeatureGate.Enabled(feature.MLDSAPrivateKeys) {
+		c.recorder.Event(crt, corev1.EventTypeWarning, reasonMLDSADisabled, "Not generating an ML-DSA private key because the MLDSAPrivateKeys feature gate is disabled")
+		return nil
+	}
+
 	pk, err := pki.GeneratePrivateKeyForCertificate(crt)
 	if err != nil {
+		c.recorder.Eventf(crt, corev1.EventTypeWarning, reasonGenerateFailed, "Failed to generate private key: %v", err)
 		return err
 	}
 
@@ -324,8 +349,9 @@ func (c *controller) setNextPrivateKeySecretName(ctx context.Context, crt *cmapi
 func (c *controller) updateOrApplyStatus(ctx context.Context, crt *cmapi.Certificate) error {
 	if utilfeature.DefaultFeatureGate.Enabled(feature.ServerSideApply) {
 		return internalcertificates.ApplyStatus(ctx, c.client, c.fieldManager, &cmapi.Certificate{
-			ObjectMeta: metav1.ObjectMeta{Namespace: crt.Namespace, Name: crt.Name},
-			Status:     cmapi.CertificateStatus{NextPrivateKeySecretName: crt.Status.NextPrivateKeySecretName},
+			Namespace: crt.Namespace,
+			Name:      crt.Name,
+			Status:    cmapi.CertificateStatus{NextPrivateKeySecretName: crt.Status.NextPrivateKeySecretName},
 		})
 	} else {
 		_, err := c.client.CertmanagerV1().Certificates(crt.Namespace).UpdateStatus(ctx, &cmapi.Certificate{
@@ -372,15 +398,13 @@ func (c *controller) createNewPrivateKeySecret(ctx context.Context, crt *cmapi.C
 	// that has not issued yet, and creating it here would let this Certificate
 	// later delete that one's Secret, or sign with its key.
 	s := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: crt.Namespace,
-			// TODO: handle certificate resources that have especially long names
-			GenerateName:    crt.Name + "-",
-			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(crt, certificateGvk)},
-			Labels: map[string]string{
-				cmapi.IsNextPrivateKeySecretLabelKey:      "true",
-				cmapi.PartOfCertManagerControllerLabelKey: "true",
-			},
+		Namespace: crt.Namespace,
+		// TODO: handle certificate resources that have especially long names
+		GenerateName:    crt.Name + "-",
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(crt, certificateGvk)},
+		Labels: map[string]string{
+			cmapi.IsNextPrivateKeySecretLabelKey:      "true",
+			cmapi.PartOfCertManagerControllerLabelKey: "true",
 		},
 		Data: map[string][]byte{
 			corev1.TLSPrivateKeyKey: pkData,

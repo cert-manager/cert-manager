@@ -149,16 +149,77 @@ Create chart name and version as used by the chart label.
 
 {{/*
 Labels that should be added on each resource
+
+.Values.global.commonLabels wins on a key collision.
+
+IMPORTANT: This function is standardized across all charts in the cert-manager GH organization.
+Any changes to this function should also be made in trust-manager, approver-policy, istio-csr, ...
+See https://github.com/cert-manager/cert-manager/issues/9348 for a list of linked PRs.
 */}}
 {{- define "labels" -}}
-app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+{{- $labels := dict "app.kubernetes.io/version" .Chart.AppVersion -}}
 {{- if eq .Values.creator "helm" }}
-app.kubernetes.io/managed-by: {{ .Release.Service }}
-helm.sh/chart: {{ include "chartName" . }}
-{{- end -}}
-{{- if .Values.global.commonLabels}}
-{{ toYaml .Values.global.commonLabels }}
+{{- $labels = merge $labels (dict
+      "app.kubernetes.io/managed-by" .Release.Service
+      "helm.sh/chart" (include "chartName" .)) }}
 {{- end }}
+{{- toYaml (mergeOverwrite $labels (.Values.global.commonLabels | default dict)) }}
+{{- end -}}
+
+{{/*
+Labels for a resource that belongs to one component.
+
+The identity labels lose to .Values.global.commonLabels. Templates whose
+identity labels a selector reads re-apply them after the merge.
+*/}}
+{{- define "cert-manager.controllerLabels" -}}
+{{- toYaml (mergeOverwrite
+      (dict "app" (include "cert-manager.name" .)
+            "app.kubernetes.io/name" (include "cert-manager.name" .)
+            "app.kubernetes.io/instance" .Release.Name
+            "app.kubernetes.io/component" "controller")
+      (include "labels" . | fromYaml)
+) }}
+{{- end -}}
+
+{{- define "cert-manager.certManagerLabels" -}}
+{{- toYaml (mergeOverwrite
+      (dict "app" (include "cert-manager.name" .)
+            "app.kubernetes.io/name" (include "cert-manager.name" .)
+            "app.kubernetes.io/instance" .Release.Name
+            "app.kubernetes.io/component" "cert-manager")
+      (include "labels" . | fromYaml)
+) }}
+{{- end -}}
+
+{{- define "cainjector.componentLabels" -}}
+{{- toYaml (mergeOverwrite
+      (dict "app" (include "cainjector.name" .)
+            "app.kubernetes.io/name" (include "cainjector.name" .)
+            "app.kubernetes.io/instance" .Release.Name
+            "app.kubernetes.io/component" "cainjector")
+      (include "labels" . | fromYaml)
+) }}
+{{- end -}}
+
+{{- define "webhook.componentLabels" -}}
+{{- toYaml (mergeOverwrite
+      (dict "app" (include "webhook.name" .)
+            "app.kubernetes.io/name" (include "webhook.name" .)
+            "app.kubernetes.io/instance" .Release.Name
+            "app.kubernetes.io/component" "webhook")
+      (include "labels" . | fromYaml)
+) }}
+{{- end -}}
+
+{{- define "startupapicheck.componentLabels" -}}
+{{- toYaml (mergeOverwrite
+      (dict "app" (include "startupapicheck.name" .)
+            "app.kubernetes.io/name" (include "startupapicheck.name" .)
+            "app.kubernetes.io/instance" .Release.Name
+            "app.kubernetes.io/component" "startupapicheck")
+      (include "labels" . | fromYaml)
+) }}
 {{- end -}}
 
 {{/*
@@ -245,11 +306,13 @@ usage through tuple/variable indirection.
 Labels for the CRD resources.
 */}}
 {{- define "cert-manager.crd-labels" -}}
-app: "{{ template "cert-manager.name" . }}"
-app.kubernetes.io/name: "{{ template "cert-manager.name" . }}"
-app.kubernetes.io/instance: "{{ .Release.Name }}"
-app.kubernetes.io/component: "crds"
-{{ include "labels" . }}
+{{- toYaml (mergeOverwrite
+      (dict "app" (include "cert-manager.name" .)
+            "app.kubernetes.io/name" (include "cert-manager.name" .)
+            "app.kubernetes.io/instance" .Release.Name
+            "app.kubernetes.io/component" "crds")
+      (include "labels" . | fromYaml)
+) }}
 {{- end -}}
 
 {{/*
@@ -263,5 +326,23 @@ set .installCRDs and disabled .crds.keep.
   {{- end }}
   {{- if and (.Values.installCRDs) (not .Values.crds.keep) }}
     {{- fail "ERROR: .crds.keep is not compatible with .installCRDs, please use .crds.enabled and .crds.keep instead" }}
+  {{- end }}
+{{- end -}}
+
+{{/*
+Check that an enabled external issuer sub-chart agrees with cert-manager on
+where ClusterIssuer Secrets live. Both controllers resolve them from their own
+--cluster-resource-namespace, and Helm cannot forward this chart's value into
+a sub-chart, so a mismatch would make Vault ClusterIssuers silently fail to
+find their Secrets. An empty sub-chart value means the release namespace, the
+same default this chart uses.
+*/}}
+{{- define "cert-manager.external-issuers-check" -}}
+  {{- if .Values.externalIssuers.vault }}
+    {{- $cmNamespace := .Values.clusterResourceNamespace | default (include "cert-manager.namespace" .) }}
+    {{- $vaultIssuerNamespace := dig "app" "issuer" "clusterResourceNamespace" "" (index .Values "vault-issuer") | default (include "cert-manager.namespace" .) }}
+    {{- if ne $cmNamespace $vaultIssuerNamespace }}
+      {{- fail (printf "ERROR: vault-issuer.app.issuer.clusterResourceNamespace is %q but cert-manager's clusterResourceNamespace is %q; they must match for Vault ClusterIssuers to find their Secrets. Set --set vault-issuer.app.issuer.clusterResourceNamespace=%s" $vaultIssuerNamespace $cmNamespace $cmNamespace) }}
+    {{- end }}
   {{- end }}
 {{- end -}}

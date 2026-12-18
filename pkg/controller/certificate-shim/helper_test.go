@@ -24,9 +24,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
 
+	"github.com/cert-manager/cert-manager/internal/controller/feature"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	cmutil "github.com/cert-manager/cert-manager/pkg/util"
+	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
 	"github.com/cert-manager/cert-manager/test/unit/gen"
 )
 
@@ -167,6 +170,47 @@ func Test_translateAnnotations(t *testing.T) {
 				a.Equal(cmapi.Ed25519KeyAlgorithm, crt.Spec.PrivateKey.Algorithm)
 				a.Equal(cmapi.PKCS8, crt.Spec.PrivateKey.Encoding)
 				a.Equal(cmapi.RotationPolicyAlways, crt.Spec.PrivateKey.RotationPolicy)
+			},
+		},
+		"rsa private key algorithm with default usages": {
+			crt: gen.Certificate("example-cert", gen.SetCertificateKeyUsages(cmapi.DefaultKeyUsages()...)),
+			annotations: map[string]string{
+				cmapi.PrivateKeyAlgorithmAnnotationKey: "RSA",
+			},
+			check: func(a *assert.Assertions, crt *cmapi.Certificate) {
+				a.Equal(cmapi.RSAKeyAlgorithm, crt.Spec.PrivateKey.Algorithm)
+				a.Equal(cmapi.DefaultKeyUsages(), crt.Spec.Usages)
+			},
+		},
+		"ecdsa private key algorithm with default usages": {
+			crt: gen.Certificate("example-cert", gen.SetCertificateKeyUsages(cmapi.DefaultKeyUsages()...)),
+			annotations: map[string]string{
+				cmapi.PrivateKeyAlgorithmAnnotationKey: "ECDSA",
+			},
+			check: func(a *assert.Assertions, crt *cmapi.Certificate) {
+				a.Equal(cmapi.ECDSAKeyAlgorithm, crt.Spec.PrivateKey.Algorithm)
+				a.Equal([]cmapi.KeyUsage{cmapi.UsageDigitalSignature}, crt.Spec.Usages)
+			},
+		},
+		"ed25519 private key algorithm with default usages": {
+			crt: gen.Certificate("example-cert", gen.SetCertificateKeyUsages(cmapi.DefaultKeyUsages()...)),
+			annotations: map[string]string{
+				cmapi.PrivateKeyAlgorithmAnnotationKey: "Ed25519",
+			},
+			check: func(a *assert.Assertions, crt *cmapi.Certificate) {
+				a.Equal(cmapi.Ed25519KeyAlgorithm, crt.Spec.PrivateKey.Algorithm)
+				a.Equal([]cmapi.KeyUsage{cmapi.UsageDigitalSignature}, crt.Spec.Usages)
+			},
+		},
+		"ecdsa private key algorithm with explicit usages": {
+			crt: gen.Certificate("example-cert", gen.SetCertificateKeyUsages(cmapi.DefaultKeyUsages()...)),
+			annotations: map[string]string{
+				cmapi.PrivateKeyAlgorithmAnnotationKey: "ECDSA",
+				cmapi.UsagesAnnotationKey:              "digital signature,key encipherment",
+			},
+			check: func(a *assert.Assertions, crt *cmapi.Certificate) {
+				a.Equal(cmapi.ECDSAKeyAlgorithm, crt.Spec.PrivateKey.Algorithm)
+				a.Equal([]cmapi.KeyUsage{cmapi.UsageDigitalSignature, cmapi.UsageKeyEncipherment}, crt.Spec.Usages)
 			},
 		},
 		"nil annotations": {
@@ -326,6 +370,79 @@ func Test_translateAnnotations(t *testing.T) {
 	}
 }
 
+func Test_translateAnnotations_MLDSA(t *testing.T) {
+	tests := map[string]struct {
+		annotations    map[string]string
+		featureEnabled bool
+		check          func(*assert.Assertions, *cmapi.Certificate)
+		expectedError  error
+	}{
+		"ML-DSA with defaulted size and usages": {
+			annotations: map[string]string{
+				cmapi.PrivateKeyAlgorithmAnnotationKey: "MLDSA",
+			},
+			featureEnabled: true,
+			check: func(a *assert.Assertions, crt *cmapi.Certificate) {
+				a.Equal(cmapi.MLDSAKeyAlgorithm, crt.Spec.PrivateKey.Algorithm)
+				a.Equal(0, crt.Spec.PrivateKey.Size)
+				a.Equal([]cmapi.KeyUsage{cmapi.UsageDigitalSignature}, crt.Spec.Usages)
+			},
+		},
+		"ML-DSA with size and allowed usages": {
+			annotations: map[string]string{
+				cmapi.PrivateKeyAlgorithmAnnotationKey: "MLDSA",
+				cmapi.PrivateKeySizeAnnotationKey:      "87",
+				cmapi.UsagesAnnotationKey:              "digital signature,server auth",
+			},
+			featureEnabled: true,
+			check: func(a *assert.Assertions, crt *cmapi.Certificate) {
+				a.Equal(cmapi.MLDSAKeyAlgorithm, crt.Spec.PrivateKey.Algorithm)
+				a.Equal(87, crt.Spec.PrivateKey.Size)
+				a.Equal([]cmapi.KeyUsage{cmapi.UsageDigitalSignature, cmapi.UsageServerAuth}, crt.Spec.Usages)
+			},
+		},
+		"ML-DSA with feature gate disabled": {
+			annotations: map[string]string{
+				cmapi.PrivateKeyAlgorithmAnnotationKey: "MLDSA",
+			},
+			expectedError: errInvalidIngressAnnotation,
+		},
+		"ML-DSA with unsupported size": {
+			annotations: map[string]string{
+				cmapi.PrivateKeyAlgorithmAnnotationKey: "MLDSA",
+				cmapi.PrivateKeySizeAnnotationKey:      "256",
+			},
+			featureEnabled: true,
+			expectedError:  errInvalidIngressAnnotation,
+		},
+		"ML-DSA with forbidden usages": {
+			annotations: map[string]string{
+				cmapi.PrivateKeyAlgorithmAnnotationKey: "MLDSA",
+				cmapi.UsagesAnnotationKey:              "digital signature,key encipherment",
+			},
+			featureEnabled: true,
+			expectedError:  errInvalidIngressAnnotation,
+		},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultMutableFeatureGate, feature.MLDSAPrivateKeys, tc.featureEnabled)
+			crt := gen.Certificate("example-cert", gen.SetCertificateKeyUsages(cmapi.DefaultKeyUsages()...))
+
+			err := translateAnnotations(crt, tc.annotations)
+
+			if tc.expectedError != nil {
+				assertErrorIs(t, err, tc.expectedError)
+			} else {
+				assert.NoError(t, err)
+			}
+			if tc.check != nil {
+				tc.check(assert.New(t), crt)
+			}
+		})
+	}
+}
+
 // assertErrorIs checks that the supplied error has the target error in its chain.
 // TODO Upgrade to next release of testify package which has this built in.
 func assertErrorIs(t *testing.T, err, target error) {
@@ -380,6 +497,41 @@ func Test_translateAnnotations_invalidAnnotationValues(t *testing.T) {
 	}
 }
 
+// Test_translateAnnotations_subjectCSVErrorNamesCorrectAnnotation checks that
+// when a subject annotation holds a value that cannot be parsed as CSV, the
+// returned error names the annotation that was actually at fault. The
+// organizationalunits branch previously reported the error against the
+// subject-organizations annotation, pointing the Ingress author at the wrong
+// field.
+func Test_translateAnnotations_subjectCSVErrorNamesCorrectAnnotation(t *testing.T) {
+	// A bare double quote inside an unquoted field is not valid CSV, so
+	// SplitWithEscapeCSV fails and translateAnnotations surfaces the error.
+	const malformedCSV = `a"b`
+
+	tests := map[string]struct {
+		annotationKey string
+	}{
+		"organizations": {
+			annotationKey: cmapi.SubjectOrganizationsAnnotationKey,
+		},
+		"organizationalunits": {
+			annotationKey: cmapi.SubjectOrganizationalUnitsAnnotationKey,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			crt := gen.Certificate("example-cert")
+			err := translateAnnotations(crt, map[string]string{tc.annotationKey: malformedCSV})
+			assertErrorIs(t, err, errInvalidIngressAnnotation)
+			if assert.Error(t, err) {
+				assert.Contains(t, err.Error(), tc.annotationKey,
+					"error should name the annotation that was actually at fault")
+			}
+		})
+	}
+}
+
 // Test_translateAnnotations_validAnnotationValuesWithWhitespace ensures that,
 // when a valid annotation value contains surrounding whitespace, the shim
 // trims it before storing so the resulting Certificate passes admission
@@ -387,6 +539,7 @@ func Test_translateAnnotations_invalidAnnotationValues(t *testing.T) {
 func Test_translateAnnotations_validAnnotationValuesWithWhitespace(t *testing.T) {
 	crt := gen.Certificate("example-cert")
 	annotations := map[string]string{
+		cmapi.AltNamesAnnotationKey:    "www.example.com, example.com",
 		cmapi.IPSANAnnotationKey:       "1.2.3.4, 5.6.7.8",
 		cmapi.EmailsAnnotationKey:      "test@example.com, admin@example.com",
 		cmapi.DurationAnnotationKey:    "2160h",
@@ -394,6 +547,7 @@ func Test_translateAnnotations_validAnnotationValuesWithWhitespace(t *testing.T)
 	}
 	err := translateAnnotations(crt, annotations)
 	if assert.NoError(t, err) {
+		assert.Equal(t, []string{"www.example.com", "example.com"}, crt.Spec.DNSNames)
 		assert.Equal(t, []string{"1.2.3.4", "5.6.7.8"}, crt.Spec.IPAddresses)
 		assert.Equal(t, []string{"test@example.com", "admin@example.com"}, crt.Spec.EmailAddresses)
 	}
