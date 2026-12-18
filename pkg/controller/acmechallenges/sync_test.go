@@ -1044,9 +1044,9 @@ func Test_HandleError(t *testing.T) {
 		},
 		{
 			name:        "ACME 4xx response marks the challenge Errored",
-			err:         &acmeapi.Error{StatusCode: 404},
+			err:         &acmeapi.Error{StatusCode: 404, Detail: "<html>response body</html>"},
 			wantState:   cmacme.Errored,
-			wantReason:  "Failed to retrieve Order resource: 404 : ",
+			wantReason:  "Failed to retrieve Order resource: the ACME server returned an HTTP 404 response which is not an RFC 8555 problem document; the response body has been omitted and can be found in the cert-manager logs",
 			wantErrBack: false,
 		},
 		{
