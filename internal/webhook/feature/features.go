@@ -100,7 +100,7 @@ const (
 	// CertificateDeletionPolicy enables the spec.deletionPolicy field of the
 	// Certificate resource, which lets each Certificate decide whether its
 	// Secret is deleted together with it. When the gate is disabled the
-	// webhook rejects Certificates that set the field.
+	// webhook rejects new or changed non-empty policies.
 	// Github Issue: https://github.com/cert-manager/cert-manager/issues/9085
 	CertificateDeletionPolicy featuregate.Feature = "CertificateDeletionPolicy"
 )

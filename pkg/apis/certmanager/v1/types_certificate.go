@@ -353,9 +353,9 @@ type CertificateSpec struct {
 	// `Orphan`.
 	//
 	// This is a Beta feature enabled by default. It sits behind the
-	// `CertificateDeletionPolicy` feature gate: with the gate disabled on the
-	// webhook the field is rejected, and with the gate disabled on the
-	// controller the field is ignored.
+	// `CertificateDeletionPolicy` feature gate. When disabled, the webhook
+	// rejects new or changed non-empty policies. Existing policies can be
+	// cleared or left unchanged. The controller ignores stored policies.
 	// +optional
 	DeletionPolicy CertificateDeletionPolicy `json:"deletionPolicy,omitempty"`
 

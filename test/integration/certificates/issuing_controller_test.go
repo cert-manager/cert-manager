@@ -1047,12 +1047,10 @@ func Test_IssuingController_DeletionPolicy(t *testing.T) {
 		CMClient:                  cmClient,
 		SharedInformerFactory:     cmFactory,
 		Clock:                     clock.RealClock{},
-		ContextOptions: controllerpkg.ContextOptions{
-			// The controller-wide default stays Orphan; only the field moves.
-			CertificateOptions: controllerpkg.CertificateOptions{EnableOwnerRef: false},
-		},
-		Recorder:     framework.NewEventRecorder(t, scheme),
-		FieldManager: fieldManager,
+		// Keep the controller default at Orphan while changing the field.
+		EnableOwnerRef: false,
+		Recorder:       framework.NewEventRecorder(t, scheme),
+		FieldManager:   fieldManager,
 	}
 	ctrl, queue, mustSync, err := issuing.NewController(logf.Log, &controllerContext)
 	require.NoError(t, err)

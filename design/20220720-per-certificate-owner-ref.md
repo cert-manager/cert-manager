@@ -175,8 +175,10 @@ cert-manager would have to change in a few places.
 The `CertificateDeletionPolicy` gate is Beta and enabled by default on the
 webhook and controller. The webhook leaves an unset field empty so the
 controller can apply the current cluster default. With the gate disabled,
-the webhook rejects a non-empty field and the controller ignores any stored
-value and uses the cluster default. Configure both components consistently.
+the webhook rejects new or changed non-empty policies. Existing policies
+can be cleared or left unchanged so that status updates can still proceed.
+The controller ignores stored policies and uses the cluster default.
+Configure both components consistently.
 
 **PostIssuancePolicyChain**
 

@@ -1241,6 +1241,21 @@ func TestValidateCertificate_DeletionPolicyFeatureGateDisabled(t *testing.T) {
 		field.Forbidden(fldPath.Child("deletionPolicy"), "Feature gate CertificateDeletionPolicy must be enabled on both webhook and controller to use the `deletionPolicy` field"),
 	}, errs)
 
+	updated := crt.DeepCopy()
+	updated.Spec.CommonName = "updated"
+	errs, _ = ValidateUpdateCertificate(someAdmissionRequest, crt, updated)
+	assert.Empty(t, errs, "unrelated updates must still be allowed")
+
+	updated.Spec.DeletionPolicy = internalcmapi.CertificateDeletionPolicyOrphan
+	errs, _ = ValidateUpdateCertificate(someAdmissionRequest, crt, updated)
+	assert.ElementsMatch(t, []*field.Error{
+		field.Forbidden(fldPath.Child("deletionPolicy"), "Feature gate CertificateDeletionPolicy must be enabled on both webhook and controller to use the `deletionPolicy` field"),
+	}, errs)
+
+	updated.Spec.DeletionPolicy = ""
+	errs, _ = ValidateUpdateCertificate(someAdmissionRequest, crt, updated)
+	assert.Empty(t, errs, "an existing policy can be cleared")
+
 	crt.Spec.DeletionPolicy = ""
 	errs, _ = ValidateCertificate(someAdmissionRequest, crt)
 	assert.Empty(t, errs, "an unset field must still be accepted while the gate is disabled")
