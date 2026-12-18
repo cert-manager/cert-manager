@@ -42,6 +42,7 @@ import (
 	safepem "github.com/cert-manager/cert-manager/internal/pem"
 	"github.com/cert-manager/cert-manager/pkg/acme"
 	acmecl "github.com/cert-manager/cert-manager/pkg/acme/client"
+	acmeutil "github.com/cert-manager/cert-manager/pkg/acme/util"
 	cmacme "github.com/cert-manager/cert-manager/pkg/apis/acme/v1"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	logf "github.com/cert-manager/cert-manager/pkg/logs"
@@ -104,7 +105,7 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 			if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
 				log.Error(err, "failed to update Order status due to a 4xx error, marking Order as failed")
 				c.setOrderState(&o.Status, string(cmacme.Errored))
-				o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %v", err)
+				o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %s", acmeutil.SafeErrorMessage(err))
 				return nil
 			}
 		}
@@ -186,7 +187,7 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 		if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
 			log.Error(err, "failed to retrieve the ACME order (4xx error) marking Order as failed")
 			c.setOrderState(&o.Status, string(cmacme.Errored))
-			o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %v", err)
+			o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %s", acmeutil.SafeErrorMessage(err))
 			return nil
 		}
 	}
@@ -210,7 +211,7 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 			if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
 				log.Error(err, "failed to update Order status due to a 4xx error, marking Order as failed")
 				c.setOrderState(&o.Status, string(cmacme.Errored))
-				o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %v", err)
+				o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %s", acmeutil.SafeErrorMessage(err))
 				return nil
 			}
 		}
@@ -245,7 +246,7 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 			if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
 				log.Error(err, "failed to update Order status due to a 4xx error, marking Order as failed")
 				c.setOrderState(&o.Status, string(cmacme.Errored))
-				o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %v", err)
+				o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %s", acmeutil.SafeErrorMessage(err))
 				return nil
 			}
 		}
@@ -330,7 +331,7 @@ func (c *controller) createOrder(ctx context.Context, cl acmecl.Interface, o *cm
 		if !isRetryableError(err) {
 			log.Error(err, "failed to create Order resource due to bad request, marking Order as failed")
 			c.setOrderState(&o.Status, string(cmacme.Errored))
-			o.Status.Reason = fmt.Sprintf("Failed to create Order: %v", err)
+			o.Status.Reason = fmt.Sprintf("Failed to create Order: %s", acmeutil.SafeErrorMessage(err))
 			return nil
 		}
 		return fmt.Errorf("error creating new order: %v", err)
@@ -420,7 +421,7 @@ func (c *controller) fetchMetadataForAuthorizations(ctx context.Context, o *cmac
 			if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
 				log.Error(err, "failed to fetch authorization metadata from acme server")
 				c.setOrderState(&o.Status, string(cmacme.Errored))
-				o.Status.Reason = fmt.Sprintf("Failed to fetch authorization: %v", err)
+				o.Status.Reason = fmt.Sprintf("Failed to fetch authorization: %s", acmeutil.SafeErrorMessage(err))
 				return nil
 			}
 		}
@@ -588,7 +589,7 @@ func (c *controller) finalizeOrder(ctx context.Context, cl acmecl.Interface, o *
 		if ok && acmeGetOrderErr.StatusCode >= 400 && acmeGetOrderErr.StatusCode < 500 {
 			log.Error(err, "failed to retrieve the ACME order (4xx error) marking Order as failed")
 			c.setOrderState(&o.Status, string(cmacme.Errored))
-			o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %v", err)
+			o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %s", acmeutil.SafeErrorMessage(err))
 			return nil
 		}
 		if getOrderErr != nil {
@@ -606,7 +607,7 @@ func (c *controller) finalizeOrder(ctx context.Context, cl acmecl.Interface, o *
 	if ok && acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
 		log.Error(err, "failed to finalize Order resource due to bad request, marking Order as failed")
 		c.setOrderState(&o.Status, string(cmacme.Errored))
-		o.Status.Reason = fmt.Sprintf("Failed to finalize Order: %v", err)
+		o.Status.Reason = fmt.Sprintf("Failed to finalize Order: %s", acmeutil.SafeErrorMessage(err))
 		return nil
 	}
 
@@ -621,7 +622,7 @@ func (c *controller) finalizeOrder(ctx context.Context, cl acmecl.Interface, o *
 		if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
 			log.Error(err, "failed to update Order status due to a 4xx error, marking Order as failed")
 			c.setOrderState(&o.Status, string(cmacme.Errored))
-			o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %v", errUpdate)
+			o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %s", acmeutil.SafeErrorMessage(errUpdate))
 			return nil
 		}
 		if acmeErr.StatusCode >= 500 {
@@ -683,7 +684,7 @@ func (c *controller) syncCertificateData(ctx context.Context, cl acmecl.Interfac
 		if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
 			log.Error(err, "failed to update Order status due to a 4xx error, marking Order as failed")
 			c.setOrderState(&o.Status, string(cmacme.Errored))
-			o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %v", err)
+			o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %s", acmeutil.SafeErrorMessage(err))
 			return nil
 		}
 	}
@@ -710,7 +711,7 @@ func (c *controller) syncCertificateDataWithOrder(ctx context.Context, cl acmecl
 		if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
 			log.Error(err, "failed to retrieve issued certificate from ACME server")
 			c.setOrderState(&o.Status, string(cmacme.Errored))
-			o.Status.Reason = fmt.Sprintf("Failed to retrieve signed certificate: %v", err)
+			o.Status.Reason = fmt.Sprintf("Failed to retrieve signed certificate: %s", acmeutil.SafeErrorMessage(err))
 			return nil
 		}
 	}
