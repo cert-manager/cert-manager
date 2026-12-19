@@ -13,7 +13,7 @@ require (
 	github.com/cloudflare/cloudflare-go/v7 v7.16.0
 	github.com/hashicorp/vault/api v1.23.0
 	github.com/onsi/ginkgo/v2 v2.38.0
-	github.com/onsi/gomega v1.45.1
+	github.com/onsi/gomega v1.46.0
 	github.com/spf13/pflag v1.1.0
 	k8s.io/api v0.37.4
 	k8s.io/apiextensions-apiserver v0.37.4
