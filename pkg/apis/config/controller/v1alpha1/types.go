@@ -90,7 +90,7 @@ type ControllerConfiguration struct {
 	EnableGatewayAPI *bool `json:"enableGatewayAPI,omitempty"`
 
 	// Specifies whether the ListenerSet controller should be enabled with-in cert-manager.
-	// This along with ListenerSet feature gate enabled allows the user to consume ListenerSet
+	// This along with the ListenerSets feature gate enabled allows the user to consume ListenerSet
 	// for self-service TLS.
 	//
 	// Deprecated: use GatewayAPIConfig.EnableListenerSet instead.
@@ -277,7 +277,7 @@ type GatewayAPIConfig struct {
 	Enabled *bool `json:"enabled,omitempty"`
 
 	// EnableListenerSet specifies whether the ListenerSet controller should be enabled
-	// within cert-manager. This along with the ListenerSet feature gate enabled allows
+	// within cert-manager. This along with the ListenerSets feature gate enabled allows
 	// the user to consume ListenerSet for self-service TLS.
 	EnableListenerSet *bool `json:"enableListenerSet,omitempty"`
 
