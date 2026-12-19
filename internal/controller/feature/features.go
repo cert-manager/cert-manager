@@ -217,6 +217,24 @@ const (
 	// Design: https://github.com/cert-manager/cert-manager/blob/master/design/20261007.mldsa-private-keys.md
 	// Github Issue: https://github.com/cert-manager/cert-manager/issues/8929
 	MLDSAPrivateKeys featuregate.Feature = "MLDSAPrivateKeys"
+
+	// Owner: @tlwr
+	// Alpha: v1.23
+	//
+	// VaultTokenCache reuses Vault client tokens across sign and issuer
+	// health-check logins for the same issuer. Kubernetes, AppRole,
+	// client-certificate, and AWS logins are cached for the auth lease, ending
+	// one minute early when the lease is longer than that. A token from
+	// tokenSecretRef is not cached. A token with auth.num_uses above zero is
+	// not cached, and concurrent signers each log in for their own. Rotating
+	// or deleting a Secret the login reads takes effect on the next sign. A
+	// Vault 403 during sign, for a token that came from the cache, drops that
+	// entry when it still holds the token this client presented, and the sign
+	// is tried once more. A token another caller already stored is kept and
+	// used for that retry. A login error on that retry is returned for the
+	// caller to retry, as it would retry a failure to build the client. The
+	// gate is off by default.
+	VaultTokenCache featuregate.Feature = "VaultTokenCache"
 )
 
 func init() {
@@ -245,6 +263,7 @@ var defaultCertManagerFeatureGates = map[featuregate.Feature]featuregate.Feature
 	ACMEHTTP01IngressPathTypeExact:                   {Default: true, PreRelease: featuregate.Beta},
 	ACMEUseARI:                                       {Default: false, PreRelease: featuregate.Alpha},
 	MLDSAPrivateKeys:                                 {Default: false, PreRelease: featuregate.Alpha},
+	VaultTokenCache:                                  {Default: false, PreRelease: featuregate.Alpha},
 
 	// NB: Deprecated + removed feature gates are kept here.
 	// `featuregate.Deprecated` exists, but will cause the featuregate library
