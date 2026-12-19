@@ -55,7 +55,7 @@ func TestSync(t *testing.T) {
 	defer func(d time.Duration) { FinalizeTimeout = d }(FinalizeTimeout)
 	FinalizeTimeout = 100 * time.Millisecond
 
-	nowTime := time.Now()
+	nowTime := time.Now().Truncate(time.Second)
 	nowMetaTime := metav1.NewTime(nowTime)
 	fixedClock := fakeclock.NewFakeClock(nowTime)
 
@@ -415,7 +415,113 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 	testOrderProcessingExpired.Status.FailureTime = &nowMetaTime
 	testOrderProcessingExpired.Status.Reason = fmt.Sprintf("ACME server did not issue the certificate before the order expired at %s", testACMEOrderProcessingExpired.Expires.Format(time.RFC3339))
 
+	retryAfterTime := metav1.NewTime(nowTime.Add(25 * time.Hour))
+	acmeRateLimited := &acmeapi.Error{
+		StatusCode:  http.StatusTooManyRequests,
+		ProblemType: "urn:ietf:params:acme:error:rateLimited",
+		Detail:      "test rate limit",
+		Header:      http.Header{"Retry-After": {"90000"}},
+	}
+	rateLimitedOrder := testOrder.DeepCopy()
+	rateLimitedOrder.Status.State = cmacme.Pending
+	rateLimitedOrder.Status.RetryAfter = &retryAfterTime
+	rateLimitedOrder.Status.Reason = fmt.Sprintf("ACME server rate limited Order creation, retrying after %s: %v", retryAfterTime.Format(time.RFC3339), acmeRateLimited)
+	elapsedRateLimitedOrder := rateLimitedOrder.DeepCopy()
+	elapsedRateLimitedOrder.Status.RetryAfter = new(nowMetaTime)
+	absoluteRateLimitError := *acmeRateLimited
+	absoluteRateLimitError.Header = http.Header{"Retry-After": {retryAfterTime.UTC().Format(http.TimeFormat)}}
+	extendedRateLimitedOrder := rateLimitedOrder.DeepCopy()
+	extendedRateLimitedOrder.Status.Reason = fmt.Sprintf("ACME server rate limited Order creation, retrying after %s: %v", retryAfterTime.UTC().Format(time.RFC3339), &absoluteRateLimitError)
+	createdOrder := testOrder.DeepCopy()
+	createdOrder.Status = cmacme.OrderStatus{State: cmacme.Pending, URL: testACMEOrderPending.URI, FinalizeURL: testACMEOrderPending.FinalizeURL, Authorizations: []cmacme.ACMEAuthorization{{URL: "http://authzurl"}}}
+	failedRateLimitedOrder := testOrder.DeepCopy()
+	failedRateLimitedOrder.Status.State = cmacme.Errored
+	failedRateLimitedOrder.Status.FailureTime = &nowMetaTime
+	noRetryAfterError := *acmeRateLimited
+	noRetryAfterError.Header = nil
+	failedRateLimitedOrder.Status.Reason = fmt.Sprintf("Failed to create Order: %v", &noRetryAfterError)
+	unavailableRateLimit := *acmeRateLimited
+	unavailableRateLimit.StatusCode = http.StatusServiceUnavailable
+	unavailableRateLimit.Header = http.Header{"Retry-After": {"invalid"}}
+	failedUnavailableOrder := failedRateLimitedOrder.DeepCopy()
+	failedUnavailableOrder.Status.Reason = fmt.Sprintf("Failed to create Order: %v", &unavailableRateLimit)
+
 	tests := map[string]testT{
+		"use issuance backoff for a rate limit problem with HTTP 503 and an invalid Retry-After": {
+			order: testOrder,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrder},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"), "status", failedUnavailableOrder.Namespace, failedUnavailableOrder)),
+				},
+			},
+			acmeClient: &acmecl.FakeACME{FakeAuthorizeOrder: func(context.Context, []acmeapi.AuthzID, ...acmeapi.OrderOption) (*acmeapi.Order, error) {
+				return nil, &unavailableRateLimit
+			}},
+		},
+		"persist and schedule an ACME rate limit Retry-After on newOrder": {
+			order: testOrder,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrder},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"), "status", rateLimitedOrder.Namespace, rateLimitedOrder)),
+				},
+			},
+			acmeClient: &acmecl.FakeACME{FakeAuthorizeOrder: func(context.Context, []acmeapi.AuthzID, ...acmeapi.OrderOption) (*acmeapi.Order, error) {
+				return nil, acmeRateLimited
+			}},
+			shouldSchedule: true,
+			scheduleDelay:  25 * time.Hour,
+		},
+		"honor a persisted newOrder rate limit deadline after a restart or informer event": {
+			order: rateLimitedOrder,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, rateLimitedOrder},
+				ExpectedActions:    []testpkg.Action{},
+			},
+			acmeClient:     &acmecl.FakeACME{},
+			shouldSchedule: true,
+			scheduleDelay:  25 * time.Hour,
+		},
+		"retry a rate limited newOrder after its deadline and clear the delay": {
+			order: elapsedRateLimitedOrder,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, elapsedRateLimitedOrder},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"), "status", createdOrder.Namespace, createdOrder)),
+				},
+			},
+			acmeClient: &acmecl.FakeACME{FakeAuthorizeOrder: func(context.Context, []acmeapi.AuthzID, ...acmeapi.OrderOption) (*acmeapi.Order, error) {
+				return testACMEOrderPending, nil
+			}},
+		},
+		"reschedule a repeated rate limit with an HTTP-date Retry-After": {
+			order: elapsedRateLimitedOrder,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, elapsedRateLimitedOrder},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"), "status", extendedRateLimitedOrder.Namespace, extendedRateLimitedOrder)),
+				},
+			},
+			acmeClient: &acmecl.FakeACME{FakeAuthorizeOrder: func(context.Context, []acmeapi.AuthzID, ...acmeapi.OrderOption) (*acmeapi.Order, error) {
+				return nil, &absoluteRateLimitError
+			}},
+			shouldSchedule: true,
+			scheduleDelay:  25 * time.Hour,
+		},
+		"fail a rate limited newOrder without a usable Retry-After to use issuance backoff": {
+			order: testOrder,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrder},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"), "status", failedRateLimitedOrder.Namespace, failedRateLimitedOrder)),
+				},
+			},
+			acmeClient: &acmecl.FakeACME{FakeAuthorizeOrder: func(context.Context, []acmeapi.AuthzID, ...acmeapi.OrderOption) (*acmeapi.Order, error) {
+				return nil, &noRetryAfterError
+			}},
+		},
+
 		"create a new order with the acme server, set the order url on the status resource and return nil to avoid cache timing issues": {
 			order: testOrder,
 			builder: &testpkg.Builder{
@@ -1399,6 +1505,77 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 			}
 			runTest(t, test)
 		})
+	}
+
+	t.Run("retries a failed status write without calling newOrder again", func(t *testing.T) {
+		builder := &testpkg.Builder{
+			T:                  t,
+			Clock:              fakeclock.NewFakeClock(nowTime),
+			CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrder},
+		}
+		builder.Init()
+		defer builder.Stop()
+		cw := &controllerWrapper{}
+		if _, _, err := cw.Register(builder.Context); err != nil {
+			t.Fatal(err)
+		}
+		var calls int
+		cw.accountRegistry = &accountstest.FakeRegistry{
+			GetClientFunc: func(string) (acmecl.Interface, error) {
+				return &acmecl.FakeACME{FakeAuthorizeOrder: func(context.Context, []acmeapi.AuthzID, ...acmeapi.OrderOption) (*acmeapi.Order, error) {
+					calls++
+					return nil, acmeRateLimited
+				}}, nil
+			},
+		}
+		cw.scheduledWorkQueue = &schedulertest.FakeScheduler{AddFunc: func(_ types.NamespacedName, delay time.Duration) {
+			if delay != 25*time.Hour {
+				t.Errorf("retry delay = %v, want 25h", delay)
+			}
+		}}
+		var writes int
+		builder.FakeCMClient().PrependReactor("update", "orders", func(action coretesting.Action) (bool, runtime.Object, error) {
+			if action.GetSubresource() == "status" {
+				writes++
+				if writes == 1 {
+					return true, nil, errors.New("simulated status update failure")
+				}
+			}
+			return false, nil, nil
+		})
+		builder.Start()
+		if err := cw.Sync(t.Context(), testOrder); err == nil {
+			t.Fatal("expected status update to fail")
+		}
+		for range 2 {
+			// The next reconcile retries the write. Further stale-cache
+			// reconciles should wait without writing or contacting the CA.
+			if err := cw.Sync(t.Context(), testOrder); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if calls != 1 || writes != 2 {
+			t.Errorf("got %d ACME calls and %d status writes, want one and two", calls, writes)
+		}
+		order, err := cw.cmClient.AcmeV1().Orders(testOrder.Namespace).Get(t.Context(), testOrder.Name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !retryAfterTime.Equal(order.Status.RetryAfter) {
+			t.Errorf("persisted deadline = %v, want %v", order.Status.RetryAfter, retryAfterTime)
+		}
+	})
+}
+
+func TestNewOrderRetryTime(t *testing.T) {
+	now := time.Date(2026, time.January, 1, 0, 0, 0, 500_000_000, time.UTC)
+	if got, want := newOrderRetryTime(now, "60"), now.Truncate(time.Second).Add(61*time.Second); !got.Equal(want) {
+		t.Errorf("rounded retry time = %v, want %v", got, want)
+	}
+	for _, header := range []string{"", "0", "-2", "+60", "0.5", "9223372036854775807", "Thu, 01 Jan 2026 00:00:00 GMT"} {
+		if got := newOrderRetryTime(now, header); !got.IsZero() {
+			t.Errorf("retry time for %q = %v, want no deadline", header, got)
+		}
 	}
 }
 

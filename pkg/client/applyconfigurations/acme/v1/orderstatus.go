@@ -52,6 +52,9 @@ type OrderStatusApplyConfiguration struct {
 	// FailureTime stores the time that this order failed.
 	// This is used to influence garbage collection and back-off.
 	FailureTime *metav1.Time `json:"failureTime,omitempty"`
+	// RetryAfter is the earliest time at which the ACME server permits another
+	// attempt to create this Order following a rate limit response.
+	RetryAfter *metav1.Time `json:"retryAfter,omitempty"`
 }
 
 // OrderStatusApplyConfiguration constructs a declarative configuration of the OrderStatus type for use with
@@ -120,5 +123,13 @@ func (b *OrderStatusApplyConfiguration) WithReason(value string) *OrderStatusApp
 // If called multiple times, the FailureTime field is set to the value of the last call.
 func (b *OrderStatusApplyConfiguration) WithFailureTime(value metav1.Time) *OrderStatusApplyConfiguration {
 	b.FailureTime = &value
+	return b
+}
+
+// WithRetryAfter sets the RetryAfter field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the RetryAfter field is set to the value of the last call.
+func (b *OrderStatusApplyConfiguration) WithRetryAfter(value metav1.Time) *OrderStatusApplyConfiguration {
+	b.RetryAfter = &value
 	return b
 }

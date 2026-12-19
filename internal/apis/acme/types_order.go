@@ -119,6 +119,10 @@ type OrderStatus struct {
 	// FailureTime stores the time that this order failed.
 	// This is used to influence garbage collection and back-off.
 	FailureTime *metav1.Time
+
+	// RetryAfter is the earliest time at which the ACME server permits another
+	// attempt to create this Order following a rate limit response.
+	RetryAfter *metav1.Time
 }
 
 // ACMEAuthorization contains data returned from the ACME server on an

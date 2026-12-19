@@ -1642,6 +1642,7 @@ func autoConvert_v1_OrderStatus_To_acme_OrderStatus(in *acmev1.OrderStatus, out 
 	out.State = acme.State(in.State)
 	out.Reason = in.Reason
 	out.FailureTime = (*metav1.Time)(unsafe.Pointer(in.FailureTime))
+	out.RetryAfter = (*metav1.Time)(unsafe.Pointer(in.RetryAfter))
 	return nil
 }
 
@@ -1658,6 +1659,7 @@ func autoConvert_acme_OrderStatus_To_v1_OrderStatus(in *acme.OrderStatus, out *a
 	out.Reason = in.Reason
 	out.Authorizations = *(*[]acmev1.ACMEAuthorization)(unsafe.Pointer(&in.Authorizations))
 	out.FailureTime = (*metav1.Time)(unsafe.Pointer(in.FailureTime))
+	out.RetryAfter = (*metav1.Time)(unsafe.Pointer(in.RetryAfter))
 	return nil
 }
 
