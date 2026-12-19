@@ -149,6 +149,11 @@ type OrderStatus struct {
 	// This is used to influence garbage collection and back-off.
 	// +optional
 	FailureTime *metav1.Time `json:"failureTime,omitempty"`
+
+	// RetryAfter is the earliest time at which the ACME server permits another
+	// attempt to create this Order following a rate limit response.
+	// +optional
+	RetryAfter *metav1.Time `json:"retryAfter,omitempty"`
 }
 
 // ACMEAuthorization contains data returned from the ACME server on an

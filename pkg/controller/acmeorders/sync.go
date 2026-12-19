@@ -337,6 +337,15 @@ func (c *controller) createOrder(ctx context.Context, cl acmecl.Interface, o *cm
 	if o.Status.URL != "" {
 		return fmt.Errorf("refusing to recreate a new order for Order %q. Please create a new Order resource to initiate a new order", o.Name)
 	}
+	if o.Status.RetryAfter != nil {
+		if remaining := o.Status.RetryAfter.Sub(c.clock.Now()); remaining > 0 {
+			c.scheduledWorkQueue.Add(types.NamespacedName{Namespace: o.Namespace, Name: o.Name}, remaining)
+			return nil
+		}
+		o.Status.RetryAfter = nil
+		o.Status.Reason = ""
+	}
+
 	log.V(logf.DebugLevel).Info("order URL not set, submitting Order to ACME server")
 
 	dnsIdentifierSet := sets.New[string](o.Spec.DNSNames...)
@@ -391,6 +400,9 @@ func (c *controller) createOrder(ctx context.Context, cl acmecl.Interface, o *cm
 		acmeOrder, err = cl.AuthorizeOrder(ctx, authzIDs, options...)
 	}
 	if err != nil {
+		if c.deferRateLimitedOrder(o, err) {
+			return nil
+		}
 		if !isRetryableError(err) {
 			log.Error(err, "failed to create Order resource due to bad request, marking Order as failed")
 			c.setOrderState(&o.Status, string(cmacme.Errored))
@@ -407,6 +419,42 @@ func (c *controller) createOrder(ctx context.Context, cl acmecl.Interface, o *cm
 	c.setOrderState(&o.Status, acmeOrder.Status)
 
 	return nil
+}
+
+// deferRateLimitedOrder keeps the Order pending until the server permits a
+// newOrder request. Persist the deadline so informer events and controller
+// restarts cannot trigger premature requests.
+func (c *controller) deferRateLimitedOrder(o *cmacme.Order, err error) bool {
+	acmeErr, ok := errors.AsType[*acmeapi.Error](err)
+	if !ok {
+		return false
+	}
+	delay, limited := acmeapi.RateLimit(acmeErr)
+	if !limited {
+		return false
+	}
+
+	now := c.clock.Now()
+	retryAt := now.Add(delay)
+	if absolute, err := http.ParseTime(acmeErr.Header.Get("Retry-After")); err == nil {
+		retryAt = absolute
+	}
+	if !retryAt.After(now) {
+		// With no usable Retry-After, retain the usual certificate issuance
+		// backoff rather than retrying a rate-limited request immediately.
+		return false
+	}
+
+	// metav1.Time is serialized with second precision. Round up so that a
+	// persisted deadline never allows an attempt before the server permits it.
+	if retryAt.Nanosecond() != 0 {
+		retryAt = retryAt.Truncate(time.Second).Add(time.Second)
+	}
+	o.Status.RetryAfter = new(metav1.NewTime(retryAt))
+	c.setOrderState(&o.Status, string(cmacme.Pending))
+	o.Status.Reason = fmt.Sprintf("ACME server rate limited Order creation, retrying after %s: %v", retryAt.Format(time.RFC3339), err)
+	c.scheduledWorkQueue.Add(types.NamespacedName{Namespace: o.Namespace, Name: o.Name}, retryAt.Sub(now))
+	return true
 }
 
 func (c *controller) updateOrderStatus(ctx context.Context, cl acmecl.Interface, o *cmacme.Order) (*acmeapi.Order, error) {

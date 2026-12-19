@@ -252,6 +252,12 @@ spec:
                   Reason optionally provides more information about a why the order is in
                   the current state.
                 type: string
+              retryAfter:
+                description: |-
+                  RetryAfter is the earliest time at which the ACME server permits another
+                  attempt to create this Order following a rate limit response.
+                format: date-time
+                type: string
               state:
                 description: |-
                   State contains the current state of this Order resource.
