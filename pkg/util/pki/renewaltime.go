@@ -201,9 +201,9 @@ func applyRenewBeforeWithWindows(notAfter, notBefore, desiredRenewalTime time.Ti
 			return &fallback, fmt.Errorf("windowDuration must be a positive duration in window with cron %q", w.Cron)
 		}
 
-		// Any renewal logic should only start after notBefore and before notAfter. Bounds are [notBefore - dur, notAfter + dur)
+		// Any renewal logic should only start after notBefore and before notAfter. Bounds are [notBefore - dur, notAfter)
 		searchMin := notBefore.Add(-w.WindowDuration.Duration)
-		searchMax := notAfter.Add(w.WindowDuration.Duration)
+		searchMax := notAfter
 
 		bestBefore = findBeforeDesired(cronSched, searchMin, searchMax, desiredRenewalTime, bestBefore, w.WindowDuration.Duration)
 		bestAfter = findAfterDesired(cronSched, searchMin, searchMax, desiredRenewalTime, bestAfter, w.WindowDuration.Duration)
@@ -288,9 +288,11 @@ func findBeforeDesired(cronSched util.CronSchedule, searchMin, searchMax, desire
 			candidateBefore = end
 		}
 
-		// This is done to ensure that any candidateBefore is not before the desired renewal time.
-		if !candidateBefore.Before(desiredRenewalTime) {
-			if bestBefore == nil || candidateBefore.After(*bestBefore) {
+		// This is done to ensure that any candidateBefore is not before the desired renewal time or at/after searchMax.
+		if !candidateBefore.Before(desiredRenewalTime) &&
+			candidateBefore.Before(searchMax) {
+			if bestBefore == nil ||
+				candidateBefore.After(*bestBefore) {
 				c := candidateBefore
 				bestBefore = &c
 			}
@@ -309,7 +311,7 @@ func findAfterDesired(cronSched util.CronSchedule, searchMin, searchMax, desired
 		afterMin = searchMin
 	}
 	start := cronSched.Next(afterMin.Add(-time.Second))
-	if start.After(searchMax) {
+	if !start.Before(searchMax) {
 		return nil
 	}
 
@@ -325,9 +327,12 @@ func findAfterDesired(cronSched util.CronSchedule, searchMin, searchMax, desired
 		candidateAfter = time.Time{}
 	}
 
-	// This check ensures that candidateAfter is never before the desiredRenewalTime
-	if !candidateAfter.IsZero() && !candidateAfter.Before(desiredRenewalTime) {
-		if bestAfter == nil || candidateAfter.Before(*bestAfter) {
+	// This check ensures that candidateAfter is never before the desiredRenewalTime or at/after searchMax
+	if !candidateAfter.IsZero() &&
+		!candidateAfter.Before(desiredRenewalTime) &&
+		candidateAfter.Before(searchMax) {
+		if bestAfter == nil ||
+			candidateAfter.Before(*bestAfter) {
 			c := candidateAfter
 			bestAfter = &c
 		}
