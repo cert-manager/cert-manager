@@ -51,7 +51,7 @@ func podLabels(ch *cmacme.Challenge) map[string]string {
 
 // acmeIdentityLabelKeys defines the set of label keys reserved for ACME
 // challenge resource discovery. These cannot be overridden by global solver
-// extra labels.
+// extra labels or by pod template labels.
 var acmeIdentityLabelKeys = map[string]bool{
 	cmacme.DomainLabelKey:               true,
 	cmacme.TokenLabelKey:                true,
@@ -297,7 +297,7 @@ func (s *Solver) mergePodObjectMetaWithPodTemplate(pod *corev1.Pod, podTempl *cm
 		pod.Labels = make(map[string]string)
 	}
 
-	maps.Copy(pod.Labels, podTempl.Labels)
+	maps.Copy(pod.Labels, filterACMEIdentityLabels(podTempl.Labels))
 
 	if pod.Annotations == nil {
 		pod.Annotations = make(map[string]string)
