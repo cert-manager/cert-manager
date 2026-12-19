@@ -18,6 +18,7 @@ package selectors
 
 import (
 	"slices"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -39,7 +40,9 @@ func (s *dnsNamesSelector) Matches(meta metav1.ObjectMeta, dnsName string) (bool
 		return true, 0
 	}
 
-	if slices.Contains(s.allowedDNSNames, dnsName) {
+	if slices.ContainsFunc(s.allowedDNSNames, func(n string) bool {
+		return strings.EqualFold(n, dnsName)
+	}) {
 		return true, 1
 	}
 
