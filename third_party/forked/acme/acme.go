@@ -109,7 +109,7 @@ type Client struct {
 	// Requests which result in a 4xx client error are not retried,
 	// except for 400 Bad Request due to "bad nonce" errors and 429 Too Many Requests.
 	// With an explicit RetryBackoff, HTTP 405 responses without an ACME problem
-	// type are also eligible for retry, including when fetching a nonce.
+	// are also eligible for retry on GET, HEAD, and POST-as-GET requests.
 	//
 	// If RetryBackoff is nil, a truncated exponential backoff algorithm
 	// with the ceiling of 10 seconds is used, where each subsequent retry n
@@ -653,24 +653,23 @@ func (c *Client) TLSALPN01ChallengeCert(token, identifier string, opt ...CertOpt
 // the provided url.
 func (c *Client) popNonce(ctx context.Context, url string) (string, error) {
 	c.noncesMu.Lock()
-	defer c.noncesMu.Unlock()
-	if len(c.nonces) == 0 {
-		if c.dir != nil && c.dir.NonceURL != "" {
-			return c.fetchNonce(ctx, c.dir.NonceURL)
-		}
-		dirURL := c.directoryURL()
-		v, err := c.fetchNonce(ctx, dirURL)
-		if err != nil && url != dirURL {
-			v, err = c.fetchNonce(ctx, url)
-		}
-		return v, err
-	}
-	var nonce string
-	for nonce = range c.nonces {
+	for nonce := range c.nonces {
 		delete(c.nonces, nonce)
-		break
+		c.noncesMu.Unlock()
+		return nonce, nil
 	}
-	return nonce, nil
+	// Keep the pool available to other requests while fetching or backing off.
+	c.noncesMu.Unlock()
+
+	if c.dir != nil && c.dir.NonceURL != "" {
+		return c.fetchNonce(ctx, c.dir.NonceURL)
+	}
+	dirURL := c.directoryURL()
+	v, err := c.fetchNonce(ctx, dirURL)
+	if err != nil && url != dirURL {
+		v, err = c.fetchNonce(ctx, url)
+	}
+	return v, err
 }
 
 // clearNonces clears any stored nonces
@@ -720,7 +719,7 @@ func (c *Client) fetchNonce(ctx context.Context, url string) (string, error) {
 
 		resErr := responseError(resp)
 		resp.Body.Close()
-		if !c.retryUnexpectedMethodNotAllowed(resErr) {
+		if !c.retryUnexpectedMethodNotAllowed(resp, resErr) {
 			return "", resErr
 		}
 		retry.inc()

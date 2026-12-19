@@ -11,7 +11,8 @@ repository.
 ## ACME HTTP retries
 
 The ACME client uses the existing bounded retry policy for unexpected HTTP 405
-responses without an ACME problem type. This includes nonce requests, signed
-requests, and authorization reads. Retries reuse the bad-nonce backoff budget
-of five retries with a maximum three-second delay. Structured ACME error
-responses retain their existing handling.
+responses without an ACME problem on GET, HEAD and POST-as-GET requests. This
+includes nonce requests and Order and authorization reads. Retries reuse the
+bad-nonce backoff budget of five retries with a maximum three-second delay.
+Requests that submit an ACME payload and structured ACME errors retain their
+existing handling.
