@@ -139,18 +139,18 @@ func (c *Client) get(ctx context.Context, url string, ok resOkay) (*http.Respons
 			return nil, err
 		case ok(res):
 			return res, nil
-		default:
+		case isRetriable(res.StatusCode):
+			retry.inc()
 			resErr := responseError(res)
 			res.Body.Close()
-			if !isRetriable(res.StatusCode) && !c.retryUnexpectedMethodNotAllowed(res, resErr) {
-				return nil, resErr
-			}
-			retry.inc()
 			// Ignore the error value from retry.backoff
 			// and return the one from last retry, as received from the CA.
 			if retry.backoff(ctx, req, res) != nil {
 				return nil, resErr
 			}
+		default:
+			defer res.Body.Close()
+			return nil, responseError(res)
 		}
 	}
 }
@@ -331,7 +331,6 @@ func (c *Client) retryUnexpectedMethodNotAllowed(resp *http.Response, err error)
 	if c.RetryBackoff == nil || resp.StatusCode != http.StatusMethodNotAllowed {
 		return false
 	}
-	// HEAD responses omit the body, even if the server sent an ACME problem.
 	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	e, ok := err.(*Error)
 	return mediaType != "application/problem+json" && ok && e.ProblemType == ""
