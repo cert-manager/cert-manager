@@ -1,0 +1,90 @@
+# Resources reconciled by the cert-manager controller with
+# controllerClass: team-a. Every resource has the label
+# cert-manager.io/controller-class: team-a, including the Issuers.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: selfsigned
+  namespace: team-a
+  labels:
+    cert-manager.io/controller-class: team-a
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: team-a-ca
+  namespace: team-a
+  labels:
+    cert-manager.io/controller-class: team-a
+spec:
+  isCA: true
+  commonName: team-a-ca
+  secretName: team-a-ca
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: selfsigned
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: team-a-ca
+  namespace: team-a
+  labels:
+    cert-manager.io/controller-class: team-a
+spec:
+  ca:
+    secretName: team-a-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: api
+  namespace: team-a
+  labels:
+    cert-manager.io/controller-class: team-a
+spec:
+  dnsNames:
+    - api.team-a.example.com
+  secretName: api-tls
+  issuerRef:
+    name: team-a-ca
+    kind: Issuer
+---
+# The certificate-shim of the team-a controller creates a Certificate for this
+# Ingress. The Certificate gets the labels of the Ingress, so it has the
+# controller class label too.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  namespace: team-a
+  labels:
+    cert-manager.io/controller-class: team-a
+  annotations:
+    cert-manager.io/issuer: team-a-ca
+spec:
+  rules:
+    - host: web.team-a.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 80
+  tls:
+    - hosts:
+        - web.team-a.example.com
+      secretName: web-tls

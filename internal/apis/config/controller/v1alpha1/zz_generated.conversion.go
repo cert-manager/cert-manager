@@ -200,6 +200,7 @@ func autoConvert_v1alpha1_ControllerConfiguration_To_controller_ControllerConfig
 		return err
 	}
 	out.Namespace = in.Namespace
+	out.ControllerClass = in.ControllerClass
 	out.ClusterResourceNamespace = in.ClusterResourceNamespace
 	if err := Convert_v1alpha1_LeaderElectionConfig_To_controller_LeaderElectionConfig(&in.LeaderElectionConfig, &out.LeaderElectionConfig, s); err != nil {
 		return err
@@ -277,6 +278,7 @@ func autoConvert_controller_ControllerConfiguration_To_v1alpha1_ControllerConfig
 		return err
 	}
 	out.Namespace = in.Namespace
+	out.ControllerClass = in.ControllerClass
 	out.ClusterResourceNamespace = in.ClusterResourceNamespace
 	if err := Convert_controller_LeaderElectionConfig_To_v1alpha1_LeaderElectionConfig(&in.LeaderElectionConfig, &out.LeaderElectionConfig, s); err != nil {
 		return err
