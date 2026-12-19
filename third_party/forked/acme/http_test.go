@@ -253,3 +253,93 @@ func TestAccountKidLoop(t *testing.T) {
 		t.Fatalf("Unexpected error returned: wanted %q, got %q", expected, err.Error())
 	}
 }
+
+func TestUnexpectedMethodNotAllowedRetry(t *testing.T) {
+	for _, method := range []string{"GET", "POST", "HEAD"} {
+		for _, tc := range []struct {
+			name         string
+			body         string
+			attempts     int
+			customPolicy bool
+			failures     int
+			wantErr      bool
+		}{
+			{name: "recovers", body: "<html>405 Not Allowed</html>", attempts: 2, customPolicy: true, failures: 1},
+			{name: "exhausted", body: "<html>405 Not Allowed</html>", attempts: 2, customPolicy: true, failures: 2, wantErr: true},
+			{name: "default policy", body: "<html>405 Not Allowed</html>", attempts: 1, failures: 1, wantErr: true},
+			{name: "ACME problem", body: `{"type":"urn:ietf:params:acme:error:malformed"}`, attempts: 1, customPolicy: true, failures: 1, wantErr: true},
+		} {
+			// A HEAD response has no body, so a problem type cannot be decoded.
+			if method == "HEAD" && tc.name == "ACME problem" {
+				continue
+			}
+			t.Run(method+"/"+tc.name, func(t *testing.T) {
+				var attempts int
+				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != method {
+						// Signed POSTs must obtain a fresh nonce for each attempt.
+						if r.Method == "HEAD" && method == "POST" {
+							w.Header().Set("Replay-Nonce", fmt.Sprintf("nonce%d", attempts))
+							return
+						}
+						t.Errorf("unexpected method %s", r.Method)
+						return
+					}
+					if method == "POST" {
+						head, err := decodeJWSHead(r.Body)
+						if err != nil || head.Nonce != fmt.Sprintf("nonce%d", attempts) {
+							t.Errorf("expected fresh nonce on attempt %d, got %v, %v", attempts, head, err)
+						}
+					}
+					attempts++
+					if attempts <= tc.failures {
+						w.WriteHeader(http.StatusMethodNotAllowed)
+						fmt.Fprint(w, tc.body)
+						return
+					}
+					w.Header().Set("Replay-Nonce", "success")
+					w.WriteHeader(http.StatusOK)
+				}))
+				defer ts.Close()
+
+				client := &Client{Key: testKey, KID: "test-account", dir: &Directory{NonceURL: ts.URL}}
+				if tc.customPolicy {
+					client.RetryBackoff = func(n int, _ *http.Request, _ *http.Response) time.Duration {
+						if n > 1 {
+							return 0
+						}
+						return time.Millisecond
+					}
+				}
+				var err error
+				switch method {
+				case "GET":
+					var res *http.Response
+					res, err = client.get(t.Context(), ts.URL, wantStatus(http.StatusOK))
+					if res != nil {
+						res.Body.Close()
+					}
+				case "POST":
+					var res *http.Response
+					res, err = client.postAsGet(t.Context(), ts.URL, wantStatus(http.StatusOK))
+					if res != nil {
+						res.Body.Close()
+					}
+				case "HEAD":
+					_, err = client.fetchNonce(t.Context(), ts.URL)
+				}
+				if tc.wantErr {
+					ae, ok := err.(*Error)
+					if !ok || ae.StatusCode != http.StatusMethodNotAllowed {
+						t.Fatalf("expected original 405 error, got %v", err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				}
+				if attempts != tc.attempts {
+					t.Errorf("attempts = %d, want %d", attempts, tc.attempts)
+				}
+			})
+		}
+	}
+}

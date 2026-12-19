@@ -138,18 +138,18 @@ func (c *Client) get(ctx context.Context, url string, ok resOkay) (*http.Respons
 			return nil, err
 		case ok(res):
 			return res, nil
-		case isRetriable(res.StatusCode):
-			retry.inc()
+		default:
 			resErr := responseError(res)
 			res.Body.Close()
+			if !isRetriable(res.StatusCode) && !c.retryUnexpectedMethodNotAllowed(resErr) {
+				return nil, resErr
+			}
+			retry.inc()
 			// Ignore the error value from retry.backoff
 			// and return the one from last retry, as received from the CA.
 			if retry.backoff(ctx, req, res) != nil {
 				return nil, resErr
 			}
-		default:
-			defer res.Body.Close()
-			return nil, responseError(res)
 		}
 	}
 }
@@ -187,7 +187,7 @@ func (c *Client) post(ctx context.Context, key crypto.Signer, url string, body i
 		case isBadNonce(resErr):
 			// Consider any previously stored nonce values to be invalid.
 			c.clearNonces()
-		case !isRetriable(res.StatusCode):
+		case !isRetriable(res.StatusCode) && !c.retryUnexpectedMethodNotAllowed(resErr):
 			return nil, resErr
 		}
 		retry.inc()
@@ -320,6 +320,15 @@ func isBadNonce(err error) bool {
 // Callers should parse the response and check with isBadNonce.
 func isRetriable(code int) bool {
 	return code <= 399 || code >= 500 || code == http.StatusTooManyRequests
+}
+
+// retryUnexpectedMethodNotAllowed allows a caller with an explicit retry policy
+// to retry a non-ACME 405 response. Intermediaries can emit these responses even
+// for a valid ACME method. The default backoff would retry indefinitely, so keep
+// default behavior and genuine ACME problem responses unchanged.
+func (c *Client) retryUnexpectedMethodNotAllowed(err error) bool {
+	e, ok := err.(*Error)
+	return c.RetryBackoff != nil && ok && e.StatusCode == http.StatusMethodNotAllowed && e.ProblemType == ""
 }
 
 // responseError creates an error of Error type from resp.

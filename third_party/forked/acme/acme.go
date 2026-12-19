@@ -108,6 +108,8 @@ type Client struct {
 	//
 	// Requests which result in a 4xx client error are not retried,
 	// except for 400 Bad Request due to "bad nonce" errors and 429 Too Many Requests.
+	// With an explicit RetryBackoff, HTTP 405 responses without an ACME problem
+	// type are also eligible for retry, including when fetching a nonce.
 	//
 	// If RetryBackoff is nil, a truncated exponential backoff algorithm
 	// with the ceiling of 10 seconds is used, where each subsequent retry n
@@ -696,23 +698,36 @@ func (c *Client) addNonce(h http.Header) {
 }
 
 func (c *Client) fetchNonce(ctx context.Context, url string) (string, error) {
-	r, err := http.NewRequestWithContext(ctx, "HEAD", url, nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := c.doNoRetry(ctx, r)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-	nonce := nonceFromHeader(resp.Header)
-	if nonce == "" {
-		if resp.StatusCode > 299 {
-			return "", responseError(resp)
+	retry := c.retryTimer()
+	for {
+		r, err := http.NewRequestWithContext(ctx, "HEAD", url, nil)
+		if err != nil {
+			return "", err
 		}
-		return "", errors.New("acme: nonce not found")
+		resp, err := c.doNoRetry(ctx, r)
+		if err != nil {
+			return "", err
+		}
+		nonce := nonceFromHeader(resp.Header)
+		if nonce != "" {
+			resp.Body.Close()
+			return nonce, nil
+		}
+		if resp.StatusCode <= 299 {
+			resp.Body.Close()
+			return "", errors.New("acme: nonce not found")
+		}
+
+		resErr := responseError(resp)
+		resp.Body.Close()
+		if !c.retryUnexpectedMethodNotAllowed(resErr) {
+			return "", resErr
+		}
+		retry.inc()
+		if retry.backoff(ctx, r, resp) != nil {
+			return "", resErr
+		}
 	}
-	return nonce, nil
 }
 
 func nonceFromHeader(h http.Header) string {
