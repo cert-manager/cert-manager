@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"mime"
 	"net/http"
 	"runtime/debug"
 	"strconv"
@@ -187,7 +188,7 @@ func (c *Client) post(ctx context.Context, key crypto.Signer, url string, body i
 		case isBadNonce(resErr):
 			// Consider any previously stored nonce values to be invalid.
 			c.clearNonces()
-		case !isRetriable(res.StatusCode):
+		case !isRetriable(res.StatusCode) && !(body == noPayload && c.retryUnexpectedMethodNotAllowed(res, resErr)):
 			return nil, resErr
 		}
 		retry.inc()
@@ -320,6 +321,19 @@ func isBadNonce(err error) bool {
 // Callers should parse the response and check with isBadNonce.
 func isRetriable(code int) bool {
 	return code <= 399 || code >= 500 || code == http.StatusTooManyRequests
+}
+
+// retryUnexpectedMethodNotAllowed allows a caller with an explicit retry policy
+// to retry a non-ACME 405 response. Intermediaries can emit these responses even
+// for a valid ACME method. The default backoff would retry indefinitely, so keep
+// default behavior and genuine ACME problem responses unchanged.
+func (c *Client) retryUnexpectedMethodNotAllowed(resp *http.Response, err error) bool {
+	if c.RetryBackoff == nil || resp.StatusCode != http.StatusMethodNotAllowed {
+		return false
+	}
+	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	e, ok := err.(*Error)
+	return mediaType != "application/problem+json" && ok && e.ProblemType == ""
 }
 
 // responseError creates an error of Error type from resp.

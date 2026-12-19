@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -251,5 +252,83 @@ func TestAccountKidLoop(t *testing.T) {
 	expected := "acme: Client.Key must be populated to make POST requests"
 	if err.Error() != expected {
 		t.Fatalf("Unexpected error returned: wanted %q, got %q", expected, err.Error())
+	}
+}
+
+func TestUnexpectedMethodNotAllowedRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		body         string
+		contentType  string
+		attempts     int32
+		customPolicy bool
+		failures     int32
+		wantErr      bool
+		write        bool
+	}{
+		{name: "recovers", body: "<html>405 Not Allowed</html>", attempts: 2, customPolicy: true, failures: 1},
+		{name: "exhausted", body: "<html>405 Not Allowed</html>", attempts: 2, customPolicy: true, failures: 2, wantErr: true},
+		{name: "default policy", body: "<html>405 Not Allowed</html>", attempts: 1, failures: 1, wantErr: true},
+		{name: "ACME problem", body: `{"type":"urn:ietf:params:acme:error:malformed"}`, attempts: 1, customPolicy: true, failures: 1, wantErr: true},
+		{name: "problem content type", contentType: "application/problem+json; charset=utf-8", attempts: 1, customPolicy: true, failures: 1, wantErr: true},
+		{name: "write operation", body: "<html>405 Not Allowed</html>", attempts: 1, customPolicy: true, failures: 1, wantErr: true, write: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method {
+				case http.MethodHead:
+					w.Header().Set("Replay-Nonce", fmt.Sprintf("nonce%d", attempts.Load()))
+				case http.MethodPost:
+					attempt := attempts.Add(1)
+					head, err := decodeJWSHead(r.Body)
+					if err != nil || head.Nonce != fmt.Sprintf("nonce%d", attempt-1) {
+						t.Errorf("expected fresh nonce on attempt %d, got %v, %v", attempt, head, err)
+					}
+					if attempt <= tc.failures {
+						if tc.contentType != "" {
+							w.Header().Set("Content-Type", tc.contentType)
+						}
+						w.WriteHeader(http.StatusMethodNotAllowed)
+						fmt.Fprint(w, tc.body)
+					}
+				default:
+					t.Errorf("unexpected method %s", r.Method)
+					http.NotFound(w, r)
+				}
+			}))
+			defer ts.Close()
+
+			client := &Client{Key: testKey, KID: "test-account", dir: &Directory{NonceURL: ts.URL}}
+			if tc.customPolicy {
+				client.RetryBackoff = func(n int, _ *http.Request, _ *http.Response) time.Duration {
+					if n > 1 {
+						return 0
+					}
+					return time.Millisecond
+				}
+			}
+			var res *http.Response
+			var err error
+			if tc.write {
+				res, err = client.post(t.Context(), nil, ts.URL, map[string]string{"identifier": "example.test"}, wantStatus(http.StatusOK))
+			} else {
+				res, err = client.postAsGet(t.Context(), ts.URL, wantStatus(http.StatusOK))
+			}
+			if res != nil {
+				res.Body.Close()
+			}
+			if tc.wantErr {
+				ae, ok := err.(*Error)
+				if !ok || ae.StatusCode != http.StatusMethodNotAllowed {
+					t.Fatalf("expected original 405 error, got %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if got := attempts.Load(); got != tc.attempts {
+				t.Errorf("attempts = %d, want %d", got, tc.attempts)
+			}
+		})
 	}
 }

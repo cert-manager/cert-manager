@@ -27,19 +27,19 @@ const (
 	maxRetries = 5
 )
 
-// RetryBackoff is the ACME client RetryBackoff which is modified
-// to act upon badNonce errors. all other retries will be handled by cert-manager.
-// Since we cannot check the exact error this is best effort.
+// RetryBackoff bounds retries for badNonce errors and unexpected HTTP 405
+// responses. The ACME client checks the problem type before calling this
+// function. Other failures are handled by cert-manager controllers.
 func RetryBackoff(n int, r *http.Request, resp *http.Response) time.Duration {
 
 	// According to the spec badNonce is urn:ietf:params:acme:error:badNonce.
 	// However, we cannot use the request body in here as it is closed already.
 	// So we're using its status code instead: 400
-	if resp.StatusCode != http.StatusBadRequest {
+	if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusMethodNotAllowed {
 		return -1
 	}
 
-	// don't retry more than 6 times, if we get 6 nonce mismatches something is quite wrong
+	// Bound retries even when the server keeps returning an unexpected response.
 	if n > maxRetries {
 		return -1
 	}
