@@ -1489,6 +1489,77 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 			runTest(t, test)
 		})
 	}
+
+	t.Run("retries a failed status write without calling newOrder again", func(t *testing.T) {
+		builder := &testpkg.Builder{
+			T:                  t,
+			Clock:              fakeclock.NewFakeClock(nowTime),
+			CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrder},
+		}
+		builder.Init()
+		defer builder.Stop()
+		cw := &controllerWrapper{}
+		if _, _, err := cw.Register(builder.Context); err != nil {
+			t.Fatal(err)
+		}
+		var calls int
+		cw.accountRegistry = &accountstest.FakeRegistry{
+			GetClientFunc: func(string) (acmecl.Interface, error) {
+				return &acmecl.FakeACME{FakeAuthorizeOrder: func(context.Context, []acmeapi.AuthzID, ...acmeapi.OrderOption) (*acmeapi.Order, error) {
+					calls++
+					return nil, acmeRateLimited
+				}}, nil
+			},
+		}
+		cw.scheduledWorkQueue = &schedulertest.FakeScheduler{AddFunc: func(_ types.NamespacedName, delay time.Duration) {
+			if delay != 25*time.Hour {
+				t.Errorf("retry delay = %v, want 25h", delay)
+			}
+		}}
+		var writes int
+		builder.FakeCMClient().PrependReactor("update", "orders", func(action coretesting.Action) (bool, runtime.Object, error) {
+			if action.GetSubresource() == "status" {
+				writes++
+				if writes == 1 {
+					return true, nil, errors.New("simulated status update failure")
+				}
+			}
+			return false, nil, nil
+		})
+		builder.Start()
+		if err := cw.Sync(t.Context(), testOrder); err == nil {
+			t.Fatal("expected status update to fail")
+		}
+		for range 2 {
+			// The next reconcile retries the write. Further stale-cache
+			// reconciles should wait without writing or contacting the CA.
+			if err := cw.Sync(t.Context(), testOrder); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if calls != 1 || writes != 2 {
+			t.Errorf("got %d ACME calls and %d status writes, want one and two", calls, writes)
+		}
+		order, err := cw.cmClient.AcmeV1().Orders(testOrder.Namespace).Get(t.Context(), testOrder.Name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !retryAfterTime.Equal(order.Status.RetryAfter) {
+			t.Errorf("persisted deadline = %v, want %v", order.Status.RetryAfter, retryAfterTime)
+		}
+	})
+}
+
+func TestNewOrderRetryTime(t *testing.T) {
+	now := time.Date(2026, time.January, 1, 0, 0, 0, 500_000_000, time.UTC)
+	if got, want := newOrderRetryTime(now, "60"), now.Truncate(time.Second).Add(61*time.Second); !got.Equal(want) {
+		t.Errorf("rounded retry time = %v, want %v", got, want)
+	}
+	for _, header := range []string{"", "0", "-2", "+60", "0.5", "9223372036854775807", "Thu, 01 Jan 2026 00:00:00 GMT"} {
+		if got := newOrderRetryTime(now, header); !got.IsZero() {
+			t.Errorf("retry time for %q = %v, want no deadline", header, got)
+		}
+	}
 }
 
 type testT struct {

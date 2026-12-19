@@ -12,6 +12,7 @@ repository.
 
 If an ACME `newOrder` request returns a rate limit problem with a future
 `Retry-After` header, the Order remains pending and stores the retry deadline in
-`status.retryAfter`. The controller retries at that time, including after a
-restart. Rate limit responses without a usable deadline use the normal
-Certificate issuance backoff.
+`status.retryAfter`. The controller waits until that time, including after a
+restart once the deadline is stored. If writing status fails, the running
+controller keeps the deadline and retries the status write. Rate limit
+responses without a usable deadline use the normal Certificate issuance backoff.

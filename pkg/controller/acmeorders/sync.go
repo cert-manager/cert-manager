@@ -23,9 +23,11 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -96,9 +98,12 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 		log.V(logf.DebugLevel).Info("updating Order resource status")
 		updateErr := c.updateOrApplyStatus(ctx, o)
 		if updateErr != nil {
-			log.Error(err, "failed to update status")
+			log.Error(updateErr, "failed to update status")
 			err = utilerrors.NewAggregate([]error{err, updateErr})
 			return
+		}
+		if o.Status.RetryAfter != nil {
+			c.markNewOrderRetryWritten(o)
 		}
 		dbg.Info("updated Order resource status successfully")
 	}()
@@ -337,11 +342,10 @@ func (c *controller) createOrder(ctx context.Context, cl acmecl.Interface, o *cm
 	if o.Status.URL != "" {
 		return fmt.Errorf("refusing to recreate a new order for Order %q. Please create a new Order resource to initiate a new order", o.Name)
 	}
+	if c.waitForNewOrderRetry(o) {
+		return nil
+	}
 	if o.Status.RetryAfter != nil {
-		if remaining := o.Status.RetryAfter.Sub(c.clock.Now()); remaining > 0 {
-			c.scheduledWorkQueue.Add(types.NamespacedName{Namespace: o.Namespace, Name: o.Name}, remaining)
-			return nil
-		}
 		o.Status.RetryAfter = nil
 		o.Status.Reason = ""
 	}
@@ -421,40 +425,100 @@ func (c *controller) createOrder(ctx context.Context, cl acmecl.Interface, o *cm
 	return nil
 }
 
+type newOrderRetry struct {
+	uid           types.UID
+	deadline      metav1.Time
+	reason        string
+	statusWritten bool
+}
+
+func (c *controller) waitForNewOrderRetry(o *cmacme.Order) bool {
+	key := types.NamespacedName{Namespace: o.Namespace, Name: o.Name}
+	now := c.clock.Now()
+	deadline := o.Status.RetryAfter
+
+	c.newOrderRetriesMu.Lock()
+	if retry, ok := c.newOrderRetries[key]; ok {
+		switch {
+		case retry.uid != o.UID, !retry.deadline.After(now), deadline != nil && !deadline.Before(&retry.deadline):
+			delete(c.newOrderRetries, key)
+		default:
+			deadline = &retry.deadline
+			if !retry.statusWritten {
+				o.Status.RetryAfter = deadline
+				o.Status.Reason = retry.reason
+				c.setOrderState(&o.Status, string(cmacme.Pending))
+			}
+		}
+	}
+	c.newOrderRetriesMu.Unlock()
+
+	if deadline != nil && deadline.After(now) {
+		c.scheduledWorkQueue.Add(key, deadline.Sub(now))
+		return true
+	}
+	return false
+}
+
+func (c *controller) markNewOrderRetryWritten(o *cmacme.Order) {
+	key := types.NamespacedName{Namespace: o.Namespace, Name: o.Name}
+	c.newOrderRetriesMu.Lock()
+	defer c.newOrderRetriesMu.Unlock()
+	if retry, ok := c.newOrderRetries[key]; ok && retry.uid == o.UID && retry.deadline.Equal(o.Status.RetryAfter) {
+		retry.statusWritten = true
+		c.newOrderRetries[key] = retry
+	}
+}
+
 // deferRateLimitedOrder keeps the Order pending until the server permits a
-// newOrder request. Persist the deadline so informer events and controller
-// restarts cannot trigger premature requests.
+// newOrder request. Persist the deadline so it survives controller restarts.
 func (c *controller) deferRateLimitedOrder(o *cmacme.Order, err error) bool {
 	acmeErr, ok := errors.AsType[*acmeapi.Error](err)
 	if !ok {
 		return false
 	}
-	delay, limited := acmeapi.RateLimit(acmeErr)
+	_, limited := acmeapi.RateLimit(acmeErr)
 	if !limited {
 		return false
 	}
 
 	now := c.clock.Now()
-	retryAt := now.Add(delay)
-	if absolute, err := http.ParseTime(acmeErr.Header.Get("Retry-After")); err == nil {
-		retryAt = absolute
-	}
-	if !retryAt.After(now) {
+	retryAt := newOrderRetryTime(now, acmeErr.Header.Get("Retry-After"))
+	if retryAt.IsZero() {
 		// With no usable Retry-After, retain the usual certificate issuance
 		// backoff rather than retrying a rate-limited request immediately.
 		return false
 	}
 
-	// metav1.Time is serialized with second precision. Round up so that a
+	key := types.NamespacedName{Namespace: o.Namespace, Name: o.Name}
+	o.Status.RetryAfter = new(metav1.NewTime(retryAt))
+	c.setOrderState(&o.Status, string(cmacme.Pending))
+	o.Status.Reason = fmt.Sprintf("ACME server rate limited Order creation, retrying after %s: %v", retryAt.Format(time.RFC3339), err)
+	c.newOrderRetriesMu.Lock()
+	c.newOrderRetries[key] = newOrderRetry{uid: o.UID, deadline: *o.Status.RetryAfter, reason: o.Status.Reason}
+	c.newOrderRetriesMu.Unlock()
+	c.scheduledWorkQueue.Add(key, retryAt.Sub(now))
+	return true
+}
+
+func newOrderRetryTime(now time.Time, header string) time.Time {
+	retryAt, err := http.ParseTime(header)
+	if err != nil {
+		seconds, err := strconv.ParseInt(header, 10, 64)
+		if err != nil || seconds <= 0 || seconds > math.MaxInt64/int64(time.Second) || strings.HasPrefix(header, "+") {
+			return time.Time{}
+		}
+		retryAt = now.Add(time.Duration(seconds) * time.Second)
+	}
+	if !retryAt.After(now) {
+		return time.Time{}
+	}
+	// metav1.Time is serialized with second precision. Round up so a
 	// persisted deadline never allows an attempt before the server permits it.
 	if retryAt.Nanosecond() != 0 {
 		retryAt = retryAt.Truncate(time.Second).Add(time.Second)
 	}
-	o.Status.RetryAfter = new(metav1.NewTime(retryAt))
-	c.setOrderState(&o.Status, string(cmacme.Pending))
-	o.Status.Reason = fmt.Sprintf("ACME server rate limited Order creation, retrying after %s: %v", retryAt.Format(time.RFC3339), err)
-	c.scheduledWorkQueue.Add(types.NamespacedName{Namespace: o.Namespace, Name: o.Name}, retryAt.Sub(now))
-	return true
+	return retryAt
 }
 
 func (c *controller) updateOrderStatus(ctx context.Context, cl acmecl.Interface, o *cmacme.Order) (*acmeapi.Order, error) {
