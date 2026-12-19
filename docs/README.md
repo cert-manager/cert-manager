@@ -15,4 +15,6 @@ cert-manager checks the corresponding authorization with the ACME server. If
 validation cannot complete, the Order fails so certificate issuance can retry.
 If any challenge for that authorization is already processing or valid, the
 Order is polled until the server reports a new state or the Order expires.
+Scheduled polls use the longer of the Order and pending authorization retry
+hints, with a final check at expiry.
 A missing or removed authorization also allows the Order to fail.

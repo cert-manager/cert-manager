@@ -294,6 +294,7 @@ func (c *controller) handlePendingOrderWithFailedChallenges(ctx context.Context,
 		return nil
 	}
 
+	requeue := max(RequeuePeriod, acmeOrder.RetryAfter)
 	for _, ch := range challenges {
 		if !acme.IsFailureState(ch.Status.State) {
 			continue
@@ -317,6 +318,7 @@ func (c *controller) handlePendingOrderWithFailedChallenges(ctx context.Context,
 		if authz.Status == acmeapi.StatusPending && slices.ContainsFunc(authz.Challenges, func(remote *acmeapi.Challenge) bool {
 			return remote.Status == acmeapi.StatusProcessing || remote.Status == acmeapi.StatusValid
 		}) {
+			requeue = max(requeue, authz.RetryAfter)
 			continue
 		}
 
@@ -325,7 +327,7 @@ func (c *controller) handlePendingOrderWithFailedChallenges(ctx context.Context,
 		return nil
 	}
 
-	c.scheduledWorkQueue.Add(types.NamespacedName{Namespace: o.Namespace, Name: o.Name}, min(remaining, max(RequeuePeriod, acmeOrder.RetryAfter)))
+	c.scheduledWorkQueue.Add(types.NamespacedName{Namespace: o.Namespace, Name: o.Name}, min(requeue, max(0, expires.Sub(c.clock.Now()))))
 	return nil
 }
 

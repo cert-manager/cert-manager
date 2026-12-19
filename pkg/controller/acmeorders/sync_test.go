@@ -1191,7 +1191,7 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				},
 			},
 		},
-		"requeue a pending order if any challenge for the authorization is processing at the CA": {
+		"honor authorization Retry-After while an alternate challenge is processing at the CA": {
 			order: testOrderPending,
 			builder: &testpkg.Builder{
 				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderPending, testAuthorizationChallengeErrored},
@@ -1202,14 +1202,18 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 					return testACMEOrderPending, nil
 				},
 				FakeGetAuthorization: func(_ context.Context, _ string) (*acmeapi.Authorization, error) {
-					return &acmeapi.Authorization{Status: acmeapi.StatusPending, Challenges: []*acmeapi.Challenge{
-						{URI: testAuthorizationChallengeErrored.Spec.URL, Status: acmeapi.StatusPending},
-						{URI: "http://other-challenge", Status: acmeapi.StatusProcessing},
-					}}, nil
+					return &acmeapi.Authorization{
+						Status:     acmeapi.StatusPending,
+						RetryAfter: 2 * time.Minute,
+						Challenges: []*acmeapi.Challenge{
+							{URI: testAuthorizationChallengeErrored.Spec.URL, Status: acmeapi.StatusPending},
+							{URI: "http://other-challenge", Status: acmeapi.StatusProcessing},
+						},
+					}, nil
 				},
 			},
 			shouldSchedule: true,
-			scheduleDelay:  RequeuePeriod,
+			scheduleDelay:  2 * time.Minute,
 		},
 		"fail a pending order if the authorization for a failed challenge is gone": {
 			order: testOrderPending,
