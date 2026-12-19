@@ -409,6 +409,18 @@ func TestValidateControllerConfiguration(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// Production applies defaults (5 workers, 60 challenges, 10s
+			// check retry period) before validation; the table cases above
+			// omit these fields, so fill in the defaults here.
+			if tt.config.NumberOfConcurrentWorkers == 0 {
+				tt.config.NumberOfConcurrentWorkers = 5
+			}
+			if tt.config.MaxConcurrentChallenges == 0 {
+				tt.config.MaxConcurrentChallenges = 60
+			}
+			if tt.config.ACMEDNS01Config.CheckRetryPeriod == 0 {
+				tt.config.ACMEDNS01Config.CheckRetryPeriod = 10 * time.Second
+			}
 			logsapi.SetRecommendedLoggingConfiguration(&tt.config.Logging)
 			errList := ValidateControllerConfiguration(tt.config, nil)
 			var expErrs field.ErrorList
@@ -584,6 +596,56 @@ func TestValidateCertificateRequestBackoffConfig(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			errs := validateCertificateRequestBackoffConfig(&test.minBackoff, &test.maxBackoff, field.NewPath(""))
 			assert.ElementsMatch(t, test.errs, errs)
+		})
+	}
+}
+
+func TestValidateControllerConfigurationNonPositiveConcurrency(t *testing.T) {
+	valid := func() *config.ControllerConfiguration {
+		return &config.ControllerConfiguration{
+			Logging:                   logsapi.LoggingConfiguration{Format: "text"},
+			IngressShimConfig:         config.IngressShimConfig{DefaultIssuerKind: "Issuer"},
+			KubernetesAPIBurst:        1,
+			KubernetesAPIQPS:          1,
+			PEMSizeLimitsConfig:       validPEMSizeLimitsConfig(),
+			NumberOfConcurrentWorkers: 5,
+			MaxConcurrentChallenges:   60,
+			ACMEDNS01Config:           config.ACMEDNS01Config{CheckRetryPeriod: 10 * time.Second},
+		}
+	}
+	tests := []struct {
+		name   string
+		mutate func(*config.ControllerConfiguration)
+		err    func(*config.ControllerConfiguration) *field.Error
+	}{
+		{
+			"zero concurrent workers",
+			func(cc *config.ControllerConfiguration) { cc.NumberOfConcurrentWorkers = 0 },
+			func(cc *config.ControllerConfiguration) *field.Error {
+				return field.Invalid(field.NewPath("numberOfConcurrentWorkers"), cc.NumberOfConcurrentWorkers, "must be greater than 0")
+			},
+		},
+		{
+			"negative max concurrent challenges",
+			func(cc *config.ControllerConfiguration) { cc.MaxConcurrentChallenges = -1 },
+			func(cc *config.ControllerConfiguration) *field.Error {
+				return field.Invalid(field.NewPath("maxConcurrentChallenges"), cc.MaxConcurrentChallenges, "must be greater than 0")
+			},
+		},
+		{
+			"negative dns01 check retry period",
+			func(cc *config.ControllerConfiguration) { cc.ACMEDNS01Config.CheckRetryPeriod = -time.Second },
+			func(cc *config.ControllerConfiguration) *field.Error {
+				return field.Invalid(field.NewPath("acmeDNS01Config.checkRetryPeriod"), cc.ACMEDNS01Config.CheckRetryPeriod, "must be greater than 0")
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cc := valid()
+			tt.mutate(cc)
+			logsapi.SetRecommendedLoggingConfiguration(&cc.Logging)
+			assert.ElementsMatch(t, field.ErrorList{tt.err(cc)}, ValidateControllerConfiguration(cc, nil))
 		})
 	}
 }
