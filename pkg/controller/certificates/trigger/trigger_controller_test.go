@@ -1050,3 +1050,44 @@ func Test_shouldBackoffReissuingOnFailure(t *testing.T) {
 		})
 	}
 }
+
+// With the ServerSideApply feature gate enabled, the controller moves the
+// status managed fields that its field manager wrote with client-side apply
+// (operation: Update) to server-side apply (operation: Apply), and does
+// nothing else in that sync.
+func Test_controller_ProcessItem_upgradesManagedFields(t *testing.T) {
+	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, feature.ServerSideApply, true)
+
+	crt := gen.Certificate("test",
+		gen.SetCertificateNamespace("testns"),
+		gen.SetCertificateSecretName("test-secret"),
+	)
+	crt.ResourceVersion = "1"
+	crt.ManagedFields = testpkg.CSAStatusManagedFields(testpkg.FieldManager)
+
+	builder := &testpkg.Builder{
+		T:                  t,
+		CertManagerObjects: []runtime.Object{crt},
+		ExpectedActions: []testpkg.Action{
+			testpkg.NewManagedFieldsUpgradePatch(cmapi.SchemeGroupVersion.WithResource("certificates"), crt.Namespace, crt.Name, testpkg.FieldManager),
+		},
+	}
+	builder.Init()
+
+	w := &controllerWrapper{}
+	if _, _, err := w.Register(builder.Context); err != nil {
+		t.Fatal(err)
+	}
+	w.dataForCertificate = func(context.Context, *cmapi.Certificate) (policies.Input, error) {
+		t.Fatal("the Certificate should not be evaluated in the sync that upgrades its managed fields")
+		return policies.Input{}, nil
+	}
+
+	builder.Start()
+	defer builder.Stop()
+
+	if err := w.controller.ProcessItem(t.Context(), types.NamespacedName{Namespace: crt.Namespace, Name: crt.Name}); err != nil {
+		t.Fatal(err)
+	}
+	builder.CheckAndFinish()
+}
