@@ -162,10 +162,15 @@ func addCAsToJKSStore(ks *jks.KeyStore, caPem []byte) error {
 	}
 
 	creationTime := time.Now()
-	for i, ca := range cas {
-		alias := fmt.Sprintf("ca-%d", i)
-		if i == 0 {
-			alias = "ca"
+	n := 0
+	for _, ca := range cas {
+		// Skip aliases that are already taken, such as the alias of the
+		// private key, so that a CA certificate never replaces that entry.
+		alias := jksCAAlias(n)
+		n++
+		for ks.IsPrivateKeyEntry(alias) || ks.IsTrustedCertificateEntry(alias) {
+			alias = jksCAAlias(n)
+			n++
 		}
 		if err = ks.SetTrustedCertificateEntry(alias, jks.TrustedCertificateEntry{
 			CreationTime: creationTime,
@@ -178,4 +183,12 @@ func addCAsToJKSStore(ks *jks.KeyStore, caPem []byte) error {
 		}
 	}
 	return nil
+}
+
+// jksCAAlias returns the alias of the n-th CA certificate in a JKS store.
+func jksCAAlias(n int) string {
+	if n == 0 {
+		return "ca"
+	}
+	return fmt.Sprintf("ca-%d", n)
 }
