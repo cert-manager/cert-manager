@@ -301,15 +301,21 @@ func (c *controller) handlePendingOrderWithFailedChallenges(ctx context.Context,
 
 		authz, err := cl.GetAuthorization(ctx, ch.Spec.AuthorizationURL)
 		if err != nil {
+			if ae, ok := errors.AsType[*acmeapi.Error](err); ok &&
+				(ae.StatusCode == http.StatusNotFound || ae.StatusCode == http.StatusGone) {
+				c.setOrderState(&o.Status, string(cmacme.Errored))
+				o.Status.Reason = fmt.Sprintf("ACME authorization for failed Challenge %q is no longer available: %v", ch.Name, err)
+				return nil
+			}
 			return err
 		}
-		// An acceptance request may have reached the server despite a local
-		// error. Let the server finish validation if it is already processing.
+		// Let the server finish an already accepted challenge. Any successful
+		// challenge for this authorization can satisfy the Order.
 		if authz.Status == acmeapi.StatusValid {
 			continue
 		}
 		if authz.Status == acmeapi.StatusPending && slices.ContainsFunc(authz.Challenges, func(remote *acmeapi.Challenge) bool {
-			return remote.URI == ch.Spec.URL && (remote.Status == acmeapi.StatusProcessing || remote.Status == acmeapi.StatusValid)
+			return remote.Status == acmeapi.StatusProcessing || remote.Status == acmeapi.StatusValid
 		}) {
 			continue
 		}

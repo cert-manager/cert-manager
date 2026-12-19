@@ -13,5 +13,6 @@ repository.
 When a Challenge has terminally failed but its ACME Order is still pending,
 cert-manager checks the corresponding authorization with the ACME server. If
 validation cannot complete, the Order fails so certificate issuance can retry.
-If validation is already processing or valid, the Order is polled until the
-server reports a new state or the Order expires.
+If any challenge for that authorization is already processing or valid, the
+Order is polled until the server reports a new state or the Order expires.
+A missing or removed authorization also allows the Order to fail.

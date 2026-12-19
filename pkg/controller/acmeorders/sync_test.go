@@ -366,6 +366,18 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 		Status:      acmeapi.StatusPending,
 		Expires:     nowTime.Add(time.Hour),
 	}
+	testACMEOrderPendingExpired := *testACMEOrderPending
+	testACMEOrderPendingExpired.Expires = nowTime.Add(-time.Minute)
+	expiredPendingOrder := testOrderPending.DeepCopy()
+	expiredPendingOrder.Status.State = cmacme.Errored
+	expiredPendingOrder.Status.FailureTime = &nowMetaTime
+	expiredPendingOrder.Status.Reason = fmt.Sprintf("ACME order remained pending with failed challenges until expiry at %s", testACMEOrderPendingExpired.Expires.Format(time.RFC3339))
+
+	missingAuthorization := &acmeapi.Error{StatusCode: http.StatusNotFound, Detail: "authorization expired"}
+	missingAuthorizationOrder := testOrderPending.DeepCopy()
+	missingAuthorizationOrder.Status.State = cmacme.Errored
+	missingAuthorizationOrder.Status.FailureTime = &nowMetaTime
+	missingAuthorizationOrder.Status.Reason = fmt.Sprintf("ACME authorization for failed Challenge %q is no longer available: %v", testAuthorizationChallengeErrored.Name, missingAuthorization)
 	// shallow copy
 	testACMEOrderValid := &acmeapi.Order{}
 	*testACMEOrderValid = *testACMEOrderPending
@@ -1179,7 +1191,7 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				},
 			},
 		},
-		"requeue a pending order if the locally errored challenge has been accepted by the CA": {
+		"requeue a pending order if any challenge for the authorization is processing at the CA": {
 			order: testOrderPending,
 			builder: &testpkg.Builder{
 				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderPending, testAuthorizationChallengeErrored},
@@ -1190,11 +1202,45 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 					return testACMEOrderPending, nil
 				},
 				FakeGetAuthorization: func(_ context.Context, _ string) (*acmeapi.Authorization, error) {
-					return &acmeapi.Authorization{Status: acmeapi.StatusPending, Challenges: []*acmeapi.Challenge{{URI: testAuthorizationChallengeErrored.Spec.URL, Status: acmeapi.StatusProcessing}}}, nil
+					return &acmeapi.Authorization{Status: acmeapi.StatusPending, Challenges: []*acmeapi.Challenge{
+						{URI: testAuthorizationChallengeErrored.Spec.URL, Status: acmeapi.StatusPending},
+						{URI: "http://other-challenge", Status: acmeapi.StatusProcessing},
+					}}, nil
 				},
 			},
 			shouldSchedule: true,
 			scheduleDelay:  RequeuePeriod,
+		},
+		"fail a pending order if the authorization for a failed challenge is gone": {
+			order: testOrderPending,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderPending, testAuthorizationChallengeErrored},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"), "status", testOrderPending.Namespace, missingAuthorizationOrder)),
+				},
+			},
+			acmeClient: &acmecl.FakeACME{
+				FakeGetOrder: func(context.Context, string) (*acmeapi.Order, error) {
+					return testACMEOrderPending, nil
+				},
+				FakeGetAuthorization: func(context.Context, string) (*acmeapi.Authorization, error) {
+					return nil, missingAuthorization
+				},
+			},
+		},
+		"fail an expired order that is still pending after a terminal challenge": {
+			order: testOrderPending,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderPending, testAuthorizationChallengeErrored},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"), "status", testOrderPending.Namespace, expiredPendingOrder)),
+				},
+			},
+			acmeClient: &acmecl.FakeACME{
+				FakeGetOrder: func(context.Context, string) (*acmeapi.Order, error) {
+					return &testACMEOrderPendingExpired, nil
+				},
+			},
 		},
 		"requeue a pending order if the locally errored authorization is already valid": {
 			order: testOrderPending,
