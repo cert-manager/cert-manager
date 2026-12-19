@@ -1,0 +1,4 @@
+projectId: dns-example-project
+zones:
+  - example-public
+  - example-secondary

@@ -1,0 +1,21 @@
+apiVersion: iam.cnrm.cloud.google.com/v1beta1
+kind: IAMCustomRole
+metadata:
+  name: {{ include "cert-manager-gcp-infra.accountName" . }}-dns-role
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cert-manager-gcp-infra.labels" . | nindent 4 }}
+  annotations:
+    cnrm.cloud.google.com/project-id: {{ .Values.projectId | quote }}
+    helm.sh/resource-policy: keep
+spec:
+  resourceID: {{ include "cert-manager-gcp-infra.roleID" . | quote }}
+  title: cert-manager DNS-01 solver
+  permissions:
+    - dns.changes.create
+    - dns.changes.get
+    - dns.managedZones.get
+    - dns.resourceRecordSets.create
+    - dns.resourceRecordSets.delete
+    - dns.resourceRecordSets.list
+    - dns.resourceRecordSets.update

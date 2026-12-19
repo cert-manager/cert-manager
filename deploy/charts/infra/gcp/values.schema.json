@@ -1,0 +1,93 @@
+{
+  "$defs": {
+    "helm-values": {
+      "additionalProperties": false,
+      "properties": {
+        "global": {
+          "$ref": "#/$defs/helm-values.global"
+        },
+        "googleServiceAccount": {
+          "$ref": "#/$defs/helm-values.googleServiceAccount"
+        },
+        "projectId": {
+          "$ref": "#/$defs/helm-values.projectId"
+        },
+        "workloadIdentity": {
+          "$ref": "#/$defs/helm-values.workloadIdentity"
+        },
+        "zones": {
+          "$ref": "#/$defs/helm-values.zones"
+        }
+      },
+      "type": "object"
+    },
+    "helm-values.global": {
+      "description": "Global values shared across all (sub)charts"
+    },
+    "helm-values.googleServiceAccount": {
+      "additionalProperties": false,
+      "properties": {
+        "create": {
+          "$ref": "#/$defs/helm-values.googleServiceAccount.create"
+        },
+        "id": {
+          "$ref": "#/$defs/helm-values.googleServiceAccount.id"
+        }
+      },
+      "type": "object"
+    },
+    "helm-values.googleServiceAccount.create": {
+      "default": true,
+      "description": "Create a dedicated Google service account for the DNS-01 solver.",
+      "type": "boolean"
+    },
+    "helm-values.googleServiceAccount.id": {
+      "default": "",
+      "description": "Google service account ID without the project or email suffix. The default is derived from the release name, namespace and project. Set this to the ID of an existing dedicated account when create is false.",
+      "type": "string"
+    },
+    "helm-values.projectId": {
+      "default": "",
+      "description": "ID of the Google Cloud project that owns the DNS zones and the Google service account. Required.",
+      "type": "string"
+    },
+    "helm-values.workloadIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "namespace": {
+          "$ref": "#/$defs/helm-values.workloadIdentity.namespace"
+        },
+        "projectId": {
+          "$ref": "#/$defs/helm-values.workloadIdentity.projectId"
+        },
+        "serviceAccountName": {
+          "$ref": "#/$defs/helm-values.workloadIdentity.serviceAccountName"
+        }
+      },
+      "type": "object"
+    },
+    "helm-values.workloadIdentity.namespace": {
+      "default": "cert-manager",
+      "description": "Namespace of the cert-manager controller's Kubernetes service account.",
+      "type": "string"
+    },
+    "helm-values.workloadIdentity.projectId": {
+      "default": "",
+      "description": "Project ID of the GKE workload identity pool. Defaults to projectId.",
+      "type": "string"
+    },
+    "helm-values.workloadIdentity.serviceAccountName": {
+      "default": "cert-manager",
+      "description": "Name of the cert-manager controller's Kubernetes service account.",
+      "type": "string"
+    },
+    "helm-values.zones": {
+      "default": [],
+      "description": "Cloud DNS managed zone names in projectId. Supply at least one name. These are Google Cloud resource names, such as example-public, rather than DNS suffixes.",
+      "items": {},
+      "type": "array"
+    }
+  },
+  "$ref": "#/$defs/helm-values",
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}
