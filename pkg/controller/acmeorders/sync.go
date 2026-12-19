@@ -302,12 +302,13 @@ func (c *controller) handlePendingOrderWithFailedChallenges(ctx context.Context,
 
 		authz, err := cl.GetAuthorization(ctx, ch.Spec.AuthorizationURL)
 		if err != nil {
-			if ae, ok := errors.AsType[*acmeapi.Error](err); ok &&
-				(ae.StatusCode == http.StatusNotFound || ae.StatusCode == http.StatusGone) {
+			if ae, ok := errors.AsType[*acmeapi.Error](err); ok && ae.StatusCode == http.StatusGone {
 				c.setOrderState(&o.Status, string(cmacme.Errored))
 				o.Status.Reason = fmt.Sprintf("ACME authorization for failed Challenge %q is no longer available: %v", ch.Name, err)
 				return nil
 			}
+			// A 404 can come from replica lag (see cert-manager#8939).
+			// Leave the Order pending and let the work queue back off.
 			return err
 		}
 		// Let the server finish an already accepted challenge. Any successful

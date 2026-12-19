@@ -17,4 +17,6 @@ If any challenge for that authorization is already processing or valid, the
 Order is polled until the server reports a new state or the Order expires.
 Scheduled polls use the longer of the Order and pending authorization retry
 hints, with a final check at expiry.
-A missing or removed authorization also allows the Order to fail.
+An authorization reported as gone (HTTP 410) also allows the Order to fail.
+An HTTP 404 during authorization lookup leaves the Order pending and uses
+controller backoff, since some ACME servers can return a temporary 404.

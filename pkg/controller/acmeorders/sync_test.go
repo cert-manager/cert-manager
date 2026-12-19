@@ -373,11 +373,11 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 	expiredPendingOrder.Status.FailureTime = &nowMetaTime
 	expiredPendingOrder.Status.Reason = fmt.Sprintf("ACME order remained pending with failed challenges until expiry at %s", testACMEOrderPendingExpired.Expires.Format(time.RFC3339))
 
-	missingAuthorization := &acmeapi.Error{StatusCode: http.StatusNotFound, Detail: "authorization expired"}
-	missingAuthorizationOrder := testOrderPending.DeepCopy()
-	missingAuthorizationOrder.Status.State = cmacme.Errored
-	missingAuthorizationOrder.Status.FailureTime = &nowMetaTime
-	missingAuthorizationOrder.Status.Reason = fmt.Sprintf("ACME authorization for failed Challenge %q is no longer available: %v", testAuthorizationChallengeErrored.Name, missingAuthorization)
+	goneAuthorization := &acmeapi.Error{StatusCode: http.StatusGone, Detail: "authorization expired"}
+	goneAuthorizationOrder := testOrderPending.DeepCopy()
+	goneAuthorizationOrder.Status.State = cmacme.Errored
+	goneAuthorizationOrder.Status.FailureTime = &nowMetaTime
+	goneAuthorizationOrder.Status.Reason = fmt.Sprintf("ACME authorization for failed Challenge %q is no longer available: %v", testAuthorizationChallengeErrored.Name, goneAuthorization)
 	// shallow copy
 	testACMEOrderValid := &acmeapi.Order{}
 	*testACMEOrderValid = *testACMEOrderPending
@@ -1220,7 +1220,7 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 			builder: &testpkg.Builder{
 				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderPending, testAuthorizationChallengeErrored},
 				ExpectedActions: []testpkg.Action{
-					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"), "status", testOrderPending.Namespace, missingAuthorizationOrder)),
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"), "status", testOrderPending.Namespace, goneAuthorizationOrder)),
 				},
 			},
 			acmeClient: &acmecl.FakeACME{
@@ -1228,7 +1228,22 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 					return testACMEOrderPending, nil
 				},
 				FakeGetAuthorization: func(context.Context, string) (*acmeapi.Authorization, error) {
-					return nil, missingAuthorization
+					return nil, goneAuthorization
+				},
+			},
+		},
+		"retry an authorization lookup returning 404 without failing the Order": {
+			order: testOrderPending,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderPending, testAuthorizationChallengeErrored},
+			},
+			expectErr: true,
+			acmeClient: &acmecl.FakeACME{
+				FakeGetOrder: func(context.Context, string) (*acmeapi.Order, error) {
+					return testACMEOrderPending, nil
+				},
+				FakeGetAuthorization: func(context.Context, string) (*acmeapi.Authorization, error) {
+					return nil, &acmeapi.Error{StatusCode: http.StatusNotFound, Detail: "authorization not found"}
 				},
 			},
 		},
