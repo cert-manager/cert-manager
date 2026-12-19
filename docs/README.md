@@ -7,3 +7,11 @@ The cert-manager documentation can be found on [cert-manager.io](https://cert-ma
 If you'd like to make changes or contribute to the documentation, you can find
 the source code for the website in the [cert-manager/website](https://github.com/cert-manager/website)
 repository.
+
+## ACME Order recovery
+
+When a Challenge has terminally failed but its ACME Order is still pending,
+cert-manager checks the corresponding authorization with the ACME server. If
+validation cannot complete, the Order fails so certificate issuance can retry.
+If validation is already processing or valid, the Order is polled until the
+server reports a new state or the Order expires.
