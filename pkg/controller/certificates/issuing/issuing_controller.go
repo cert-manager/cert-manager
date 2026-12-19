@@ -76,6 +76,9 @@ type controller struct {
 	// Certificate's secret.
 	secretsUpdateData func(context.Context, *cmapi.Certificate, internal.SecretData) error
 
+	// releaseOrphanedSecret reconciles a previous owner reference while issuance is pending.
+	releaseOrphanedSecret func(context.Context, *cmapi.Certificate) error
+
 	// postIssuancePolicyChain is the policies chain to ensure that all Secret
 	// metadata and output formats are kept are present and correct.
 	postIssuancePolicyChain policies.Chain
@@ -165,6 +168,7 @@ func NewController(
 		recorder:                 ctx.Recorder,
 		clock:                    ctx.Clock,
 		secretsUpdateData:        secretsManager.UpdateData,
+		releaseOrphanedSecret:    secretsManager.ReleaseOrphanedSecret,
 		postIssuancePolicyChain: policies.NewSecretPostIssuancePolicyChain(
 			ctx.CertificateOptions.DefaultSecretDeletionPolicy(),
 			ctx.FieldManager,
@@ -205,6 +209,12 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 		// to ensure all non-issuing related SecretData is correct on the
 		// Certificate's secret.
 		return c.ensureSecretData(ctx, log, crt)
+	}
+
+	// Renewal can wait for a key or a CertificateRequest indefinitely. Honour
+	// Orphan on the existing Secret without rebuilding its contents.
+	if err := c.releaseOrphanedSecret(ctx, crt); err != nil {
+		return err
 	}
 
 	// Fetch and parse the 'next private key secret'. An unset name is reported as

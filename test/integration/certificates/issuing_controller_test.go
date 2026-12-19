@@ -1128,6 +1128,31 @@ func Test_IssuingController_DeletionPolicy(t *testing.T) {
 	}, time.Second*5, time.Millisecond*50, "expected Secret to lose the owner reference to the Certificate: %#+v", ownerReferences("owner-secret"))
 	requireNoIssuance(crt)
 
+	t.Log("Orphan releases the previous Secret even while renewal is waiting for its next key")
+	setDeletionPolicy(crt, cmapi.CertificateDeletionPolicyDelete)
+	require.Eventually(t, func() bool {
+		return apiequality.Semantic.DeepEqual(ownerReferences("owner-secret"), expectedRef)
+	}, 5*time.Second, 50*time.Millisecond)
+	before, err := kubeClient.CoreV1().Secrets(ns.Name).Get(t.Context(), "owner-secret", metav1.GetOptions{})
+	require.NoError(t, err)
+	crt, err = cmClient.CertmanagerV1().Certificates(ns.Name).Get(t.Context(), crt.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	apiutil.SetCertificateCondition(crt, crt.Generation, cmapi.CertificateConditionIssuing, cmmeta.ConditionTrue, "Renewing", "Renewing Certificate")
+	_, err = cmClient.CertmanagerV1().Certificates(ns.Name).UpdateStatus(t.Context(), crt, metav1.UpdateOptions{})
+	require.NoError(t, err)
+
+	setDeletionPolicy(crt, cmapi.CertificateDeletionPolicyOrphan)
+	require.Eventually(t, func() bool {
+		return len(ownerReferences("owner-secret")) == 0
+	}, 5*time.Second, 50*time.Millisecond, "waiting for a key must not keep the old owner reference")
+	after, err := kubeClient.CoreV1().Secrets(ns.Name).Get(t.Context(), "owner-secret", metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, before.UID, after.UID)
+	require.Equal(t, before.Data, after.Data)
+	require.Equal(t, before.Annotations, after.Annotations)
+	require.Equal(t, before.Labels, after.Labels)
+	requireNoIssuance(crt)
+
 	t.Log("metadata reconciliation skips a Secret annotated for another Certificate")
 	newPair("intruder", "foreign-secret", map[string]string{cmapi.CertificateNameKey: "someone-else"},
 		gen.SetCertificateDeletionPolicy(cmapi.CertificateDeletionPolicyDelete))

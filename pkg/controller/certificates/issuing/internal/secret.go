@@ -21,6 +21,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"maps"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -90,6 +91,43 @@ func NewSecretsManager(
 		fieldManager:          fieldManager,
 		defaultDeletionPolicy: defaultDeletionPolicy,
 	}
+}
+
+// ReleaseOrphanedSecret drops our owner reference from a previous issuance
+// when the effective policy is Orphan. A pending issuance may not yet have
+// the key or certificate needed by UpdateData.
+func (s *SecretsManager) ReleaseOrphanedSecret(ctx context.Context, crt *cmapi.Certificate) error {
+	if policy, _ := certificates.EffectiveDeletionPolicy(crt, s.defaultDeletionPolicy); policy != cmapi.CertificateDeletionPolicyOrphan {
+		return nil
+	}
+	secret, err := s.secretLister.Secrets(crt.Namespace).Get(crt.Spec.SecretName)
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !metav1.IsControlledBy(secret, crt) {
+		return nil
+	}
+
+	// Applying just metadata with the issuing field manager would also drop
+	// its data fields. Retain everything it manages except this reference.
+	cfg, err := applycorev1.ExtractSecretFrom(secret, s.fieldManager, "")
+	if err != nil {
+		return err
+	}
+	n := len(cfg.OwnerReferences)
+	cfg.OwnerReferences = slices.DeleteFunc(cfg.OwnerReferences, func(ref applymetav1.OwnerReferenceApplyConfiguration) bool {
+		return ref.UID != nil && *ref.UID == crt.UID
+	})
+	if len(cfg.OwnerReferences) == n {
+		return nil
+	}
+	// Retry from a fresh snapshot if the Secret changed during reconciliation.
+	cfg.WithResourceVersion(secret.ResourceVersion)
+	_, err = s.secretClient.Secrets(secret.Namespace).Apply(ctx, cfg, metav1.ApplyOptions{FieldManager: s.fieldManager})
+	return err
 }
 
 // UpdateData will ensure the Secret resource contains the given secret data as

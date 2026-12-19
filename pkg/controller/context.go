@@ -271,7 +271,7 @@ type CertificateOptions struct {
 
 // DefaultSecretDeletionPolicy returns the deletion policy applied to
 // Certificates that leave spec.deletionPolicy unset: Delete when the
-// deprecated EnableOwnerRef option is set, otherwise Orphan.
+// EnableOwnerRef option is set, otherwise Orphan.
 func (o CertificateOptions) DefaultSecretDeletionPolicy() cmapi.CertificateDeletionPolicy {
 	if o.EnableOwnerRef {
 		return cmapi.CertificateDeletionPolicyDelete
