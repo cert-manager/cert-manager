@@ -329,6 +329,9 @@ func isRetryableError(err error) bool {
 		}
 	}
 	if acmeErr, ok := errors.AsType[*acmeapi.Error](err); ok {
+		if _, limited := acmeapi.RateLimit(acmeErr); limited {
+			return false
+		}
 		if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
 			return false
 		}
@@ -408,7 +411,7 @@ func (c *controller) createOrder(ctx context.Context, cl acmecl.Interface, o *cm
 			return nil
 		}
 		if !isRetryableError(err) {
-			log.Error(err, "failed to create Order resource due to bad request, marking Order as failed")
+			log.Error(err, "failed to create ACME Order, marking Order as failed")
 			c.setOrderState(&o.Status, string(cmacme.Errored))
 			o.Status.Reason = fmt.Sprintf("Failed to create Order: %v", err)
 			return nil

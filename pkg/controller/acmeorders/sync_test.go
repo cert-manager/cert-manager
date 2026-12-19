@@ -440,8 +440,25 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 	noRetryAfterError := *acmeRateLimited
 	noRetryAfterError.Header = nil
 	failedRateLimitedOrder.Status.Reason = fmt.Sprintf("Failed to create Order: %v", &noRetryAfterError)
+	unavailableRateLimit := *acmeRateLimited
+	unavailableRateLimit.StatusCode = http.StatusServiceUnavailable
+	unavailableRateLimit.Header = http.Header{"Retry-After": {"invalid"}}
+	failedUnavailableOrder := failedRateLimitedOrder.DeepCopy()
+	failedUnavailableOrder.Status.Reason = fmt.Sprintf("Failed to create Order: %v", &unavailableRateLimit)
 
 	tests := map[string]testT{
+		"use issuance backoff for a rate limit problem with HTTP 503 and an invalid Retry-After": {
+			order: testOrder,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrder},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"), "status", failedUnavailableOrder.Namespace, failedUnavailableOrder)),
+				},
+			},
+			acmeClient: &acmecl.FakeACME{FakeAuthorizeOrder: func(context.Context, []acmeapi.AuthzID, ...acmeapi.OrderOption) (*acmeapi.Order, error) {
+				return nil, &unavailableRateLimit
+			}},
+		},
 		"persist and schedule an ACME rate limit Retry-After on newOrder": {
 			order: testOrder,
 			builder: &testpkg.Builder{
