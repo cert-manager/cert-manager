@@ -128,7 +128,7 @@ var _ = framework.CertManagerDescribe("Certificate Foreground Deletion", func() 
 			Should(Succeed())
 
 		By("performing a foreground deletion of the Certificate")
-		Expect(f.CertManagerClientSet.CertmanagerV1().Certificates(f.Namespace.Name).Delete(testingCtx, crt.Name, metav1.DeleteOptions{PropagationPolicy: ptr.To(metav1.DeletePropagationForeground)})).ToNot(HaveOccurred(), "failed to delete the Certificate")
+		Expect(f.CertManagerClientSet.CertmanagerV1().Certificates(f.Namespace.Name).Delete(testingCtx, crt.Name, metav1.DeleteOptions{PropagationPolicy: new(metav1.DeletePropagationForeground)})).ToNot(HaveOccurred(), "failed to delete the Certificate")
 
 		// Deleting the secret would normally trigger a new issuance, creating a certificate request
 		By("deleting the Certificate secret")

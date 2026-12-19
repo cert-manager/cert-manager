@@ -234,7 +234,7 @@ func configForIssuer(iss cmapi.GenericIssuer, secretsLister internalinformers.Se
 			Client: httpClientForVcert(&httpClientForVcertOptions{
 				UserAgent:               new(userAgent),
 				CABundle:                caBundle,
-				TLSRenegotiationSupport: ptr.To(tls.RenegotiateOnceAsClient),
+				TLSRenegotiationSupport: new(tls.RenegotiateOnceAsClient),
 			}),
 		}, nil
 	case venaCfg.Cloud != nil:

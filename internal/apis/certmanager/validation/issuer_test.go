@@ -959,7 +959,7 @@ func TestValidateACMEIssuerGatewayParentRefs(t *testing.T) {
 			name: "kind without name",
 			parentRefs: []gwapi.ParentReference{
 				{
-					Kind: ptr.To(gwapi.Kind("Gateway")),
+					Kind: new(gwapi.Kind("Gateway")),
 				},
 			},
 			wantErrContains: "name is required",
@@ -980,7 +980,7 @@ func TestValidateACMEIssuerGatewayParentRefs(t *testing.T) {
 			parentRefs: []gwapi.ParentReference{
 				{
 					Name: gwapi.ObjectName("test-gateway"),
-					Kind: ptr.To(gwapi.Kind("Gateway")),
+					Kind: new(gwapi.Kind("Gateway")),
 				},
 			},
 		},
@@ -989,11 +989,11 @@ func TestValidateACMEIssuerGatewayParentRefs(t *testing.T) {
 			parentRefs: []gwapi.ParentReference{
 				{
 					Name: gwapi.ObjectName("gateway-1"),
-					Kind: ptr.To(gwapi.Kind("Gateway")),
+					Kind: new(gwapi.Kind("Gateway")),
 				},
 				{
 					Name: gwapi.ObjectName("gateway-2"),
-					Kind: ptr.To(gwapi.Kind("Gateway")),
+					Kind: new(gwapi.Kind("Gateway")),
 				},
 			},
 		},

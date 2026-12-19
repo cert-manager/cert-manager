@@ -706,14 +706,14 @@ func SecretAdditionalOutputFormatsManagedFieldsMismatch(fieldManager string) Fun
 
 			if fieldset.Has(fieldpath.Path{
 				{FieldName: new("data")},
-				{FieldName: ptr.To(cmapi.CertificateOutputFormatCombinedPEMKey)},
+				{FieldName: new(cmapi.CertificateOutputFormatCombinedPEMKey)},
 			}) {
 				secretHasCombinedPEM = true
 			}
 
 			if fieldset.Has(fieldpath.Path{
 				{FieldName: new("data")},
-				{FieldName: ptr.To(cmapi.CertificateOutputFormatDERKey)},
+				{FieldName: new(cmapi.CertificateOutputFormatDERKey)},
 			}) {
 				secretHasDER = true
 			}
