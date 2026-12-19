@@ -88,6 +88,14 @@ func ValidateControllerConfiguration(cfg *config.ControllerConfiguration, fldPat
 
 	allErrors = append(allErrors, validateCertificateRequestBackoffConfig(&cfg.CertificateRequestMinimumBackoffDuration, &cfg.CertificateRequestMaximumBackoffDuration, fldPath)...)
 
+	if cfg.ACMEChallengeMaxDuration < 0 {
+		allErrors = append(allErrors, field.Invalid(
+			fldPath.Child("acmeChallengeMaxDuration"),
+			cfg.ACMEChallengeMaxDuration.String(),
+			"must not be negative",
+		))
+	}
+
 	return allErrors
 }
 

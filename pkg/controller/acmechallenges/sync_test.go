@@ -37,6 +37,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	coretesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/util/workqueue"
 	fakeclock "k8s.io/utils/clock/testing"
 
 	accountstest "github.com/cert-manager/cert-manager/pkg/acme/accounts/test"
@@ -1069,6 +1070,160 @@ func Test_HandleError(t *testing.T) {
 			}
 			assert.Equal(t, tt.wantState, ch.Status.State, "Challenge.Status.State")
 			assert.Equal(t, tt.wantReason, ch.Status.Reason, "Challenge.Status.Reason")
+		})
+	}
+}
+
+type spyRateLimitingQueue struct {
+	workqueue.TypedRateLimitingInterface[types.NamespacedName]
+	addAfterCalls int
+}
+
+func (q *spyRateLimitingQueue) AddAfter(item types.NamespacedName, duration time.Duration) {
+	q.addAfterCalls++
+	q.TypedRateLimitingInterface.AddAfter(item, duration)
+}
+
+func TestSyncChallengeMaxDuration(t *testing.T) {
+	createdAt := metav1.NewTime(time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC))
+	testIssuer := gen.Issuer("testissuer", gen.SetIssuerACME(cmacme.ACMEIssuer{
+		Solvers: []cmacme.ACMEChallengeSolver{
+			{
+				HTTP01: &cmacme.ACMEChallengeSolverHTTP01{
+					Ingress: &cmacme.ACMEChallengeSolverHTTP01Ingress{},
+				},
+			},
+		},
+	}))
+	baseChallenge := gen.Challenge("testchal",
+		gen.SetChallengeCreationTimestamp(createdAt),
+		gen.SetChallengeIssuer(cmmeta.IssuerReference{
+			Name: "testissuer",
+		}),
+		gen.SetChallengeFinalizers([]string{cmacme.ACMEDomainQualifiedFinalizer}),
+		gen.SetChallengeProcessing(true),
+		gen.SetChallengeURL("testurl"),
+		gen.SetChallengeState(cmacme.Pending),
+		gen.SetChallengePresented(true),
+		gen.SetChallengePresentedAt(createdAt),
+	)
+
+	tests := map[string]struct {
+		challenge         *cmacme.Challenge
+		now               time.Time
+		maxDuration       time.Duration
+		checkErr          error
+		expectedActions   []testpkg.Action
+		expectedEvents    []string
+		wantAddAfterCalls int
+	}{
+		"continues retrying propagation check when challenge age is below default 30d max duration": {
+			challenge: gen.ChallengeFrom(baseChallenge,
+				gen.SetChallengeType(cmacme.ACMEChallengeTypeDNS01),
+			),
+			now:      createdAt.Add(720*time.Hour - time.Second),
+			checkErr: errors.New("DNS record not yet propagated"),
+			expectedActions: []testpkg.Action{
+				testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("challenges"),
+					"status",
+					gen.DefaultTestNamespace,
+					gen.ChallengeFrom(baseChallenge,
+						gen.SetChallengeType(cmacme.ACMEChallengeTypeDNS01),
+						gen.SetChallengeState(cmacme.Pending),
+						gen.SetChallengeReason("Waiting for DNS-01 challenge propagation: DNS record not yet propagated"),
+					))),
+			},
+			wantAddAfterCalls: 1,
+		},
+		"marks challenge as Errored and stops retrying when challenge age exceeds default 30d max duration": {
+			challenge: gen.ChallengeFrom(baseChallenge,
+				gen.SetChallengeType(cmacme.ACMEChallengeTypeDNS01),
+				gen.SetChallengeReason("Waiting for DNS-01 challenge propagation: DNS record not yet propagated"),
+			),
+			now:      createdAt.Add(720*time.Hour + time.Second),
+			checkErr: errors.New("DNS record not yet propagated"),
+			expectedActions: []testpkg.Action{
+				testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("challenges"),
+					"status",
+					gen.DefaultTestNamespace,
+					gen.ChallengeFrom(baseChallenge,
+						gen.SetChallengeType(cmacme.ACMEChallengeTypeDNS01),
+						gen.SetChallengeState(cmacme.Errored),
+						gen.SetChallengeReason("Challenge propagation check timed out after 720h0m0s (Waiting for DNS-01 challenge propagation: DNS record not yet propagated)"),
+					))),
+			},
+			expectedEvents: []string{
+				"Warning Failed Challenge propagation check timed out after 720h0m0s (Waiting for DNS-01 challenge propagation: DNS record not yet propagated)",
+			},
+			wantAddAfterCalls: 0,
+		},
+		"respects custom configured ACMEChallengeMaxDuration on stalled HTTP-01 challenge": {
+			challenge: gen.ChallengeFrom(baseChallenge,
+				gen.SetChallengeType(cmacme.ACMEChallengeTypeHTTP01),
+			),
+			now:         createdAt.Add(25 * time.Hour),
+			maxDuration: 24 * time.Hour,
+			checkErr:    errors.New("wrong status code '404', expected '200'"),
+			expectedActions: []testpkg.Action{
+				testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("challenges"),
+					"status",
+					gen.DefaultTestNamespace,
+					gen.ChallengeFrom(baseChallenge,
+						gen.SetChallengeType(cmacme.ACMEChallengeTypeHTTP01),
+						gen.SetChallengeState(cmacme.Errored),
+						gen.SetChallengeReason("Challenge propagation check timed out after 24h0m0s (Waiting for HTTP-01 challenge propagation: wrong status code '404', expected '200')"),
+					))),
+			},
+			expectedEvents: []string{
+				"Warning Failed Challenge propagation check timed out after 24h0m0s (Waiting for HTTP-01 challenge propagation: wrong status code '404', expected '200')",
+			},
+			wantAddAfterCalls: 0,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			builder := &testpkg.Builder{
+				T:                  t,
+				Clock:              fakeclock.NewFakeClock(tc.now),
+				CertManagerObjects: []runtime.Object{tc.challenge.DeepCopy(), testIssuer},
+				ExpectedActions:    tc.expectedActions,
+				ExpectedEvents:     tc.expectedEvents,
+			}
+			builder.Init()
+			if tc.maxDuration > 0 {
+				builder.ACMEChallengeMaxDuration = tc.maxDuration
+			}
+			defer builder.Stop()
+
+			c := &controller{}
+			if _, _, err := c.Register(builder.Context); err != nil {
+				t.Fatal(err)
+			}
+			spyQueue := &spyRateLimitingQueue{TypedRateLimitingInterface: c.queue}
+			c.queue = spyQueue
+			c.helper = issuer.NewHelper(
+				builder.SharedInformerFactory.Certmanager().V1().Issuers().Lister(),
+				builder.SharedInformerFactory.Certmanager().V1().ClusterIssuers().Lister(),
+			)
+			c.accountRegistry = &accountstest.FakeRegistry{
+				GetClientFunc: func(_ string) (acmecl.Interface, error) {
+					return &acmecl.FakeACME{}, nil
+				},
+			}
+			failingSolver := &fakeSolver{
+				fakeCheck: func(context.Context, v1.GenericIssuer, *cmacme.Challenge) error {
+					return tc.checkErr
+				},
+			}
+			c.httpSolver = failingSolver
+			c.dnsSolver = failingSolver
+			builder.Start()
+
+			err := c.Sync(t.Context(), tc.challenge)
+			assert.NoError(t, err)
+			assert.Equal(t, tc.wantAddAfterCalls, spyQueue.addAfterCalls, "workqueue AddAfter calls")
+			builder.CheckAndFinish(err)
 		})
 	}
 }

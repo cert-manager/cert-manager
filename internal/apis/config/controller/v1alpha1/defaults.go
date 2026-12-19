@@ -103,6 +103,7 @@ var (
 
 	defaultCertificateRequestMinimumBackoffDuration = 1 * time.Hour
 	defaultCertificateRequestMaximumBackoffDuration = 32 * time.Hour
+	defaultACMEChallengeMaxDuration                 = 720 * time.Hour
 
 	defaultAutoCertificateAnnotations  = []string{"kubernetes.io/tls-acme"}
 	defaultExtraCertificateAnnotations = []string{}
@@ -295,6 +296,10 @@ func SetDefaults_ControllerConfiguration(obj *v1alpha1.ControllerConfiguration) 
 
 	if obj.CertificateRequestMaximumBackoffDuration.IsZero() {
 		obj.CertificateRequestMaximumBackoffDuration = sharedv1alpha1.DurationFromTime(defaultCertificateRequestMaximumBackoffDuration)
+	}
+
+	if obj.ACMEChallengeMaxDuration.IsZero() {
+		obj.ACMEChallengeMaxDuration = sharedv1alpha1.DurationFromTime(defaultACMEChallengeMaxDuration)
 	}
 
 	logsapi.SetRecommendedLoggingConfiguration(&obj.Logging)

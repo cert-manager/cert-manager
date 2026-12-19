@@ -131,6 +131,12 @@ func SetChallengeFinalizers(finalizers []string) ChallengeModifier {
 	}
 }
 
+func SetChallengeCreationTimestamp(ts metav1.Time) ChallengeModifier {
+	return func(ch *cmacme.Challenge) {
+		ch.CreationTimestamp = ts
+	}
+}
+
 func SetChallengeDeletionTimestamp(ts metav1.Time) ChallengeModifier {
 	return func(ch *cmacme.Challenge) {
 		ch.DeletionTimestamp = &ts
