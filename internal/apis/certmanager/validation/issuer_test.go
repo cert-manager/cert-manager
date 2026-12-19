@@ -27,7 +27,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/utils/clock"
-	"k8s.io/utils/ptr"
 	gwapi "sigs.k8s.io/gateway-api/apis/v1"
 
 	cmacme "github.com/cert-manager/cert-manager/internal/apis/acme"
@@ -959,7 +958,7 @@ func TestValidateACMEIssuerGatewayParentRefs(t *testing.T) {
 			name: "kind without name",
 			parentRefs: []gwapi.ParentReference{
 				{
-					Kind: ptr.To(gwapi.Kind("Gateway")),
+					Kind: new(gwapi.Kind("Gateway")),
 				},
 			},
 			wantErrContains: "name is required",
@@ -980,7 +979,7 @@ func TestValidateACMEIssuerGatewayParentRefs(t *testing.T) {
 			parentRefs: []gwapi.ParentReference{
 				{
 					Name: gwapi.ObjectName("test-gateway"),
-					Kind: ptr.To(gwapi.Kind("Gateway")),
+					Kind: new(gwapi.Kind("Gateway")),
 				},
 			},
 		},
@@ -989,11 +988,11 @@ func TestValidateACMEIssuerGatewayParentRefs(t *testing.T) {
 			parentRefs: []gwapi.ParentReference{
 				{
 					Name: gwapi.ObjectName("gateway-1"),
-					Kind: ptr.To(gwapi.Kind("Gateway")),
+					Kind: new(gwapi.Kind("Gateway")),
 				},
 				{
 					Name: gwapi.ObjectName("gateway-2"),
-					Kind: ptr.To(gwapi.Kind("Gateway")),
+					Kind: new(gwapi.Kind("Gateway")),
 				},
 			},
 		},
