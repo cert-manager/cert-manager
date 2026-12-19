@@ -222,7 +222,7 @@ func waitForListener(ctx context.Context, srv *server.Server, errCh <-chan error
 		// port race this probe defends against is not detected and not
 		// retried. No current caller takes this path; the framework always
 		// lets StartWebhookServer generate the CA.
-		tlsConfig.InsecureSkipVerify = true
+		tlsConfig.InsecureSkipVerify = true // #nosec G402 -- test helper; the caller supplied its own TLS files, so there is no CA to check against
 	}
 
 	dialer := &tls.Dialer{Config: tlsConfig}
