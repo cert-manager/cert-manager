@@ -102,6 +102,9 @@ tools += protoc=v37.0
 # https://github.com/aquasecurity/trivy/releases
 # renovate: datasource=github-releases packageName=aquasecurity/trivy
 tools += trivy=v0.77.0
+# https://github.com/zizmorcore/zizmor/releases
+# renovate: datasource=github-releases packageName=zizmorcore/zizmor
+tools += zizmor=v1.33.1
 # https://github.com/vmware-tanzu/carvel-ytt/releases
 # renovate: datasource=github-releases packageName=vmware-tanzu/carvel-ytt
 tools += ytt=v0.56.0
@@ -726,6 +729,24 @@ $(DOWNLOAD_DIR)/tools/trivy@$(TRIVY_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLO
 		$(CURL) https://github.com/aquasecurity/trivy/releases/download/$(TRIVY_VERSION)/trivy_$(patsubst v%,%,$(TRIVY_VERSION))_$(OS)-$(ARCH).tar.gz -o $(outfile).tar.gz; \
 		$(checkhash_script) $(outfile).tar.gz $(trivy_$(HOST_OS)_$(HOST_ARCH)_SHA256SUM); \
 		tar xfO $(outfile).tar.gz trivy > $(outfile); \
+		chmod +x $(outfile); \
+		rm $(outfile).tar.gz
+
+zizmor_linux_amd64_SHA256SUM=3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+zizmor_linux_arm64_SHA256SUM=aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35
+zizmor_darwin_amd64_SHA256SUM=8b609d38243c6dd6ddd29bf93d02d886eb507383fe4735b1cde73e66e4de4f29
+zizmor_darwin_arm64_SHA256SUM=68516d45723aac36e9c87c47d56e8418009fcb919c6ceb44514d85b9d0c1c011
+
+.PRECIOUS: $(DOWNLOAD_DIR)/tools/zizmor@$(ZIZMOR_VERSION)_$(HOST_OS)_$(HOST_ARCH)
+$(DOWNLOAD_DIR)/tools/zizmor@$(ZIZMOR_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLOAD_DIR)/tools
+	@# Zizmor uses Rust target triples: <arch>-unknown-linux-gnu, <arch>-apple-darwin
+	$(eval OS := $(subst linux,unknown-linux-gnu,$(subst darwin,apple-darwin,$(HOST_OS))))
+	$(eval ARCH := $(subst amd64,x86_64,$(subst arm64,aarch64,$(HOST_ARCH))))
+
+	@source $(lock_script) $@; \
+		$(CURL) https://github.com/zizmorcore/zizmor/releases/download/$(ZIZMOR_VERSION)/zizmor-$(ARCH)-$(OS).tar.gz -o $(outfile).tar.gz; \
+		$(checkhash_script) $(outfile).tar.gz $(zizmor_$(HOST_OS)_$(HOST_ARCH)_SHA256SUM); \
+		tar xfO $(outfile).tar.gz zizmor > $(outfile); \
 		chmod +x $(outfile); \
 		rm $(outfile).tar.gz
 
