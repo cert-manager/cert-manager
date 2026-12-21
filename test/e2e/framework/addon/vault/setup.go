@@ -671,6 +671,13 @@ func RoleAndBindingForServiceAccountRefAuth(roleName, namespace, serviceAccount 
 					Namespace: "cert-manager",
 					Kind:      "ServiceAccount",
 				},
+				// The external vault-issuer, which is installed when
+				// E2E_SETUP_OPTION_EXTERNAL_VAULT_ISSUER is set.
+				{
+					Name:      "vault-issuer",
+					Namespace: "cert-manager",
+					Kind:      "ServiceAccount",
+				},
 			},
 		}
 }
