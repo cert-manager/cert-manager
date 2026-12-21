@@ -100,6 +100,7 @@ func (f *FileCertificateSource) Start(ctx context.Context) error {
 				}
 				continue
 			}
+			failures = 0
 			f.log.V(logf.DebugLevel).Info("refreshed certificate from data on disk")
 		}
 	}
