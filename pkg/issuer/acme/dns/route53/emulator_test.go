@@ -163,18 +163,36 @@ func txtValues(ctx context.Context, t *testing.T, client *route53.Client, zoneID
 }
 
 // createRole creates an IAM role which any identity in the emulator's account
-// may assume, and returns its ARN.
-// It sends the IAM request by hand so that the tests need no IAM client module.
+// may assume, and returns its ARN. The role has the Route 53 permissions that
+// the cert-manager documentation tells users to grant.
 func createRole(ctx context.Context, t *testing.T, cfg aws.Config, name string) string {
 	t.Helper()
 	const account = "000000000000" // The emulator has this one account.
-	body := url.Values{
+	iamRequest(ctx, t, cfg, url.Values{
 		"Action":   {"CreateRole"},
-		"Version":  {"2010-05-08"},
 		"RoleName": {name},
 		"AssumeRolePolicyDocument": {`{"Version":"2012-10-17","Statement":[{"Effect":"Allow",` +
 			`"Principal":{"AWS":"arn:aws:iam::` + account + `:root"},"Action":"sts:AssumeRole"}]}`},
-	}.Encode()
+	})
+	iamRequest(ctx, t, cfg, url.Values{
+		"Action":     {"PutRolePolicy"},
+		"RoleName":   {name},
+		"PolicyName": {"route53"},
+		"PolicyDocument": {`{"Version":"2012-10-17","Statement":[` +
+			`{"Effect":"Allow","Action":"route53:GetChange","Resource":"arn:aws:route53:::change/*"},` +
+			`{"Effect":"Allow","Action":["route53:ChangeResourceRecordSets","route53:ListResourceRecordSets"],` +
+			`"Resource":"arn:aws:route53:::hostedzone/*"},` +
+			`{"Effect":"Allow","Action":"route53:ListHostedZonesByName","Resource":"*"}]}`},
+	})
+	return "arn:aws:iam::" + account + ":role/" + name
+}
+
+// iamRequest sends an IAM request by hand so that the tests need no IAM client
+// module.
+func iamRequest(ctx context.Context, t *testing.T, cfg aws.Config, values url.Values) {
+	t.Helper()
+	values.Set("Version", "2010-05-08")
+	body := values.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, aws.ToString(cfg.BaseEndpoint), strings.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -188,8 +206,7 @@ func createRole(ctx context.Context, t *testing.T, cfg aws.Config, name string) 
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(resp.Body)
-	require.Equal(t, http.StatusOK, resp.StatusCode, "CreateRole: %s", respBody)
-	return "arn:aws:iam::" + account + ":role/" + name
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", values.Get("Action"), respBody)
 }
 
 func TestEmulator(t *testing.T) {
