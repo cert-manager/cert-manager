@@ -172,6 +172,47 @@ func Test_translateAnnotations(t *testing.T) {
 				a.Equal(cmapi.RotationPolicyAlways, crt.Spec.PrivateKey.RotationPolicy)
 			},
 		},
+		"rsa private key algorithm with default usages": {
+			crt: gen.Certificate("example-cert", gen.SetCertificateKeyUsages(cmapi.DefaultKeyUsages()...)),
+			annotations: map[string]string{
+				cmapi.PrivateKeyAlgorithmAnnotationKey: "RSA",
+			},
+			check: func(a *assert.Assertions, crt *cmapi.Certificate) {
+				a.Equal(cmapi.RSAKeyAlgorithm, crt.Spec.PrivateKey.Algorithm)
+				a.Equal(cmapi.DefaultKeyUsages(), crt.Spec.Usages)
+			},
+		},
+		"ecdsa private key algorithm with default usages": {
+			crt: gen.Certificate("example-cert", gen.SetCertificateKeyUsages(cmapi.DefaultKeyUsages()...)),
+			annotations: map[string]string{
+				cmapi.PrivateKeyAlgorithmAnnotationKey: "ECDSA",
+			},
+			check: func(a *assert.Assertions, crt *cmapi.Certificate) {
+				a.Equal(cmapi.ECDSAKeyAlgorithm, crt.Spec.PrivateKey.Algorithm)
+				a.Equal([]cmapi.KeyUsage{cmapi.UsageDigitalSignature}, crt.Spec.Usages)
+			},
+		},
+		"ed25519 private key algorithm with default usages": {
+			crt: gen.Certificate("example-cert", gen.SetCertificateKeyUsages(cmapi.DefaultKeyUsages()...)),
+			annotations: map[string]string{
+				cmapi.PrivateKeyAlgorithmAnnotationKey: "Ed25519",
+			},
+			check: func(a *assert.Assertions, crt *cmapi.Certificate) {
+				a.Equal(cmapi.Ed25519KeyAlgorithm, crt.Spec.PrivateKey.Algorithm)
+				a.Equal([]cmapi.KeyUsage{cmapi.UsageDigitalSignature}, crt.Spec.Usages)
+			},
+		},
+		"ecdsa private key algorithm with explicit usages": {
+			crt: gen.Certificate("example-cert", gen.SetCertificateKeyUsages(cmapi.DefaultKeyUsages()...)),
+			annotations: map[string]string{
+				cmapi.PrivateKeyAlgorithmAnnotationKey: "ECDSA",
+				cmapi.UsagesAnnotationKey:              "digital signature,key encipherment",
+			},
+			check: func(a *assert.Assertions, crt *cmapi.Certificate) {
+				a.Equal(cmapi.ECDSAKeyAlgorithm, crt.Spec.PrivateKey.Algorithm)
+				a.Equal([]cmapi.KeyUsage{cmapi.UsageDigitalSignature, cmapi.UsageKeyEncipherment}, crt.Spec.Usages)
+			},
+		},
 		"nil annotations": {
 			crt:         gen.Certificate("example-cert"),
 			annotations: nil,
@@ -456,6 +497,41 @@ func Test_translateAnnotations_invalidAnnotationValues(t *testing.T) {
 	}
 }
 
+// Test_translateAnnotations_subjectCSVErrorNamesCorrectAnnotation checks that
+// when a subject annotation holds a value that cannot be parsed as CSV, the
+// returned error names the annotation that was actually at fault. The
+// organizationalunits branch previously reported the error against the
+// subject-organizations annotation, pointing the Ingress author at the wrong
+// field.
+func Test_translateAnnotations_subjectCSVErrorNamesCorrectAnnotation(t *testing.T) {
+	// A bare double quote inside an unquoted field is not valid CSV, so
+	// SplitWithEscapeCSV fails and translateAnnotations surfaces the error.
+	const malformedCSV = `a"b`
+
+	tests := map[string]struct {
+		annotationKey string
+	}{
+		"organizations": {
+			annotationKey: cmapi.SubjectOrganizationsAnnotationKey,
+		},
+		"organizationalunits": {
+			annotationKey: cmapi.SubjectOrganizationalUnitsAnnotationKey,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			crt := gen.Certificate("example-cert")
+			err := translateAnnotations(crt, map[string]string{tc.annotationKey: malformedCSV})
+			assertErrorIs(t, err, errInvalidIngressAnnotation)
+			if assert.Error(t, err) {
+				assert.Contains(t, err.Error(), tc.annotationKey,
+					"error should name the annotation that was actually at fault")
+			}
+		})
+	}
+}
+
 // Test_translateAnnotations_validAnnotationValuesWithWhitespace ensures that,
 // when a valid annotation value contains surrounding whitespace, the shim
 // trims it before storing so the resulting Certificate passes admission
@@ -463,6 +539,7 @@ func Test_translateAnnotations_invalidAnnotationValues(t *testing.T) {
 func Test_translateAnnotations_validAnnotationValuesWithWhitespace(t *testing.T) {
 	crt := gen.Certificate("example-cert")
 	annotations := map[string]string{
+		cmapi.AltNamesAnnotationKey:    "www.example.com, example.com",
 		cmapi.IPSANAnnotationKey:       "1.2.3.4, 5.6.7.8",
 		cmapi.EmailsAnnotationKey:      "test@example.com, admin@example.com",
 		cmapi.DurationAnnotationKey:    "2160h",
@@ -470,6 +547,7 @@ func Test_translateAnnotations_validAnnotationValuesWithWhitespace(t *testing.T)
 	}
 	err := translateAnnotations(crt, annotations)
 	if assert.NoError(t, err) {
+		assert.Equal(t, []string{"www.example.com", "example.com"}, crt.Spec.DNSNames)
 		assert.Equal(t, []string{"1.2.3.4", "5.6.7.8"}, crt.Spec.IPAddresses)
 		assert.Equal(t, []string{"test@example.com", "admin@example.com"}, crt.Spec.EmailAddresses)
 	}

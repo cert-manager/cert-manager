@@ -592,6 +592,9 @@ spec:
                                     when ``tsigSecretSecretRef`` and ``tsigKeyName`` are defined.
                                     Supported values are (case-insensitive): ``HMACMD5`` (default),
                                     ``HMACSHA1``, ``HMACSHA256`` or ``HMACSHA512``.
+
+                                    ``HMACMD5`` and ``HMACSHA1`` are not recommended (RFC 8945 section 6).
+                                    Use ``HMACSHA256`` or ``HMACSHA512`` instead.
                                   type: string
                                 tsigKeyName:
                                   description: |-
@@ -4064,7 +4067,7 @@ spec:
                           It must be the 10-digit TSG ID of the tenant, not a workspace ID. If it is
                           shorter than 10 digits, for example because a workspace ID was used by
                           mistake, the Issuer does not become Ready and reports that the scope is
-                          not in the format "tsg_id:<TSG_ID>". To issue certificates in a
+                          not in the format `tsg_id:<TSG_ID>`. To issue certificates in a
                           workspace, set WorkspaceID as well.
                           This field is required.
                         type: string

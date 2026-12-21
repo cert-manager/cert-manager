@@ -236,7 +236,9 @@ This option makes it so that the "helm.sh/resource-policy": keep annotation is a
 > false
 > ```
 
-Install the external vault-issuer (https://github.com/cert-manager/vault-issuer) and disable the in-tree Vault issuer controllers.
+Install the external vault-issuer (https://github.com/cert-manager/vault-issuer) and disable the in-tree Vault issuer controllers.  
+  
+This option is experimental. vault-issuer is not yet ready for production use, and this option may change or be removed in a future release.
 #### **vault-issuer** ~ `object`
 > Default value:
 > ```yaml

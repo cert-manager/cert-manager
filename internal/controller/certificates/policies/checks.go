@@ -30,7 +30,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/clock"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
 	"sigs.k8s.io/structured-merge-diff/v6/value"
 
@@ -706,14 +705,14 @@ func SecretAdditionalOutputFormatsManagedFieldsMismatch(fieldManager string) Fun
 
 			if fieldset.Has(fieldpath.Path{
 				{FieldName: new("data")},
-				{FieldName: ptr.To(cmapi.CertificateOutputFormatCombinedPEMKey)},
+				{FieldName: new(cmapi.CertificateOutputFormatCombinedPEMKey)},
 			}) {
 				secretHasCombinedPEM = true
 			}
 
 			if fieldset.Has(fieldpath.Path{
 				{FieldName: new("data")},
-				{FieldName: ptr.To(cmapi.CertificateOutputFormatDERKey)},
+				{FieldName: new(cmapi.CertificateOutputFormatDERKey)},
 			}) {
 				secretHasDER = true
 			}

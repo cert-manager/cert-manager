@@ -39,6 +39,7 @@ $(bin_dir)/tools $(DOWNLOAD_DIR)/tools:
 
 checkhash_script := $(dir $(lastword $(MAKEFILE_LIST)))/util/checkhash.sh
 lock_script := $(dir $(lastword $(MAKEFILE_LIST)))/util/lock.sh
+retry_script := $(dir $(lastword $(MAKEFILE_LIST)))/util/retry.sh
 
 # $outfile is a variable in the lock script
 # Escape the dollar sign so it's passed literally to the shell script, not expanded by make
@@ -70,13 +71,13 @@ NEEDS_CTR = __require-ctr
 tools :=
 # https://github.com/helm/helm/releases
 # renovate: datasource=github-releases packageName=helm/helm
-tools += helm=v4.3.2
+tools += helm=v4.3.3
 # https://github.com/helm-unittest/helm-unittest/releases
 # renovate: datasource=github-releases packageName=helm-unittest/helm-unittest
 tools += helm-unittest=v1.3.0
 # https://dl.k8s.io/release/$(curl -L -s https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl
 # renovate: datasource=github-releases packageName=kubernetes/kubernetes
-tools += kubectl=v1.37.3
+tools += kubectl=v1.38.0
 # https://github.com/kubernetes-sigs/kind/releases
 # renovate: datasource=github-releases packageName=kubernetes-sigs/kind
 tools += kind=v0.33.0
@@ -91,28 +92,31 @@ tools += azwi=v1.6.3
 tools += kyverno=v1.20.0
 # https://github.com/mikefarah/yq/releases
 # renovate: datasource=github-releases packageName=mikefarah/yq
-tools += yq=v4.54.3
+tools += yq=v4.55.1
 # https://github.com/ko-build/ko/releases
 # renovate: datasource=github-releases packageName=ko-build/ko
-tools += ko=0.19.1
+tools += ko=0.19.2
 # https://github.com/protocolbuffers/protobuf/releases
 # renovate: datasource=github-releases packageName=protocolbuffers/protobuf
-tools += protoc=v36.2
+tools += protoc=v37.0
 # https://github.com/aquasecurity/trivy/releases
 # renovate: datasource=github-releases packageName=aquasecurity/trivy
 tools += trivy=v0.77.0
+# https://github.com/zizmorcore/zizmor/releases
+# renovate: datasource=github-releases packageName=zizmorcore/zizmor
+tools += zizmor=v1.33.1
 # https://github.com/vmware-tanzu/carvel-ytt/releases
 # renovate: datasource=github-releases packageName=vmware-tanzu/carvel-ytt
 tools += ytt=v0.56.0
 # https://github.com/rclone/rclone/releases
 # renovate: datasource=github-releases packageName=rclone/rclone
-tools += rclone=v1.76.0
+tools += rclone=v1.76.1
 # https://github.com/istio/istio/releases
 # renovate: datasource=github-releases packageName=istio/istio
-tools += istioctl=1.32.1
+tools += istioctl=1.32.2
 # https://github.com/aws/aws-emulator/releases
 # renovate: datasource=github-releases packageName=aws/aws-emulator
-tools += aws-emulator=v1.0.322
+tools += aws-emulator=v1.0.1351
 
 ### go packages
 # https://pkg.go.dev/sigs.k8s.io/controller-tools/cmd/controller-gen?tab=versions
@@ -120,7 +124,7 @@ tools += aws-emulator=v1.0.322
 tools += controller-gen=v0.23.0
 # https://pkg.go.dev/golang.org/x/tools/cmd/goimports?tab=versions
 # renovate: datasource=go packageName=golang.org/x/tools
-tools += goimports=v0.53.0
+tools += goimports=v0.54.0
 # https://pkg.go.dev/github.com/google/go-licenses/v2?tab=versions
 # renovate: datasource=go packageName=github.com/inteon/go-licenses/v2
 tools += go-licenses=v2.0.0-20250821024731-e4be79958780
@@ -132,7 +136,7 @@ tools += gotestsum=v1.13.0
 tools += kustomize=v5.8.3
 # https://pkg.go.dev/github.com/itchyny/gojq?tab=versions
 # renovate: datasource=go packageName=github.com/itchyny/gojq
-tools += gojq=v0.12.20
+tools += gojq=v0.12.21
 # https://pkg.go.dev/github.com/google/go-containerregistry/pkg/crane?tab=versions
 # renovate: datasource=go packageName=github.com/google/go-containerregistry
 tools += crane=v0.22.1
@@ -150,7 +154,7 @@ tools += boilersuite=v0.2.0
 tools += gomarkdoc=v1.1.0
 # https://pkg.go.dev/oras.land/oras/cmd/oras?tab=versions
 # renovate: datasource=go packageName=oras.land/oras
-tools += oras=v1.4.0
+tools += oras=v1.5.0
 # https://pkg.go.dev/github.com/onsi/ginkgo/v2/ginkgo?tab=versions
 # The gingko version should be kept in sync with the version used in code.
 # If there is no go.mod file (which is only the case for the makefile-modules
@@ -163,10 +167,10 @@ tools += ginkgo=$(detected_ginkgo_version)
 tools += klone=v0.3.0
 # https://pkg.go.dev/github.com/goreleaser/goreleaser/v2?tab=versions
 # renovate: datasource=go packageName=github.com/goreleaser/goreleaser/v2
-tools += goreleaser=v2.20.5
+tools += goreleaser=v2.20.6
 # https://pkg.go.dev/github.com/anchore/syft/cmd/syft?tab=versions
 # renovate: datasource=go packageName=github.com/anchore/syft
-tools += syft=v1.57.2
+tools += syft=v1.58.0
 # https://github.com/cert-manager/helm-tool/releases
 # renovate: datasource=github-releases packageName=cert-manager/helm-tool
 tools += helm-tool=v0.6.0
@@ -181,7 +185,7 @@ tools += cmctl=v2.6.2
 tools += cmrel=v1.14.0
 # https://pkg.go.dev/github.com/golangci/golangci-lint/v2/cmd/golangci-lint?tab=versions
 # renovate: datasource=go packageName=github.com/golangci/golangci-lint/v2
-golangci_lint_version := v2.15.0
+golangci_lint_version := v2.16.0
 tools += golangci-lint=$(golangci_lint_version)
 # Projects may pin an older kube-api-linter in their make/00_mod.mk, which is
 # included before this file, e.g. to defer acting on findings introduced by a
@@ -192,13 +196,13 @@ kube_api_linter_version ?= v0.0.0-20261030144752-d90122c89087
 tools += kube-api-linter=$(golangci_lint_version)_$(kube_api_linter_version)
 # https://pkg.go.dev/golang.org/x/vuln?tab=versions
 # renovate: datasource=go packageName=golang.org/x/vuln
-tools += govulncheck=v1.10.0
+tools += govulncheck=v1.11.0
 # https://github.com/operator-framework/operator-sdk/releases
 # renovate: datasource=github-releases packageName=operator-framework/operator-sdk
 tools += operator-sdk=v1.42.3
 # https://pkg.go.dev/github.com/cli/cli/v2?tab=versions
 # renovate: datasource=go packageName=github.com/cli/cli/v2
-tools += gh=v2.106.1
+tools += gh=v2.108.0
 # https://github.com/redhat-openshift-ecosystem/openshift-preflight/releases
 # renovate: datasource=github-releases packageName=redhat-openshift-ecosystem/openshift-preflight
 tools += preflight=1.23.0
@@ -218,7 +222,7 @@ tools += pinact=v5.0.2
 # FIXME(erikgb): cert-manager needs the ability to override the version set here
 # https://pkg.go.dev/k8s.io/code-generator/cmd?tab=versions
 # renovate: datasource=go packageName=k8s.io/code-generator
-K8S_CODEGEN_VERSION ?= v0.37.3
+K8S_CODEGEN_VERSION ?= v0.38.0
 tools += client-gen=$(K8S_CODEGEN_VERSION)
 tools += deepcopy-gen=$(K8S_CODEGEN_VERSION)
 tools += informer-gen=$(K8S_CODEGEN_VERSION)
@@ -494,11 +498,12 @@ $(call uc,$1)_DOWNLOAD_PATH := $$(DOWNLOAD_DIR)/tools/$1@$$($(call uc,$1)_VERSIO
 
 $$($(call uc,$1)_DOWNLOAD_PATH): | $$(NEEDS_GO) $$(DOWNLOAD_DIR)/tools
 	@# 1. Use lock script to prevent concurrent builds of the same tool
-	@# 2. Install to temp dir using GOBIN, with GOWORK=off to ignore workspace files
+	@# 2. Install to temp dir using GOBIN, with GOWORK=off to ignore workspace files,
+	@#    retrying because go install has no network retry of its own
 	@# 3. Move the binary to final location
 	@source $$(lock_script) $$@; \
 		mkdir -p $$(outfile).dir; \
-		GOWORK=off GOBIN=$$(outfile).dir $$(GO) install --tags "$(strip $(go_tags_$1))" $2@$($(call uc,$1)_VERSION); \
+		GOWORK=off GOBIN=$$(outfile).dir $$(retry_script) $$(GO) install --tags "$(strip $(go_tags_$1))" $2@$($(call uc,$1)_VERSION); \
 		mv $$(outfile).dir/$1 $$(outfile); \
 		rm -rf $$(outfile).dir
 endef
@@ -541,10 +546,10 @@ $(DOWNLOAD_DIR)/tools/go@$(VENDORED_GO_VERSION)_$(HOST_OS)_$(HOST_ARCH).tar.gz: 
 		$(CURL) https://go.dev/dl/go$(VENDORED_GO_VERSION).$(HOST_OS)-$(HOST_ARCH).tar.gz -o $(outfile); \
 		$(checkhash_script) $(outfile) $(go_$(HOST_OS)_$(HOST_ARCH)_SHA256SUM)
 
-helm_linux_amd64_SHA256SUM=d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
-helm_linux_arm64_SHA256SUM=df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0
-helm_darwin_amd64_SHA256SUM=9e0068e9ae18c441d27388190ee7f53ae65eba44bfe910b40bdac44c4b51fa71
-helm_darwin_arm64_SHA256SUM=6f3421de3a8cc2ac578c8cfb33b8edde290dde2871bc1bab12e24f2e5caeaa90
+helm_linux_amd64_SHA256SUM=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+helm_linux_arm64_SHA256SUM=4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637
+helm_darwin_amd64_SHA256SUM=5507653dc84c6df03802241446486777b421737ea15cf16f5bc59db8b31244fe
+helm_darwin_arm64_SHA256SUM=f9159afca8952e25e7fd4f9b74b07cb402b11a6c38c5366f930cfd2ef27f5462
 
 .PRECIOUS: $(DOWNLOAD_DIR)/tools/helm@$(HELM_VERSION)_$(HOST_OS)_$(HOST_ARCH)
 $(DOWNLOAD_DIR)/tools/helm@$(HELM_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLOAD_DIR)/tools
@@ -575,10 +580,10 @@ $(DOWNLOAD_DIR)/tools/helm-unittest@$(HELM-UNITTEST_VERSION)_$(HOST_OS)_$(HOST_A
 		chmod +x $(outfile); \
 		rm -f $(outfile).tgz
 
-kubectl_linux_amd64_SHA256SUM=9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c
-kubectl_linux_arm64_SHA256SUM=da160b41491cc5c5e575d78bb665810fb900f70fad666d834094b24ec56d304f
-kubectl_darwin_amd64_SHA256SUM=82db1bc2b466e9f46ed36d609d8c10523a425664e6e648a666df252b9502fe9e
-kubectl_darwin_arm64_SHA256SUM=7ac1234e7731e902e5ab2153e2ed29bbe7abddd7b0be5ffd94afb7df47da8f27
+kubectl_linux_amd64_SHA256SUM=1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd
+kubectl_linux_arm64_SHA256SUM=221b7e17e75568a6b65f8c73e8c2db5392784c0083328b83e9c80e603817eee0
+kubectl_darwin_amd64_SHA256SUM=6794699814a5bb1f461b8ce06b6c4edde128273810d683032be8a2a752496f68
+kubectl_darwin_arm64_SHA256SUM=6a684d35df8804a63611144380b918cbcc0874a316f0c41917fbb1c167b2b978
 
 .PRECIOUS: $(DOWNLOAD_DIR)/tools/kubectl@$(KUBECTL_VERSION)_$(HOST_OS)_$(HOST_ARCH)
 $(DOWNLOAD_DIR)/tools/kubectl@$(KUBECTL_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLOAD_DIR)/tools
@@ -664,10 +669,10 @@ $(DOWNLOAD_DIR)/tools/kyverno@$(KYVERNO_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DO
 		chmod +x $(outfile); \
 		rm -f $(outfile).tar.gz
 
-yq_linux_amd64_SHA256SUM=129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
-yq_linux_arm64_SHA256SUM=89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
-yq_darwin_amd64_SHA256SUM=96d5105ffd693d6845c54fbd825b2d1bbdb8619e0a2ce6af95e5654e841e0984
-yq_darwin_arm64_SHA256SUM=a2aebb93b5bdcb61bb76f630e42a0ef6a3ee10842a6516cd7b9e4080786ec593
+yq_linux_amd64_SHA256SUM=6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9
+yq_linux_arm64_SHA256SUM=69d0349df0e6b6bcedc7261d4672c09169505fbbbce277e4a20dcec8ee7580e9
+yq_darwin_amd64_SHA256SUM=112156510d0b78a31ed1a6dc7277bf6c7e7b8914a5792e6df3864614e2947a4d
+yq_darwin_arm64_SHA256SUM=62907c8dd0e5b1679716271c7f9b1e21f09678f0a2d3b02cbad27d86b3189c13
 
 .PRECIOUS: $(DOWNLOAD_DIR)/tools/yq@$(YQ_VERSION)_$(HOST_OS)_$(HOST_ARCH)
 $(DOWNLOAD_DIR)/tools/yq@$(YQ_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLOAD_DIR)/tools
@@ -676,10 +681,10 @@ $(DOWNLOAD_DIR)/tools/yq@$(YQ_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLOAD_DIR
 		$(checkhash_script) $(outfile) $(yq_$(HOST_OS)_$(HOST_ARCH)_SHA256SUM); \
 		chmod +x $(outfile)
 
-ko_linux_amd64_SHA256SUM=635ac6ea3fd376c935fee597fbb29ab2c2449f49ef1655085fe3aa9c25fed7a5
-ko_linux_arm64_SHA256SUM=4099b2d1170d3b8a70e049237462efc2dd14d5fa30e9d2e5e108fb4f778cdd3f
-ko_darwin_amd64_SHA256SUM=1b4ed52a5e506a55b085c7f106eb743ee756c776cc90fa232a539a47ad665310
-ko_darwin_arm64_SHA256SUM=a1338c4140c8c94e789733e21b161a3de177b467cd3c388b634fe1a869574509
+ko_linux_amd64_SHA256SUM=2ef517e70f5a9cfc5479f2ad1e0a81616c1b2353f60104332a59d8a7fffdfac9
+ko_linux_arm64_SHA256SUM=fbc3b2cd37ada3938ac6c7ad6e797d36a1c6e70ec5a6eda633536d8e06c83cc4
+ko_darwin_amd64_SHA256SUM=649a9803d32d24a31642f4af2bbf4226f53ae3e66ddc5ba3c373e642de36c1dd
+ko_darwin_arm64_SHA256SUM=f45e8826bceb0c90ae8a423b20e333e7724147fd1ff394088c07dad27a2309ca
 
 .PRECIOUS: $(DOWNLOAD_DIR)/tools/ko@$(KO_VERSION)_$(HOST_OS)_$(HOST_ARCH)
 $(DOWNLOAD_DIR)/tools/ko@$(KO_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLOAD_DIR)/tools
@@ -694,10 +699,10 @@ $(DOWNLOAD_DIR)/tools/ko@$(KO_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLOAD_DIR
 		chmod +x $(outfile); \
 		rm -f $(outfile).tar.gz
 
-protoc_linux_amd64_SHA256SUM=121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278
-protoc_linux_arm64_SHA256SUM=8b8f18bd2b30346efbc698dd5a73dd7c805f3ef8380f6dfc95c768f3f1852f6a
-protoc_darwin_amd64_SHA256SUM=228cc7add4616cc14ca5e80dee83209d44449a7aee95a914ae748fa374efb078
-protoc_darwin_arm64_SHA256SUM=9cd98a532c5c5e0c4161314de0225de27e4c8a323917b6ea7b1b714d3ae23466
+protoc_linux_amd64_SHA256SUM=afa8f4004b4c8f446c03359258f6819d57bf061e6a92d5d52b42949a28c6ba88
+protoc_linux_arm64_SHA256SUM=65c266336ad9eaa4ba9eea385ba33f226286dedb04f299bc428f359bafa78460
+protoc_darwin_amd64_SHA256SUM=2ae4e1a0ca71e5739b744671869cce9fde774191d49da2fe88a945c2f8429cea
+protoc_darwin_arm64_SHA256SUM=72926acc267c6da43ae81b8d1ba099c700a6a453d517e44ee12980f05cd59be5
 
 .PRECIOUS: $(DOWNLOAD_DIR)/tools/protoc@$(PROTOC_VERSION)_$(HOST_OS)_$(HOST_ARCH)
 $(DOWNLOAD_DIR)/tools/protoc@$(PROTOC_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLOAD_DIR)/tools
@@ -730,6 +735,24 @@ $(DOWNLOAD_DIR)/tools/trivy@$(TRIVY_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLO
 		chmod +x $(outfile); \
 		rm $(outfile).tar.gz
 
+zizmor_linux_amd64_SHA256SUM=3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+zizmor_linux_arm64_SHA256SUM=aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35
+zizmor_darwin_amd64_SHA256SUM=8b609d38243c6dd6ddd29bf93d02d886eb507383fe4735b1cde73e66e4de4f29
+zizmor_darwin_arm64_SHA256SUM=68516d45723aac36e9c87c47d56e8418009fcb919c6ceb44514d85b9d0c1c011
+
+.PRECIOUS: $(DOWNLOAD_DIR)/tools/zizmor@$(ZIZMOR_VERSION)_$(HOST_OS)_$(HOST_ARCH)
+$(DOWNLOAD_DIR)/tools/zizmor@$(ZIZMOR_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLOAD_DIR)/tools
+	@# Zizmor uses Rust target triples: <arch>-unknown-linux-gnu, <arch>-apple-darwin
+	$(eval OS := $(subst linux,unknown-linux-gnu,$(subst darwin,apple-darwin,$(HOST_OS))))
+	$(eval ARCH := $(subst amd64,x86_64,$(subst arm64,aarch64,$(HOST_ARCH))))
+
+	@source $(lock_script) $@; \
+		$(CURL) https://github.com/zizmorcore/zizmor/releases/download/$(ZIZMOR_VERSION)/zizmor-$(ARCH)-$(OS).tar.gz -o $(outfile).tar.gz; \
+		$(checkhash_script) $(outfile).tar.gz $(zizmor_$(HOST_OS)_$(HOST_ARCH)_SHA256SUM); \
+		tar xfO $(outfile).tar.gz zizmor > $(outfile); \
+		chmod +x $(outfile); \
+		rm $(outfile).tar.gz
+
 ytt_linux_amd64_SHA256SUM=b6dd3ed8774c98e17f0e6d5d50486ab796b455d4068cc2dde761e78694303300
 ytt_linux_arm64_SHA256SUM=291f93782a09e18157ba43e17476c2644477fae0e81277452a25ff545f47fbb1
 ytt_darwin_amd64_SHA256SUM=3beab0170d8bb5ec9734a5e2d9ebce3e14f6ec61556a2a29bef867ced66b61dd
@@ -742,10 +765,10 @@ $(DOWNLOAD_DIR)/tools/ytt@$(YTT_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLOAD_D
 		$(checkhash_script) $(outfile) $(ytt_$(HOST_OS)_$(HOST_ARCH)_SHA256SUM); \
 		chmod +x $(outfile)
 
-rclone_linux_amd64_SHA256SUM=b00f00b3266c3764413afe599d3ec316f6f43b3e0ea8a0bc1d186d2133e46df7
-rclone_linux_arm64_SHA256SUM=ee169016675e23a69d77240565133ff7dbc9b33d16fa8f7053d4af39f1eaeb78
-rclone_darwin_amd64_SHA256SUM=4f5835733d52b818340f97b1fc0348a70461534d123363a183ca2b660219595a
-rclone_darwin_arm64_SHA256SUM=e72dc90b70f4947a7b72b61bde4a4fbba5777b2874fb448951ffdde67ebd0ab7
+rclone_linux_amd64_SHA256SUM=76e009a1d5d9325eeec3f9e0f6140c48f7b06a8cc66cec4d8ce8f1024ffa6c31
+rclone_linux_arm64_SHA256SUM=3eef4b7ed3f71f9d8c37ab63939caafb35f61441819bb91c53b4ce5c1181c698
+rclone_darwin_amd64_SHA256SUM=e87e6578a46f1f4fc6c47f06cc998b738c6ef4499ead8409f1a85fef63386213
+rclone_darwin_arm64_SHA256SUM=f8a11796fca19cf93e8f2ea9975c63ce976b48975af3f3ccf734441479eac292
 
 .PRECIOUS: $(DOWNLOAD_DIR)/tools/rclone@$(RCLONE_VERSION)_$(HOST_OS)_$(HOST_ARCH)
 $(DOWNLOAD_DIR)/tools/rclone@$(RCLONE_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLOAD_DIR)/tools
@@ -759,10 +782,10 @@ $(DOWNLOAD_DIR)/tools/rclone@$(RCLONE_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWN
 		chmod +x $(outfile); \
 		rm -f $(outfile).zip
 
-istioctl_linux_amd64_SHA256SUM=8bacf029d2aa34503d0af3ed90e4fb1d2721d461840aa4557c0e858a0e3abb50
-istioctl_linux_arm64_SHA256SUM=5cdd3f823ed25381c8d0277b159e2b3763f2176c9ad1527957bcd1f776d6a7e0
-istioctl_darwin_amd64_SHA256SUM=433279104d6b456cde2f74078cc4d6dd6f66576df5eab18f1f4414deeeae3457
-istioctl_darwin_arm64_SHA256SUM=780e724076436e91d7748196294b3f76472da38671195ed3772cae953bb0538a
+istioctl_linux_amd64_SHA256SUM=a9aedb1cc3ba5fb70bad60cc18799711ef3d7f51ddd1ab4c89b7c15cc375ff11
+istioctl_linux_arm64_SHA256SUM=f8d1c9cc17e7177989440df8a8fdb0f95533dcf747dabd25918a9d2c1db7c8a4
+istioctl_darwin_amd64_SHA256SUM=c6029eb220251f607196d7cf9a38500bfa3bcc05d91b984240844557f4061c92
+istioctl_darwin_arm64_SHA256SUM=e2df5c2668fe2848451ce05e9177bd3b4f0959df889cb030504829c33cf33214
 
 .PRECIOUS: $(DOWNLOAD_DIR)/tools/istioctl@$(ISTIOCTL_VERSION)_$(HOST_OS)_$(HOST_ARCH)
 $(DOWNLOAD_DIR)/tools/istioctl@$(ISTIOCTL_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLOAD_DIR)/tools
@@ -794,8 +817,8 @@ $(DOWNLOAD_DIR)/tools/preflight@$(PREFLIGHT_VERSION)_$(HOST_OS)_$(HOST_ARCH): | 
 # https://docs.aws.amazon.com/emulator/latest/userguide/getting-started-linux.html
 linux_only_tool_names := aws-emulator
 
-aws-emulator_linux_amd64_SHA256SUM=ef3c75e5d4196bf2c0170b55b75b01e340e0ef497e636b700a1efe68d68a60d7
-aws-emulator_linux_arm64_SHA256SUM=8cfabb461ccfbfa75468393e8dfbf5216b07ef54fcf20584c11d02a9fc854b03
+aws-emulator_linux_amd64_SHA256SUM=2dbb006c108fbacbf409da16eadca4fbacdd566916fce218022402e51450ff9d
+aws-emulator_linux_arm64_SHA256SUM=a14e66b7c4bc9fbf9d42bb08be06b13415ae353b8af81145681c24abf69d8940
 
 .PRECIOUS: $(DOWNLOAD_DIR)/tools/aws-emulator@$(AWS-EMULATOR_VERSION)_$(HOST_OS)_$(HOST_ARCH)
 $(DOWNLOAD_DIR)/tools/aws-emulator@$(AWS-EMULATOR_VERSION)_$(HOST_OS)_$(HOST_ARCH): | $(DOWNLOAD_DIR)/tools

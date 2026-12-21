@@ -149,6 +149,8 @@ func TestHealthzLivezLeaderElection(t *testing.T) {
 					record: nil,
 				},
 				onNewLeaderHook: func(in *input) {
+					in.resourceLock.lock.Lock()
+					defer in.resourceLock.lock.Unlock()
 					in.resourceLock.updateError = fmt.Errorf("simulated-delayed-update-error")
 				},
 			},

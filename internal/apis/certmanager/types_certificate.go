@@ -179,9 +179,12 @@ type CertificateSpec struct {
 	Renewal *CertificateRenewal
 
 	// Requested DNS subject alternative names.
+	// Values must be unique.
 	DNSNames []string
 
 	// Requested IP address subject alternative names.
+	// Values must be unique. Addresses are compared by parsed value, so
+	// equivalent spellings of one address count as duplicates.
 	IPAddresses []string
 
 	// Requested URI subject alternative names.
@@ -237,7 +240,8 @@ type CertificateSpec struct {
 	// will additionally be encoded in the `request` field which contains the CSR blob.
 	//
 	// If unset, defaults to `digital signature` and `key encipherment`, or to
-	// `digital signature` alone for the `MLDSA` key algorithm.
+	// `digital signature` alone for the `ECDSA`, `Ed25519` and `MLDSA` key
+	// algorithms.
 	Usages []KeyUsage
 
 	// Private key options. These include the key algorithm and size, the used
@@ -330,7 +334,8 @@ type CertificatePrivateKey struct {
 	// Size is the key bit size of the corresponding private key for this certificate,
 	// or the parameter set for the `MLDSA` key algorithm.
 	//
-	// If `algorithm` is set to `RSA`, valid values are `2048`, `4096` or `8192`,
+	// If `algorithm` is set to `RSA`, valid values are between `2048` and `8192`,
+	// for example `2048`, `3072` or `4096`,
 	// and will default to `2048` if not specified.
 	// If `algorithm` is set to `ECDSA`, valid values are `256`, `384` or `521`,
 	// and will default to `384` if not specified.

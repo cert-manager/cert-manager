@@ -1745,7 +1745,7 @@ func schema_pkg_apis_acme_v1_ACMEIssuerDNS01ProviderRFC2136(ref common.Reference
 					},
 					"tsigAlgorithm": {
 						SchemaProps: spec.SchemaProps{
-							Description: "The TSIG Algorithm configured in the DNS supporting RFC2136. Used only when ``tsigSecretSecretRef`` and ``tsigKeyName`` are defined. Supported values are (case-insensitive): ``HMACMD5`` (default), ``HMACSHA1``, ``HMACSHA256`` or ``HMACSHA512``.",
+							Description: "The TSIG Algorithm configured in the DNS supporting RFC2136. Used only when ``tsigSecretSecretRef`` and ``tsigKeyName`` are defined. Supported values are (case-insensitive): ``HMACMD5`` (default), ``HMACSHA1``, ``HMACSHA256`` or ``HMACSHA512``.\n\n``HMACMD5`` and ``HMACSHA1`` are not recommended (RFC 8945 section 6). Use ``HMACSHA256`` or ``HMACSHA512`` instead.",
 							Type:        []string{"string"},
 							Format:      "",
 						},
@@ -2994,7 +2994,7 @@ func schema_pkg_apis_certmanager_v1_CertificatePrivateKey(ref common.ReferenceCa
 					},
 					"size": {
 						SchemaProps: spec.SchemaProps{
-							Description: "Size is the key bit size of the corresponding private key for this certificate, or the parameter set for the `MLDSA` key algorithm.\n\nIf `algorithm` is set to `RSA`, valid values are `2048`, `4096` or `8192`, and will default to `2048` if not specified. If `algorithm` is set to `ECDSA`, valid values are `256`, `384` or `521`, and will default to `384` if not specified. If `algorithm` is set to `Ed25519`, Size is ignored. If `algorithm` is set to `MLDSA`, valid values are `44`, `65` or `87`, selecting the ML-DSA-44, ML-DSA-65 or ML-DSA-87 parameter set, and will default to `44` if not specified. No other values are allowed.\n\nDefault sizes are subject to change. An existing key on an old default is kept, so upgrading cert-manager does not re-issue the Certificate: the new default applies when it is next issued. Set `size` to opt out.",
+							Description: "Size is the key bit size of the corresponding private key for this certificate, or the parameter set for the `MLDSA` key algorithm.\n\nIf `algorithm` is set to `RSA`, valid values are between `2048` and `8192`, for example `2048`, `3072` or `4096`, and will default to `2048` if not specified. If `algorithm` is set to `ECDSA`, valid values are `256`, `384` or `521`, and will default to `384` if not specified. If `algorithm` is set to `Ed25519`, Size is ignored. If `algorithm` is set to `MLDSA`, valid values are `44`, `65` or `87`, selecting the ML-DSA-44, ML-DSA-65 or ML-DSA-87 parameter set, and will default to `44` if not specified. No other values are allowed.\n\nDefault sizes are subject to change. An existing key on an old default is kept, so upgrading cert-manager does not re-issue the Certificate: the new default applies when it is next issued. Set `size` to opt out.",
 							Type:        []string{"integer"},
 							Format:      "int32",
 						},
@@ -3273,7 +3273,7 @@ func schema_pkg_apis_certmanager_v1_CertificateRequestSpec(ref common.ReferenceC
 							},
 						},
 						SchemaProps: spec.SchemaProps{
-							Description: "Requested key usages and extended key usages.\n\nNOTE: If the CSR in the `Request` field has uses the KeyUsage or ExtKeyUsage extension, these extensions must have the same values as specified here without any additional values.\n\nIf unset, defaults to `digital signature` and `key encipherment`, or to `digital signature` alone if the CSR has an ML-DSA public key.",
+							Description: "Requested key usages and extended key usages.\n\nNOTE: If the CSR in the `Request` field has uses the KeyUsage or ExtKeyUsage extension, these extensions must have the same values as specified here without any additional values.\n\nIf unset, defaults to `digital signature` and `key encipherment`, or to `digital signature` alone if the CSR has an ECDSA, Ed25519 or ML-DSA public key. A CSR with an ECDSA or Ed25519 public key which encodes `digital signature` and `key encipherment` is also accepted, and is issued with those usages.",
 							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
@@ -3507,7 +3507,7 @@ func schema_pkg_apis_certmanager_v1_CertificateSpec(ref common.ReferenceCallback
 							},
 						},
 						SchemaProps: spec.SchemaProps{
-							Description: "Requested DNS subject alternative names.",
+							Description: "Requested DNS subject alternative names. Values must be unique.",
 							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
@@ -3526,7 +3526,7 @@ func schema_pkg_apis_certmanager_v1_CertificateSpec(ref common.ReferenceCallback
 							},
 						},
 						SchemaProps: spec.SchemaProps{
-							Description: "Requested IP address subject alternative names.",
+							Description: "Requested IP address subject alternative names. Values must be unique. Addresses are compared by parsed value, so equivalent spellings of one address count as duplicates.",
 							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
@@ -3635,7 +3635,7 @@ func schema_pkg_apis_certmanager_v1_CertificateSpec(ref common.ReferenceCallback
 							},
 						},
 						SchemaProps: spec.SchemaProps{
-							Description: "Requested key usages and extended key usages. These usages are used to set the `usages` field on the created CertificateRequest resources. If `encodeUsagesInRequest` is unset or set to `true`, the usages will additionally be encoded in the `request` field which contains the CSR blob.\n\nIf unset, defaults to `digital signature` and `key encipherment`, or to `digital signature` alone for the `MLDSA` key algorithm.",
+							Description: "Requested key usages and extended key usages. These usages are used to set the `usages` field on the created CertificateRequest resources. If `encodeUsagesInRequest` is unset or set to `true`, the usages will additionally be encoded in the `request` field which contains the CSR blob.\n\nIf unset, defaults to `digital signature` and `key encipherment`, or to `digital signature` alone for the `ECDSA`, `Ed25519` and `MLDSA` key algorithms.",
 							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
@@ -4885,7 +4885,7 @@ func schema_pkg_apis_certmanager_v1_VenafiNGTS(ref common.ReferenceCallback) com
 					},
 					"tsgID": {
 						SchemaProps: spec.SchemaProps{
-							Description: "TSGID is the Tenant Service Group ID used to scope the OAuth 2.0 access token, for example \"1234567890\". The tsg_id: prefix is added automatically. It must be the 10-digit TSG ID of the tenant, not a workspace ID. If it is shorter than 10 digits, for example because a workspace ID was used by mistake, the Issuer does not become Ready and reports that the scope is not in the format \"tsg_id:<TSG_ID>\". To issue certificates in a workspace, set WorkspaceID as well. This field is required.",
+							Description: "TSGID is the Tenant Service Group ID used to scope the OAuth 2.0 access token, for example \"1234567890\". The tsg_id: prefix is added automatically. It must be the 10-digit TSG ID of the tenant, not a workspace ID. If it is shorter than 10 digits, for example because a workspace ID was used by mistake, the Issuer does not become Ready and reports that the scope is not in the format `tsg_id:<TSG_ID>`. To issue certificates in a workspace, set WorkspaceID as well. This field is required.",
 							Default:     "",
 							Type:        []string{"string"},
 							Format:      "",

@@ -28,7 +28,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
-	"k8s.io/utils/ptr"
 
 	"github.com/cert-manager/cert-manager/e2e-tests/framework"
 	e2eutil "github.com/cert-manager/cert-manager/e2e-tests/util"
@@ -128,7 +127,7 @@ var _ = framework.CertManagerDescribe("Certificate Foreground Deletion", func() 
 			Should(Succeed())
 
 		By("performing a foreground deletion of the Certificate")
-		Expect(f.CertManagerClientSet.CertmanagerV1().Certificates(f.Namespace.Name).Delete(testingCtx, crt.Name, metav1.DeleteOptions{PropagationPolicy: ptr.To(metav1.DeletePropagationForeground)})).ToNot(HaveOccurred(), "failed to delete the Certificate")
+		Expect(f.CertManagerClientSet.CertmanagerV1().Certificates(f.Namespace.Name).Delete(testingCtx, crt.Name, metav1.DeleteOptions{PropagationPolicy: new(metav1.DeletePropagationForeground)})).ToNot(HaveOccurred(), "failed to delete the Certificate")
 
 		// Deleting the secret would normally trigger a new issuance, creating a certificate request
 		By("deleting the Certificate secret")

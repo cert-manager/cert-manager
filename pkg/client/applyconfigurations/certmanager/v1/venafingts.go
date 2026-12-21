@@ -40,7 +40,7 @@ type VenafiNGTSApplyConfiguration struct {
 	// It must be the 10-digit TSG ID of the tenant, not a workspace ID. If it is
 	// shorter than 10 digits, for example because a workspace ID was used by
 	// mistake, the Issuer does not become Ready and reports that the scope is
-	// not in the format "tsg_id:<TSG_ID>". To issue certificates in a
+	// not in the format `tsg_id:<TSG_ID>`. To issue certificates in a
 	// workspace, set WorkspaceID as well.
 	// This field is required.
 	TSGID *string `json:"tsgID,omitempty"`

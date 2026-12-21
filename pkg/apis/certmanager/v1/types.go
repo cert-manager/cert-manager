@@ -121,7 +121,8 @@ const (
 	PrivateKeyEncodingAnnotationKey = "cert-manager.io/private-key-encoding"
 
 	// Annotation key used to set the size of the private key for a Certificate.
-	// If PrivateKeyAlgorithm is set to `RSA`, valid values are `2048`, `4096` or `8192`,
+	// If PrivateKeyAlgorithm is set to `RSA`, valid values are between `2048` and `8192`,
+	// for example `2048`, `3072` or `4096`,
 	// and will default to `2048` if not specified.
 	// If PrivateKeyAlgorithm is set to `ECDSA`, valid values are `256`, `384` or `521`,
 	// and will default to `384` if not specified.
@@ -315,7 +316,9 @@ const (
 	KeystorePassword = "keystorePassword"
 )
 
-// DefaultKeyUsages contains the default list of key usages
+// DefaultKeyUsages contains the default list of key usages for RSA keys. Other
+// key algorithms have their own defaults; see
+// pki.DefaultKeyUsagesForPublicKeyAlgorithm.
 func DefaultKeyUsages() []KeyUsage {
 	// The serverAuth EKU is required as of Mac OS Catalina: https://support.apple.com/en-us/HT210176
 	// Without this usage, certificates will _always_ flag a warning in newer Mac OS browsers.
