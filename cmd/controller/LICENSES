@@ -36,6 +36,8 @@ You can retrieve the actual license text by following these steps:
 
 ---
 
+cel.dev/cel-go,Apache-2.0
+cel.dev/cel-go,BSD-3-Clause
 cel.dev/expr,Apache-2.0
 cloud.google.com/go/auth,Apache-2.0
 cloud.google.com/go/auth/oauth2adapt,Apache-2.0
@@ -73,7 +75,7 @@ github.com/benbjohnson/clock,MIT
 github.com/beorn7/perks/quantile,MIT
 github.com/blang/semver/v4,MIT
 github.com/cenkalti/backoff/v4,MIT
-github.com/cenkalti/backoff/v5,MIT
+github.com/cenkalti/backoff/v7,MIT
 github.com/cert-manager/cert-manager,Apache-2.0
 github.com/cert-manager/cert-manager/controller-binary,Apache-2.0
 github.com/cert-manager/cert-manager/internal/cron,MIT
@@ -102,24 +104,14 @@ github.com/go-logr/stdr,Apache-2.0
 github.com/go-logr/zapr,Apache-2.0
 github.com/go-openapi/jsonpointer,Apache-2.0
 github.com/go-openapi/jsonreference,Apache-2.0
-github.com/go-openapi/swag,Apache-2.0
-github.com/go-openapi/swag/cmdutils,Apache-2.0
 github.com/go-openapi/swag/conv,Apache-2.0
-github.com/go-openapi/swag/fileutils,Apache-2.0
 github.com/go-openapi/swag/jsonutils,Apache-2.0
-github.com/go-openapi/swag/loading,Apache-2.0
-github.com/go-openapi/swag/mangling,Apache-2.0
-github.com/go-openapi/swag/netutils,Apache-2.0
 github.com/go-openapi/swag/pools,Apache-2.0
-github.com/go-openapi/swag/stringutils,Apache-2.0
 github.com/go-openapi/swag/typeutils,Apache-2.0
-github.com/go-openapi/swag/yamlutils,Apache-2.0
 github.com/go-ozzo/ozzo-validation/v4,MIT
 github.com/golang-jwt/jwt/v5,MIT
 github.com/golang/protobuf/proto,BSD-3-Clause
 github.com/golang/snappy,BSD-3-Clause
-github.com/google/cel-go,Apache-2.0
-github.com/google/cel-go,BSD-3-Clause
 github.com/google/certificate-transparency-go,Apache-2.0
 github.com/google/gnostic-models,Apache-2.0
 github.com/google/go-cmp/cmp,BSD-3-Clause
@@ -223,6 +215,7 @@ gopkg.in/inf.v0,BSD-3-Clause
 gopkg.in/ini.v1,Apache-2.0
 gopkg.in/yaml.v3,MIT
 k8s.io/api,Apache-2.0
+k8s.io/apiextensions-api/pkg/apis/apiextensions/v1,Apache-2.0
 k8s.io/apiextensions-apiserver/pkg/apis/apiextensions,Apache-2.0
 k8s.io/apimachinery/pkg,Apache-2.0
 k8s.io/apimachinery/third_party/forked/golang,BSD-3-Clause
@@ -231,7 +224,6 @@ k8s.io/client-go,Apache-2.0
 k8s.io/component-base,Apache-2.0
 k8s.io/klog/v2,Apache-2.0
 k8s.io/kube-openapi/pkg,Apache-2.0
-k8s.io/kube-openapi/pkg/internal/third_party/go-json-experiment/json,BSD-3-Clause
 k8s.io/kube-openapi/pkg/internal/third_party/govalidator,MIT
 k8s.io/kube-openapi/pkg/validation/errors,Apache-2.0
 k8s.io/kube-openapi/pkg/validation/spec,Apache-2.0
@@ -246,6 +238,7 @@ sigs.k8s.io/json,Apache-2.0
 sigs.k8s.io/json,BSD-3-Clause
 sigs.k8s.io/randfill,Apache-2.0
 sigs.k8s.io/structured-merge-diff/v6,Apache-2.0
+sigs.k8s.io/structured-merge-diff/v7,Apache-2.0
 sigs.k8s.io/yaml,MIT
 sigs.k8s.io/yaml,Apache-2.0
 sigs.k8s.io/yaml,BSD-3-Clause
