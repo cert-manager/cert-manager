@@ -19,6 +19,7 @@ package rfc2136
 import (
 	"testing"
 
+	"github.com/cert-manager/cert-manager/pkg/acme/webhook"
 	cmacme "github.com/cert-manager/cert-manager/pkg/apis/acme/v1"
 	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
 	"github.com/cert-manager/cert-manager/pkg/issuer/acme/dns/rfc2136"
@@ -26,6 +27,7 @@ import (
 	dns "github.com/cert-manager/cert-manager/test/acme"
 	testserver "github.com/cert-manager/cert-manager/test/acme/server"
 	"github.com/go-logr/logr/testr"
+	"k8s.io/client-go/rest"
 )
 
 func TestRunSuiteWithTSIG(t *testing.T) {
@@ -91,7 +93,8 @@ func TestRunSuiteNoTSIG(t *testing.T) {
 		Nameserver: server.ListenAddr(),
 	}
 
-	fixture := dns.NewFixture(rfc2136.New(rfc2136.InitializeResetLister()),
+	solver := &initializeCounter{Solver: rfc2136.New(rfc2136.InitializeResetLister())}
+	fixture := dns.NewFixture(solver,
 		dns.SetResolvedZone(rfc2136TestZone),
 		dns.SetResolvedFQDN(rfc2136TestFqdn),
 		dns.SetAllowAmbientCredentials(false),
@@ -103,4 +106,20 @@ func TestRunSuiteNoTSIG(t *testing.T) {
 	)
 
 	fixture.RunConformance(t)
+
+	if solver.count != 1 {
+		t.Errorf("expected RunConformance to initialize the solver once, got %d", solver.count)
+	}
+}
+
+// initializeCounter counts the calls to Initialize. Webhook solvers may bind a
+// port in Initialize, so the fixture must call it only once per run.
+type initializeCounter struct {
+	webhook.Solver
+	count int
+}
+
+func (s *initializeCounter) Initialize(kubeClientConfig *rest.Config, stopCh <-chan struct{}) error {
+	s.count++
+	return s.Solver.Initialize(kubeClientConfig, stopCh)
 }
