@@ -24,10 +24,12 @@ import (
 	"crypto/x509/pkix"
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-logr/logr/testr"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -42,6 +44,10 @@ import (
 // Integration tests for the authority can be found in `test/integration/webhook/dynamic_authority_test.go`.
 
 func testAuthority(t *testing.T, name string, cs *kubefake.Clientset) *DynamicAuthority {
+	return testAuthorityForSecret(t, name, "test-secret", cs)
+}
+
+func testAuthorityForSecret(t *testing.T, name, secretName string, cs *kubefake.Clientset) *DynamicAuthority {
 	logger := testr.NewWithOptions(t, testr.Options{
 		Verbosity: 3,
 	})
@@ -49,7 +55,7 @@ func testAuthority(t *testing.T, name string, cs *kubefake.Clientset) *DynamicAu
 
 	da := &DynamicAuthority{
 		SecretNamespace: "test-namespace",
-		SecretName:      "test-secret",
+		SecretName:      secretName,
 		CommonName:      "test-common-name",
 		CADuration:      365 * 24 * time.Hour,
 		LeafDuration:    7 * 24 * time.Hour,
@@ -73,7 +79,25 @@ func testAuthority(t *testing.T, name string, cs *kubefake.Clientset) *DynamicAu
 	return da
 }
 
+// The dynamic authority tests run in a synctest bubble so that the timeouts
+// below are measured in the bubble's synthetic time: they can only fire once
+// every goroutine is durably blocked and no informer event is still in
+// flight. This makes the tests immune to slow scheduling on loaded CI nodes;
+// the timeout fires only if rotation provably cannot happen.
+// See https://github.com/cert-manager/cert-manager/issues/8754
+//
+// The tradeoff: these tests depend on every goroutine in the informer path
+// (reflector, SharedInformerFactory, the fake clientset watch, wait.Poll*)
+// blocking durably inside the bubble. If a future client-go change blocks
+// non-durably instead (a syscall, I/O, or a package-level sync.WaitGroup),
+// the synthetic timers never fire and these tests hang until the go test
+// binary timeout kills the package with a goroutine dump. If that happens
+// after a dependency bump, this is why.
 func TestDynamicAuthority(t *testing.T) {
+	synctest.Test(t, testDynamicAuthority)
+}
+
+func testDynamicAuthority(t *testing.T) {
 	fake := kubefake.NewClientset()
 
 	da := testAuthority(t, "authority", fake)
@@ -121,8 +145,17 @@ func TestDynamicAuthority(t *testing.T) {
 
 	waitForRotationAndSign(false)
 
-	secret, err := fake.CoreV1().Secrets(da.SecretNamespace).Get(t.Context(), da.SecretName, metav1.GetOptions{})
-	assert.NoError(t, err)
+	// The rotation notification does not guarantee that the authority has
+	// recreated the Secret yet: it may be a stale buffered notification from
+	// the initial CA creation, left unconsumed because Sign succeeded
+	// immediately above, and Sign works from in-memory CA data. Poll until
+	// the recreated Secret is visible.
+	var secret *corev1.Secret
+	require.Eventually(t, func() bool {
+		var err error
+		secret, err = fake.CoreV1().Secrets(da.SecretNamespace).Get(t.Context(), da.SecretName, metav1.GetOptions{})
+		return err == nil
+	}, 10*time.Second, 10*time.Millisecond)
 
 	secret.Data = map[string][]byte{
 		"tls.crt": []byte("test"),
@@ -135,6 +168,10 @@ func TestDynamicAuthority(t *testing.T) {
 }
 
 func TestDynamicAuthorityMulti(t *testing.T) {
+	synctest.Test(t, testDynamicAuthorityMulti)
+}
+
+func testDynamicAuthorityMulti(t *testing.T) {
 	fake := kubefake.NewClientset()
 
 	authorities := make([]*DynamicAuthority, 0)

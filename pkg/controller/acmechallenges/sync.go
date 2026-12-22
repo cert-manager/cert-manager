@@ -247,8 +247,7 @@ func stabilizeSolverErrorMessage(err error) string {
 	}
 	fullMessage := err.Error()
 	{
-		var target *awshttp.ResponseError
-		if errors.As(err, &target) {
+		if target, ok := errors.AsType[*awshttp.ResponseError](err); ok {
 			fullMessage = strings.ReplaceAll(
 				fullMessage,
 				target.Error(),
@@ -257,8 +256,7 @@ func stabilizeSolverErrorMessage(err error) string {
 		}
 	}
 	{
-		var target *azidentity.AuthenticationFailedError
-		if errors.As(err, &target) {
+		if target, ok := errors.AsType[*azidentity.AuthenticationFailedError](err); ok {
 			fullMessage = strings.ReplaceAll(
 				fullMessage,
 				target.Error(),
@@ -267,8 +265,7 @@ func stabilizeSolverErrorMessage(err error) string {
 		}
 	}
 	{
-		var target *azcore.ResponseError
-		if errors.As(err, &target) {
+		if target, ok := errors.AsType[*azcore.ResponseError](err); ok {
 			fullMessage = strings.ReplaceAll(
 				fullMessage,
 				target.Error(),
@@ -277,8 +274,7 @@ func stabilizeSolverErrorMessage(err error) string {
 		}
 	}
 	{
-		var target *godo.ErrorResponse
-		if errors.As(err, &target) {
+		if target, ok := errors.AsType[*godo.ErrorResponse](err); ok {
 			fullMessage = strings.ReplaceAll(
 				fullMessage,
 				target.Error(),
@@ -309,12 +305,12 @@ func handleError(ctx context.Context, ch *cmacme.Challenge, err error) error {
 		// Errored, after which IsFinalState() makes the controller stop
 		// reconciling it (see issues #8696 and #8747).
 		if isTransientACMEError(err) {
-			logf.FromContext(ctx).V(logf.ErrorLevel).Error(err, "transient non-ACME API error, will retry")
+			logf.FromContext(ctx).Error(err, "transient non-ACME API error, will retry")
 			return err
 		}
 		ch.Status.State = cmacme.Errored
 		ch.Status.Reason = fmt.Sprintf("unexpected non-ACME API error: %v", err)
-		logf.FromContext(ctx).V(logf.ErrorLevel).Error(err, "unexpected non-ACME API error")
+		logf.FromContext(ctx).Error(err, "unexpected non-ACME API error")
 		return err
 	}
 
@@ -364,7 +360,7 @@ func (c *controller) finalize(ctx context.Context, ch *cmacme.Challenge) (err er
 
 	err = solver.CleanUp(ctx, ch)
 	if err != nil {
-		err := fmt.Errorf("Error cleaning up challenge: %v", err)
+		err := fmt.Errorf("Error cleaning up challenge: %w", err)
 		c.recorder.Eventf(ch, corev1.EventTypeWarning, reasonCleanUpError, "%s", err.Error())
 		// stabilize the error message to avoid spurious updates which would
 		// cause repeated reconciles

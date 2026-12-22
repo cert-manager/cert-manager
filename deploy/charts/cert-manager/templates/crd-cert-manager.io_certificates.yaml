@@ -38,6 +38,10 @@ spec:
           name: Status
           priority: 1
           type: string
+        - jsonPath: .status.notAfter
+          name: Expiration
+          priority: 1
+          type: string
         - description: CreationTimestamp is a timestamp representing the server time when this object was created. It is not guaranteed to be set in happens-before order across separate operations. Clients may not set this value. It is represented in RFC3339 form and is in UTC.
           jsonPath: .metadata.creationTimestamp
           name: Age
@@ -107,7 +111,9 @@ spec:
                     Cannot be set if the `literalSubject` field is set.
                   type: string
                 dnsNames:
-                  description: Requested DNS subject alternative names.
+                  description: |-
+                    Requested DNS subject alternative names.
+                    Values must be unique.
                   items:
                     type: string
                   type: array
@@ -136,7 +142,10 @@ spec:
                     issuer does not support CSRs with these X509 KeyUsage/ ExtKeyUsage extensions.
                   type: boolean
                 ipAddresses:
-                  description: Requested IP address subject alternative names.
+                  description: |-
+                    Requested IP address subject alternative names.
+                    Values must be unique. Addresses are compared by parsed value, so
+                    equivalent spellings of one address count as duplicates.
                   items:
                     type: string
                   type: array
@@ -422,15 +431,19 @@ spec:
                         Algorithm is the private key algorithm of the corresponding private key
                         for this certificate.
 
-                        If provided, allowed values are either `RSA`, `ECDSA` or `Ed25519`.
+                        If provided, allowed values are either `RSA`, `ECDSA`, `Ed25519` or
+                        `MLDSA`. `MLDSA` requires the `MLDSAPrivateKeys` feature gate.
                         If `algorithm` is specified and `size` is not provided,
                         key size of 2048 will be used for `RSA` key algorithm and
-                        key size of 256 will be used for `ECDSA` key algorithm.
+                        key size of 384 will be used for `ECDSA` key algorithm.
                         key size is ignored when using the `Ed25519` key algorithm.
+                        If `algorithm` is `MLDSA` and `size` is not provided, the ML-DSA-44
+                        parameter set will be used.
                       enum:
                         - RSA
                         - ECDSA
                         - Ed25519
+                        - MLDSA
                       type: string
                     encoding:
                       description: |-
@@ -440,6 +453,7 @@ spec:
                         If provided, allowed values are `PKCS1` and `PKCS8` standing for PKCS#1
                         and PKCS#8, respectively.
                         Defaults to `PKCS1` if not specified.
+                        `MLDSA` keys are always encoded as PKCS#8, whatever this field says.
                       enum:
                         - PKCS1
                         - PKCS8
@@ -463,14 +477,23 @@ spec:
                       type: string
                     size:
                       description: |-
-                        Size is the key bit size of the corresponding private key for this certificate.
+                        Size is the key bit size of the corresponding private key for this certificate,
+                        or the parameter set for the `MLDSA` key algorithm.
 
-                        If `algorithm` is set to `RSA`, valid values are `2048`, `4096` or `8192`,
+                        If `algorithm` is set to `RSA`, valid values are between `2048` and `8192`,
+                        for example `2048`, `3072` or `4096`,
                         and will default to `2048` if not specified.
                         If `algorithm` is set to `ECDSA`, valid values are `256`, `384` or `521`,
-                        and will default to `256` if not specified.
+                        and will default to `384` if not specified.
                         If `algorithm` is set to `Ed25519`, Size is ignored.
+                        If `algorithm` is set to `MLDSA`, valid values are `44`, `65` or `87`,
+                        selecting the ML-DSA-44, ML-DSA-65 or ML-DSA-87 parameter set, and will
+                        default to `44` if not specified.
                         No other values are allowed.
+
+                        Default sizes are subject to change. An existing key on an old default
+                        is kept, so upgrading cert-manager does not re-issue the Certificate:
+                        the new default applies when it is next issued. Set `size` to opt out.
                       type: integer
                   type: object
                 renewBefore:
@@ -507,6 +530,8 @@ spec:
                     minutes.
                     Cannot be set if the `renewBefore` field is set.
                   format: int32
+                  maximum: 99
+                  minimum: 1
                   type: integer
                 renewal:
                   description: |-
@@ -599,6 +624,8 @@ spec:
                     Allowed values for RSA keys: SHA256WithRSA, SHA384WithRSA, SHA512WithRSA.
                     Allowed values for ECDSA keys: ECDSAWithSHA256, ECDSAWithSHA384, ECDSAWithSHA512.
                     Allowed values for Ed25519 keys: PureEd25519.
+                    Must be unset for MLDSA keys: the signature algorithm follows from the
+                    key's parameter set.
                   enum:
                     - SHA256WithRSA
                     - SHA384WithRSA
@@ -675,7 +702,9 @@ spec:
                     resources. If `encodeUsagesInRequest` is unset or set to `true`, the usages
                     will additionally be encoded in the `request` field which contains the CSR blob.
 
-                    If unset, defaults to `digital signature` and `key encipherment`.
+                    If unset, defaults to `digital signature` and `key encipherment`, or to
+                    `digital signature` alone for the `ECDSA`, `Ed25519` and `MLDSA` key
+                    algorithms.
                   items:
                     description: |-
                       KeyUsage specifies valid usage contexts for keys.
@@ -753,6 +782,12 @@ spec:
                         ARI stores the ACME Renewal Information that is fetched from the ACME server
                         in accordance with RFC 9773. This is only populated if the ARI feature gate is enabled.
                       properties:
+                        certID:
+                          description: |-
+                            CertID is the ARI CertID (RFC 9773) of the certificate this renewal information was
+                            fetched for. This is used to determine if we need to re-fetch the renewal information
+                            as changed cert id means that ARI fetched before is stale.
+                          type: string
                         explanationURL:
                           description: |-
                             ExplanationURL is a human-readable URL that may explain why the suggested window

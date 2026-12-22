@@ -50,7 +50,7 @@ github.com/AzureAD/microsoft-authentication-library-for-go/apps,MIT
 github.com/Khan/genqlient/graphql,MIT
 github.com/NYTimes/gziphandler,Apache-2.0
 github.com/Venafi/vcert/v5,Apache-2.0
-github.com/akamai/AkamaiOPEN-edgegrid-golang/v13/pkg,Apache-2.0
+github.com/akamai/AkamaiOPEN-edgegrid-golang/v15,Apache-2.0
 github.com/antlr4-go/antlr/v4,BSD-3-Clause
 github.com/aws/aws-sdk-go-v2,Apache-2.0
 github.com/aws/aws-sdk-go-v2/config,Apache-2.0
@@ -69,6 +69,7 @@ github.com/aws/aws-sdk-go-v2/service/ssooidc,Apache-2.0
 github.com/aws/aws-sdk-go-v2/service/sts,Apache-2.0
 github.com/aws/smithy-go,Apache-2.0
 github.com/aws/smithy-go/internal/sync/singleflight,BSD-3-Clause
+github.com/aws/smithy-go/transport/http/protocol/internal/json/internal/stdlib,BSD-3-Clause
 github.com/benbjohnson/clock,MIT
 github.com/beorn7/perks/quantile,MIT
 github.com/blang/semver/v4,MIT
@@ -106,16 +107,15 @@ github.com/go-openapi/swag,Apache-2.0
 github.com/go-openapi/swag/cmdutils,Apache-2.0
 github.com/go-openapi/swag/conv,Apache-2.0
 github.com/go-openapi/swag/fileutils,Apache-2.0
-github.com/go-openapi/swag/jsonname,Apache-2.0
 github.com/go-openapi/swag/jsonutils,Apache-2.0
 github.com/go-openapi/swag/loading,Apache-2.0
 github.com/go-openapi/swag/mangling,Apache-2.0
 github.com/go-openapi/swag/netutils,Apache-2.0
+github.com/go-openapi/swag/pools,Apache-2.0
 github.com/go-openapi/swag/stringutils,Apache-2.0
 github.com/go-openapi/swag/typeutils,Apache-2.0
 github.com/go-openapi/swag/yamlutils,Apache-2.0
 github.com/go-ozzo/ozzo-validation/v4,MIT
-github.com/gogo/protobuf,BSD-3-Clause
 github.com/golang-jwt/jwt/v5,MIT
 github.com/golang/protobuf/proto,BSD-3-Clause
 github.com/golang/snappy,BSD-3-Clause
@@ -149,14 +149,15 @@ github.com/hashicorp/vault/sdk/helper,MPL-2.0
 github.com/json-iterator/go,MIT
 github.com/kylelemons/godebug,Apache-2.0
 github.com/miekg/dns,BSD-3-Clause
-github.com/mitchellh/go-homedir,MIT
 github.com/mitchellh/mapstructure,MIT
 github.com/modern-go/concurrent,Apache-2.0
 github.com/modern-go/reflect2,Apache-2.0
 github.com/munnerz/goautoneg,BSD-3-Clause
 github.com/nrdcg/goacmedns,MIT
+github.com/pandatix/go-abnf,MIT
 github.com/pavlo-v-chernykh/keystore-go/v4,MIT
 github.com/pierrec/lz4,BSD-3-Clause
+github.com/pires/go-proxyproto,Apache-2.0
 github.com/pkg/browser,BSD-2-Clause
 github.com/pmezard/go-difflib/difflib,BSD-3-Clause
 github.com/prometheus/client_golang/internal/github.com/golang/gddo/httputil,BSD-3-Clause
@@ -170,6 +171,8 @@ github.com/spf13/cobra,Apache-2.0
 github.com/spf13/pflag,BSD-3-Clause
 github.com/stretchr/objx,MIT
 github.com/stretchr/testify,MIT
+github.com/stretchr/testify/internal/difflib,BSD-3-Clause
+github.com/stretchr/testify/internal/spew,ISC
 github.com/vektah/gqlparser/v2,MIT
 github.com/x448/float16,MIT
 github.com/youmark/pkcs8,MIT
@@ -187,6 +190,8 @@ go.opentelemetry.io/otel/exporters/otlp/otlptrace,Apache-2.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace,BSD-3-Clause
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc,Apache-2.0
 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc,BSD-3-Clause
+go.opentelemetry.io/otel/log,Apache-2.0
+go.opentelemetry.io/otel/log,BSD-3-Clause
 go.opentelemetry.io/otel/metric,Apache-2.0
 go.opentelemetry.io/otel/metric,BSD-3-Clause
 go.opentelemetry.io/otel/sdk,Apache-2.0
@@ -219,7 +224,6 @@ gopkg.in/evanphx/json-patch.v4,BSD-3-Clause
 gopkg.in/inf.v0,BSD-3-Clause
 gopkg.in/ini.v1,Apache-2.0
 gopkg.in/natefinch/lumberjack.v2,MIT
-gopkg.in/yaml.v2,Apache-2.0
 gopkg.in/yaml.v3,MIT
 k8s.io/api,Apache-2.0
 k8s.io/apiextensions-apiserver/pkg,Apache-2.0

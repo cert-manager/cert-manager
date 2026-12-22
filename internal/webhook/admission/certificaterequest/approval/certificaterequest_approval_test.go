@@ -41,7 +41,7 @@ import (
 
 func TestValidate(t *testing.T) {
 	baseCR := &certmanager.CertificateRequest{
-		ObjectMeta: metav1.ObjectMeta{Namespace: "testns"},
+		Namespace: "testns",
 		Spec: certmanager.CertificateRequestSpec{
 			IssuerRef: meta.IssuerReference{
 				Name:  "my-issuer",
@@ -403,6 +403,16 @@ func (f fakeAuthorizer) Authorize(ctx context.Context, a authorizer.Attributes) 
 		return authorizer.DecisionDeny, fmt.Sprintf("unrecognised IsResourceRequest '%t'", a.IsResourceRequest()), nil
 	}
 	return f.decision, "", nil
+}
+
+func (f fakeAuthorizer) ConditionsAwareAuthorize(ctx context.Context, a authorizer.Attributes) authorizer.ConditionsAwareDecision {
+	// TODO: implement me
+	panic("implement me")
+}
+
+func (f fakeAuthorizer) EvaluateConditions(ctx context.Context, decision authorizer.ConditionsAwareDecision, data authorizer.ConditionsData) (authorized authorizer.Decision, reason string, err error) {
+	// TODO: implement me
+	panic("implement me")
 }
 
 // groupWithoutKind returns an APIGroupList that contains the given group but

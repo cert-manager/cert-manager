@@ -30,13 +30,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/utils/clock"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/structured-merge-diff/v6/fieldpath"
 	"sigs.k8s.io/structured-merge-diff/v6/value"
 
 	cmmeta "github.com/cert-manager/cert-manager/internal/apis/meta"
 	internalcertificates "github.com/cert-manager/cert-manager/internal/controller/certificates"
+	"github.com/cert-manager/cert-manager/internal/controller/feature"
+	apiutil "github.com/cert-manager/cert-manager/pkg/api/util"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
+	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
 	"github.com/cert-manager/cert-manager/pkg/util/pki"
 )
 
@@ -159,15 +161,14 @@ func SecretKeystoreFormatMismatch(input Input) (string, string, bool) {
 // SecretIssuerAnnotationsMismatch - When the issuer annotations are defined,
 // it must match the issuer ref.
 func SecretIssuerAnnotationsMismatch(input Input) (string, string, bool) {
-	name, ok1 := input.Secret.Annotations[cmapi.IssuerNameAnnotationKey]
-	kind, ok2 := input.Secret.Annotations[cmapi.IssuerKindAnnotationKey]
-	group, ok3 := input.Secret.Annotations[cmapi.IssuerGroupAnnotationKey]
-	if (ok1 || ok2 || ok3) && // only check if an annotation is present
-		name != input.Certificate.Spec.IssuerRef.Name ||
-		!issuerKindsEqual(kind, input.Certificate.Spec.IssuerRef.Kind) ||
-		!issuerGroupsEqual(group, input.Certificate.Spec.IssuerRef.Group) {
+	if !apiutil.SecretIssuerAnnotationsMatch(input.Secret, input.Certificate.Spec.IssuerRef) {
+		name := input.Secret.Annotations[cmapi.IssuerNameAnnotationKey]
+		kind := input.Secret.Annotations[cmapi.IssuerKindAnnotationKey]
+		group := input.Secret.Annotations[cmapi.IssuerGroupAnnotationKey]
+
 		return IncorrectIssuer, fmt.Sprintf("Issuing certificate as Secret was previously issued by %q", formatIssuerRef(name, kind, group)), true
 	}
+
 	return "", "", false
 }
 
@@ -222,7 +223,9 @@ func CurrentCertificateRequestMismatchesSpec(input Input) (string, string, bool)
 		return currentSecretValidForSpec(input)
 	}
 
-	violations, err := pki.RequestMatchesSpec(input.CurrentRevisionRequest, input.Certificate.Spec)
+	violations, err := pki.RequestMatchesSpec(input.CurrentRevisionRequest, input.Certificate.Spec,
+		pki.WithNameConstraints(utilfeature.DefaultFeatureGate.Enabled(feature.NameConstraints)),
+	)
 	if err != nil {
 		// If parsing the request fails, we don't immediately trigger a re-issuance as
 		// the existing certificate stored in the Secret may still be valid/up to date.
@@ -277,40 +280,61 @@ func CurrentCertificateNearingExpiry(c clock.Clock) Func {
 		}
 
 		reason := Renewing
-		message := fmt.Sprintf("Renewing certificate as renewal was scheduled at %s", input.Certificate.Status.RenewalTime)
 
-		// When ARI information is available, let the renewal purely on whether
-		// the current time has entered the ACME-server-suggested renewal
-		// window. Do NOT call pki.RenewalTime here: that function picks a
-		// random time within the ARI window on every invocation, so calling
-		// it from the trigger controller would return a different result each
-		// reconcile and could cause us to skip renewal forever once we are
-		// inside the window. The random selection still happens in the
-		// readiness controller when setting Status.RenewalTime, which jitters
-		// the scheduled wake-up; the gate just compares against the window
-		// start so we reliably renew as soon as the window opens.
-		//
-		// We also ignore the ARI window when it appears to describe a prior
-		// revision of this certificate — i.e. SuggestedWindow.Start is at or
-		// before the current cert's NotBefore. In that case the ACME server's
-		// window cannot meaningfully apply to the certificate currently in
-		// the Secret (we've just renewed and are looking at fresh bytes), so
-		// depending on it would trigger an immediate re-renewal loop. Fall back
-		// to the deterministic renewBefore calculation in that case; the
-		// readiness controller will refresh ARI on its next reconcile.
 		if input.ARIRenewalInfo != nil &&
-			!input.ARIRenewalInfo.SuggestedWindow.Start.IsZero() &&
-			input.ARIRenewalInfo.SuggestedWindow.Start.After(x509Cert.NotBefore) {
-			if c.Now().Before(input.ARIRenewalInfo.SuggestedWindow.Start) {
+			!input.ARIRenewalInfo.SuggestedWindow.Start.IsZero() {
+			window := input.ARIRenewalInfo.SuggestedWindow
+			// RFC 9773 asks clients to select a uniform random time within the
+			// suggested window so the CA can spread renewal load. The readiness
+			// controller picks and persists that time in Status.RenewalTime; gate on
+			// it when it demonstrably falls inside the current window. If it does
+			// not (the window has moved, or the field still holds a renewBefore
+			// value), fall back to the window start so the CA's instruction is never
+			// deferred past the window itself.
+			gateTime := window.Start
+			if rt := crt.Status.RenewalTime; rt != nil &&
+				rt.Time.After(x509Cert.NotBefore) &&
+				!rt.Time.Before(window.Start) &&
+				!rt.Time.After(window.End) {
+				gateTime = rt.Time
+			}
+			if c.Now().Before(gateTime) {
 				return "", "", false
 			}
-			return reason, message, true
+			// Report the time the gate actually used, which is the window start
+			// when Status.RenewalTime is nil or lies outside the window.
+			return reason, fmt.Sprintf("Renewing certificate as renewal was scheduled at %s", gateTime), true
 		}
 
 		renewalTime, err := pki.RenewalTime(notBefore.Time, notAfter.Time, crt.Spec.RenewBefore, crt.Spec.RenewBeforePercentage, crt.Spec.Renewal)
+		var message string
 		if err != nil {
+			// On a renewal-window misconfiguration RenewalTime still returns the
+			// deterministic renewBefore-based time, so we gate renewal on it and
+			// surface the error as the WindowError reason once renewal is due,
+			// rather than re-issuing a certificate that is nowhere near expiry.
 			reason = WindowError
 			message = err.Error()
+		} else {
+			// Report the computed renewal time, which is what this check gates
+			// on. Status.RenewalTime may be nil or out of date.
+			message = fmt.Sprintf("Renewing certificate as renewal was scheduled at %s", renewalTime)
+		}
+
+		// A nil renewal time means renewal is disabled for this Certificate, so
+		// it is never nearing expiry. RenewalTime only returns nil for the
+		// Disabled policy (also short-circuited by the early return above); a
+		// window error always comes with the fallback time handled above.
+		if renewalTime == nil {
+			if err == nil {
+				return "", "", false
+			}
+
+			// A (nil, error) return gives no time to gate on, so fall back
+			// to the default of 2/3 of the certificate's lifetime and
+			// return the window error once that time is reached.
+			t := metav1.NewTime(notAfter.Add(-notAfter.Sub(notBefore.Time) / 3).Truncate(time.Second))
+			renewalTime = &t
 		}
 
 		renewIn := renewalTime.Time.Sub(c.Now())
@@ -349,31 +373,6 @@ func formatIssuerRef(name, kind, group string) string {
 	return fmt.Sprintf("%s.%s/%s", kind, group, name)
 }
 
-const (
-	defaultIssuerKind  = "Issuer"
-	defaultIssuerGroup = "cert-manager.io"
-)
-
-func issuerKindsEqual(l, r string) bool {
-	if l == "" {
-		l = defaultIssuerKind
-	}
-	if r == "" {
-		r = defaultIssuerKind
-	}
-	return l == r
-}
-
-func issuerGroupsEqual(l, r string) bool {
-	if l == "" {
-		l = defaultIssuerGroup
-	}
-	if r == "" {
-		r = defaultIssuerGroup
-	}
-	return l == r
-}
-
 // SecretSecretTemplateMismatch will inspect the given Secret's Annotations
 // and Labels, and compare these maps against those that appear on the given
 // Certificate's SecretTemplate.
@@ -406,12 +405,7 @@ func certificateDataAnnotationsForSecret(secret *corev1.Secret) (annotations map
 		}
 	}
 
-	certificateAnnotations, err := internalcertificates.AnnotationsForCertificate(certificate)
-	if err != nil {
-		return nil, err
-	}
-
-	return certificateAnnotations, nil
+	return internalcertificates.AnnotationsForCertificate(certificate), nil
 }
 
 func secretLabelsAndAnnotationsManagedFields(secret *corev1.Secret, fieldManager string) (labels, annotations sets.Set[string], err error) {
@@ -711,14 +705,14 @@ func SecretAdditionalOutputFormatsManagedFieldsMismatch(fieldManager string) Fun
 
 			if fieldset.Has(fieldpath.Path{
 				{FieldName: new("data")},
-				{FieldName: ptr.To(cmapi.CertificateOutputFormatCombinedPEMKey)},
+				{FieldName: new(cmapi.CertificateOutputFormatCombinedPEMKey)},
 			}) {
 				secretHasCombinedPEM = true
 			}
 
 			if fieldset.Has(fieldpath.Path{
 				{FieldName: new("data")},
-				{FieldName: ptr.To(cmapi.CertificateOutputFormatDERKey)},
+				{FieldName: new(cmapi.CertificateOutputFormatDERKey)},
 			}) {
 				secretHasDER = true
 			}

@@ -44,6 +44,8 @@ helm_chart_sources := $(shell find $(helm_chart_source_dir) -maxdepth 1 -type f)
 helm_chart_archive := $(bin_dir)/scratch/helm/$(helm_chart_name)-$(helm_chart_version).tgz
 helm_digest_path := $(bin_dir)/scratch/helm/$(helm_chart_name)-$(helm_chart_version).digests
 helm_digest = $(shell head -1 $(helm_digest_path) 2> /dev/null)
+HELM_IGNORE_FIELDS ?= ^Pulled:|^Digest:|app.kubernetes.io/version|helm.sh/chart|chart:|appVersion:|managed-by:|meta.helm.sh/release-namespace
+helm_chart_old_version ?=
 
 $(bin_dir)/scratch/helm:
 	@mkdir -p $@
@@ -126,34 +128,54 @@ shared_verify_targets += verify-helm-unittest
 $(bin_dir)/scratch/kyverno:
 	@mkdir -p $@
 
-$(bin_dir)/scratch/kyverno/pod-security-policy.yaml: | $(NEEDS_KUSTOMIZE) $(bin_dir)/scratch/kyverno
-	@$(KUSTOMIZE) build https://github.com/kyverno/policies/pod-security/enforce > $@
+# The commit of kyverno/policies to build the pod-security policies from.
+#
+# These are the CEL ValidatingPolicy resources in pod-security-vpol/. They
+# replaced the ClusterPolicy resources in pod-security/, which the kyverno CLI
+# refuses to load since v1.20.0. See https://github.com/kyverno/policies/issues/1543.
+#
+# kyverno/policies has no tags, so this is a commit on its main branch. The
+# policies declare kyverno 1.19.1 as their minimum version.
+kyverno_policies_version := 85554e1ef32b5b1dc83f22d0e26c11917df748b5
+
+# The version is part of the file name, so a change to it builds a new file
+# instead of reusing a stale cached one.
+kyverno_policy_file := $(bin_dir)/scratch/kyverno/pod-security-policy-$(kyverno_policies_version).yaml
+
+# The restricted bundle does not include the baseline bundle, so build both.
+# The file is written to a temporary name first, so a failed download does not
+# leave a partial file that Make would treat as up to date.
+$(kyverno_policy_file): | $(NEEDS_KUSTOMIZE) $(bin_dir)/scratch/kyverno
+	@{ $(KUSTOMIZE) build "https://github.com/kyverno/policies/pod-security-vpol/baseline?ref=$(kyverno_policies_version)" && \
+		echo "---" && \
+		$(KUSTOMIZE) build "https://github.com/kyverno/policies/pod-security-vpol/restricted?ref=$(kyverno_policies_version)"; \
+	} > $@.tmp
+	@mv $@.tmp $@
 
 # Extra arguments for kyverno apply.
 kyverno_apply_extra_args :=
 # Allows known policy violations to be skipped by supplying Kyverno policy
 # exceptions as a Kyverno YAML resource, e.g.:
-# apiVersion: kyverno.io/v2
+# apiVersion: policies.kyverno.io/v1
 # kind: PolicyException
 # metadata:
 #   name: pod-security-exceptions
 # spec:
-#   exceptions:
-#   - policyName: disallow-privilege-escalation
-#     ruleNames:
-#     - autogen-privilege-escalation
-#   - policyName: restrict-seccomp-strict
-#     ruleNames:
-#     - autogen-check-seccomp-strict
-#   match:
-#     any:
-#     - resources:
-#         kinds:
-#         - Deployment
-#         namespaces:
-#         - mynamespace
-#         names:
-#         - my-deployment
+#   policyRefs:
+#   - name: disallow-privilege-escalation
+#     kind: ValidatingPolicy
+#   - name: restrict-seccomp-strict
+#     kind: ValidatingPolicy
+#   matchConditions:
+#   - name: my-deployment
+#     expression: >-
+#       object.kind == 'Deployment' &&
+#       object.metadata.namespace == 'mynamespace' &&
+#       object.metadata.name == 'my-deployment'
+#
+# An exception applies to a whole policy. To allow only certain values or
+# images, see
+# https://github.com/kyverno/policies/blob/85554e1ef32b5b1dc83f22d0e26c11917df748b5/pod-security-vpol/EXCEPTIONS.md
 ifneq ("$(wildcard make/verify-pod-security-standards-exceptions.yaml)","")
 		kyverno_apply_extra_args += --exceptions make/verify-pod-security-standards-exceptions.yaml
 endif
@@ -166,9 +188,9 @@ endif
 ## security policy rules.
 ##
 ## @category [shared] Generate/ Verify
-verify-pod-security-standards: $(helm_chart_archive) $(bin_dir)/scratch/kyverno/pod-security-policy.yaml | $(NEEDS_KYVERNO) $(NEEDS_HELM)
+verify-pod-security-standards: $(helm_chart_archive) $(kyverno_policy_file) | $(NEEDS_KYVERNO) $(NEEDS_HELM)
 	@$(HELM) template $(helm_chart_archive) $(INSTALL_OPTIONS) \
-	| $(KYVERNO) apply $(bin_dir)/scratch/kyverno/pod-security-policy.yaml \
+	| $(KYVERNO) apply $(kyverno_policy_file) \
 		$(kyverno_apply_extra_args) \
 		--resource - \
 		--table
@@ -195,3 +217,19 @@ verify-helm-kubeconform: $(helm_chart_archive) | $(NEEDS_KUBECONFORM)
 		-strict
 
 shared_verify_targets_dirty += verify-helm-kubeconform
+
+## Diff the locally built Helm chart against a released version,
+## ignoring version-label noise. Set helm_chart_old_version to the
+## previously released chart version to compare against.
+## @category [shared] Helm Chart
+.PHONY: helm-diff
+helm-diff: $(helm_chart_archive) | $(NEEDS_HELM)
+	@if [ -z "$(helm_chart_old_version)" ]; then \
+		echo "Usage: make helm-diff helm_chart_old_version=<version>"; \
+		exit 1; \
+	fi
+	@$(HELM) show chart "oci://$(helm_chart_image_registry)$(helm_chart_name)" --version "$(helm_chart_old_version)" > /dev/null
+	@diff -u \
+		<($(HELM) template "oci://$(helm_chart_image_registry)$(helm_chart_name)" --version "$(helm_chart_old_version)" $(INSTALL_OPTIONS) | grep -vE -- '$(HELM_IGNORE_FIELDS)') \
+		<($(HELM) template "$(helm_chart_archive)" $(INSTALL_OPTIONS) | grep -vE -- '$(HELM_IGNORE_FIELDS)') \
+		|| [ $$? -eq 1 ]

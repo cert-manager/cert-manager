@@ -72,6 +72,7 @@ const (
 
 	// Owner: @spockz , @irbekrm
 	// Alpha: v1.9
+	// Beta: v1.15
 	//
 	// LiteralCertificateSubject will enable providing a subject in the Certificate that will be used literally in the CertificateSigningRequest. The subject can be provided via `LiteralSubject` field on `Certificate`'s spec.
 	// This feature gate must be used together with LiteralCertificateSubject webhook feature gate.
@@ -207,6 +208,16 @@ const (
 	// falls back to the existing renewal logic. This featuregate also respects the existing
 	// renewal windows configurations if specified.
 	ACMEUseARI featuregate.Feature = "ACMEUseARI"
+
+	// Owner: @SgtCoDFish, @FelixPhipps
+	// Alpha: v1.22
+	//
+	// MLDSAPrivateKeys adds support for ML-DSA (FIPS 204) post-quantum private
+	// keys, using the `MLDSA` private key algorithm on Certificate resources.
+	// This feature gate must be enabled on both the controller and the webhook.
+	// Design: https://github.com/cert-manager/cert-manager/blob/master/design/20261007.mldsa-private-keys.md
+	// Github Issue: https://github.com/cert-manager/cert-manager/issues/8929
+	MLDSAPrivateKeys featuregate.Feature = "MLDSAPrivateKeys"
 )
 
 func init() {
@@ -234,6 +245,7 @@ var defaultCertManagerFeatureGates = map[featuregate.Feature]featuregate.Feature
 	DefaultPrivateKeyRotationPolicyAlways:            {Default: true, PreRelease: featuregate.GA},
 	ACMEHTTP01IngressPathTypeExact:                   {Default: true, PreRelease: featuregate.Beta},
 	ACMEUseARI:                                       {Default: false, PreRelease: featuregate.Alpha},
+	MLDSAPrivateKeys:                                 {Default: false, PreRelease: featuregate.Alpha},
 
 	// NB: Deprecated + removed feature gates are kept here.
 	// `featuregate.Deprecated` exists, but will cause the featuregate library

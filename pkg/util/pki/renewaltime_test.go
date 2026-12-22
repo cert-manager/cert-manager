@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	apiv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
@@ -154,18 +155,17 @@ func TestRenewBefore(t *testing.T) {
 			renewBefore:         &metav1.Duration{Duration: time.Hour * 4},
 			expectedRenewBefore: time.Hour,
 		},
-		// Regression tests: duration * pct overflows int64 for large durations with a high
-		// renewBeforePercentage (large multiplier). The overflow produced a negative result,
-		// causing desiredRenewalTime to silently return a garbage value.
+		// Regression tests: duration * pct can overflow int64 for large durations
+		// with a high renewBeforePercentage.
 		"spec.renewBeforePercentage=99 with 10-year duration does not overflow int64": {
 			duration:            time.Hour * 24 * 365 * 10,
 			renewBeforePct:      new(int32(99)),
-			expectedRenewBefore: time.Duration(float64(time.Hour*24*365*10) * 0.99),
+			expectedRenewBefore: time.Hour * 24 * 365 * 10 / 100 * 99,
 		},
 		"spec.renewBeforePercentage=99 with 3-year duration does not overflow int64": {
 			duration:            time.Hour * 24 * 365 * 3,
 			renewBeforePct:      new(int32(99)),
-			expectedRenewBefore: time.Duration(float64(time.Hour*24*365*3) * 0.99),
+			expectedRenewBefore: time.Hour * 24 * 365 * 3 / 100 * 99,
 		},
 	}
 	for n, s := range tests {
@@ -176,6 +176,41 @@ func TestRenewBefore(t *testing.T) {
 			}
 			renewBefore := desiredRenewalTime(d, s.renewBefore, s.renewBeforePct)
 			assert.Equal(t, s.expectedRenewBefore, renewBefore, fmt.Sprintf("Expected renewBefore time: %v got: %v", s.expectedRenewBefore, renewBefore))
+		})
+	}
+}
+
+func TestRenewBeforeFromPercentage(t *testing.T) {
+	tests := map[string]struct {
+		duration   time.Duration
+		percentage int32
+		want       time.Duration
+	}{
+		"one percent is exactly five minutes": {
+			duration:   time.Hour*8 + time.Minute*20,
+			percentage: 1,
+			want:       time.Minute * 5,
+		},
+		"low percentage of ten years": {
+			duration:   time.Hour * 24 * 365 * 10,
+			percentage: 1,
+			want:       time.Hour * 24 * 365 * 10 / 100,
+		},
+		"high percentage of ten years": {
+			duration:   time.Hour * 24 * 365 * 10,
+			percentage: 99,
+			want:       time.Hour * 24 * 365 * 10 / 100 * 99,
+		},
+		"fractional nanoseconds are truncated": {
+			duration:   time.Duration(101),
+			percentage: 50,
+			want:       time.Duration(50),
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, test.want, RenewBeforeFromPercentage(test.duration, test.percentage))
 		})
 	}
 }
@@ -406,4 +441,57 @@ func TestRenewalWithDisable(t *testing.T) {
 
 	assert.Nil(t, err)
 	assert.Nil(t, res)
+}
+
+// TestRenewalErrorReturnsFallbackTime asserts that a renewal misconfiguration
+// (a bad window or an unrecognized policy) returns an error together with the
+// deterministic renewBefore-based renewal time (rather than a nil time). A
+// nil time here previously caused a nil pointer panic that crash-looped the
+// trigger controller; returning the fallback lets callers keep scheduling
+// renewal on the sane default while surfacing the error.
+func TestRenewalErrorReturnsFallbackTime(t *testing.T) {
+	now := time.Now().Truncate(time.Second)
+	notBefore := now.Add(-10 * 24 * time.Hour)
+	notAfter := now.Add(10 * 24 * time.Hour)
+	renewBefore := &metav1.Duration{Duration: 5 * 24 * time.Hour}
+	// desiredRenewalTime respects renewBefore, so the fallback is notAfter-renewBefore.
+	wantFallback := notAfter.Add(-renewBefore.Duration)
+
+	tests := map[string]*apiv1.CertificateRenewal{
+		"invalid cron": {
+			Policy: apiv1.CertificateRenewalPolicyRenewBefore,
+			Windows: []apiv1.CertificateRenewalWindows{{
+				Cron:           "not a valid cron",
+				WindowDuration: &metav1.Duration{Duration: 5 * time.Minute},
+			}},
+		},
+		"non-positive windowDuration": {
+			Policy: apiv1.CertificateRenewalPolicyRenewBefore,
+			Windows: []apiv1.CertificateRenewalWindows{{
+				Cron:           "0 10 * * *",
+				WindowDuration: &metav1.Duration{Duration: 0},
+			}},
+		},
+		"invalid timezone": {
+			Policy: apiv1.CertificateRenewalPolicyRenewBefore,
+			Windows: []apiv1.CertificateRenewalWindows{{
+				Timezone:       "Not/AZone",
+				Cron:           "0 10 * * *",
+				WindowDuration: &metav1.Duration{Duration: 5 * time.Minute},
+			}},
+		},
+		"unsupported policy": {
+			Policy: apiv1.CertificateRenewalPolicy("Bogus"),
+		},
+	}
+
+	for name, renewal := range tests {
+		t.Run(name, func(t *testing.T) {
+			res, err := RenewalTime(notBefore, notAfter, renewBefore, nil, renewal)
+
+			assert.NotNil(t, err)
+			require.NotNil(t, res)
+			assert.Equal(t, wantFallback, res.Time)
+		})
+	}
 }

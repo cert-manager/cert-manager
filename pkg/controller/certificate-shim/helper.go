@@ -17,9 +17,12 @@ limitations under the License.
 package shimhelper
 
 import (
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/mail"
 	"reflect"
 	"strconv"
 	"strings"
@@ -27,9 +30,11 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/cert-manager/cert-manager/internal/controller/feature"
 	apiutil "github.com/cert-manager/cert-manager/pkg/api/util"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	"github.com/cert-manager/cert-manager/pkg/util"
+	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
 	"github.com/cert-manager/cert-manager/pkg/util/pki"
 )
 
@@ -67,21 +72,50 @@ func translateAnnotations(crt *cmapi.Certificate, ingLikeAnnotations map[string]
 	}
 
 	if commonName, found := ingLikeAnnotations[cmapi.CommonNameAnnotationKey]; found {
+		if len(commonName) > 64 {
+			return fmt.Errorf("%w %q: common name may not be more than 64 bytes", errInvalidIngressAnnotation, cmapi.CommonNameAnnotationKey)
+		}
 		crt.Spec.CommonName = commonName
 	}
 
 	if altNames, found := ingLikeAnnotations[cmapi.AltNamesAnnotationKey]; found && altNames != "" {
 		addDnsNames := strings.Split(altNames, ",")
+		for i, name := range addDnsNames {
+			addDnsNames[i] = strings.TrimSpace(name)
+		}
 		crt.Spec.DNSNames = append(crt.Spec.DNSNames, addDnsNames...)
 	}
 
 	if ipSANs, found := ingLikeAnnotations[cmapi.IPSANAnnotationKey]; found && ipSANs != "" {
 		ipAddresses := strings.Split(ipSANs, ",")
-		crt.Spec.IPAddresses = append(crt.Spec.IPAddresses, ipAddresses...)
+		trimmedIPs := make([]string, 0, len(ipAddresses))
+		for _, ipStr := range ipAddresses {
+			ipStr = strings.TrimSpace(ipStr)
+			if net.ParseIP(ipStr) == nil {
+				return fmt.Errorf("%w %q: %q is not a valid IP address", errInvalidIngressAnnotation, cmapi.IPSANAnnotationKey, ipStr)
+			}
+			trimmedIPs = append(trimmedIPs, ipStr)
+		}
+		crt.Spec.IPAddresses = append(crt.Spec.IPAddresses, trimmedIPs...)
 	}
 
-	if emailAddresses, found := ingLikeAnnotations[cmapi.EmailsAnnotationKey]; found {
-		crt.Spec.EmailAddresses = strings.Split(emailAddresses, ",")
+	if emailAddresses, found := ingLikeAnnotations[cmapi.EmailsAnnotationKey]; found && emailAddresses != "" {
+		emails := strings.Split(emailAddresses, ",")
+		trimmedEmails := make([]string, 0, len(emails))
+		for _, email := range emails {
+			email = strings.TrimSpace(email)
+			e, err := mail.ParseAddress(email)
+			if err != nil {
+				return fmt.Errorf("%w %q: %q is not a valid email address", errInvalidIngressAnnotation, cmapi.EmailsAnnotationKey, email)
+			}
+			// Mirror the cert-manager webhook: reject display-name forms
+			// (e.g. "Name <a@b.com>") so the stored value is exactly the address.
+			if e.Address != email {
+				return fmt.Errorf("%w %q: %q must only contain the email address itself", errInvalidIngressAnnotation, cmapi.EmailsAnnotationKey, email)
+			}
+			trimmedEmails = append(trimmedEmails, email)
+		}
+		crt.Spec.EmailAddresses = trimmedEmails
 	}
 
 	subject := &cmapi.X509Subject{}
@@ -99,7 +133,7 @@ func translateAnnotations(crt *cmapi.Certificate, ingLikeAnnotations map[string]
 		subject.OrganizationalUnits = organizationalUnits
 
 		if err != nil {
-			return fmt.Errorf("%w %q: %v", errInvalidIngressAnnotation, cmapi.SubjectOrganizationsAnnotationKey, err)
+			return fmt.Errorf("%w %q: %v", errInvalidIngressAnnotation, cmapi.SubjectOrganizationalUnitsAnnotationKey, err)
 		}
 	}
 
@@ -162,6 +196,9 @@ func translateAnnotations(crt *cmapi.Certificate, ingLikeAnnotations map[string]
 		if err != nil {
 			return fmt.Errorf("%w %q: %v", errInvalidIngressAnnotation, cmapi.DurationAnnotationKey, err)
 		}
+		if duration < cmapi.MinimumCertificateDuration {
+			return fmt.Errorf("%w %q: duration must be greater than or equal to %s", errInvalidIngressAnnotation, cmapi.DurationAnnotationKey, cmapi.MinimumCertificateDuration)
+		}
 		crt.Spec.Duration = &metav1.Duration{Duration: duration}
 	}
 
@@ -169,6 +206,9 @@ func translateAnnotations(crt *cmapi.Certificate, ingLikeAnnotations map[string]
 		duration, err := time.ParseDuration(renewBefore)
 		if err != nil {
 			return fmt.Errorf("%w %q: %v", errInvalidIngressAnnotation, cmapi.RenewBeforeAnnotationKey, err)
+		}
+		if duration < cmapi.MinimumRenewBefore {
+			return fmt.Errorf("%w %q: renewBefore must be greater than or equal to %s", errInvalidIngressAnnotation, cmapi.RenewBeforeAnnotationKey, cmapi.MinimumRenewBefore)
 		}
 		crt.Spec.RenewBefore = &metav1.Duration{Duration: duration}
 	}
@@ -210,13 +250,40 @@ func translateAnnotations(crt *cmapi.Certificate, ingLikeAnnotations map[string]
 
 	if privateKeyAlgorithm, found := ingLikeAnnotations[cmapi.PrivateKeyAlgorithmAnnotationKey]; found {
 		algorithm := cmapi.PrivateKeyAlgorithm(privateKeyAlgorithm)
+		var pubKeyAlgo x509.PublicKeyAlgorithm
 		switch algorithm {
-		case cmapi.RSAKeyAlgorithm,
-			cmapi.ECDSAKeyAlgorithm,
-			cmapi.Ed25519KeyAlgorithm:
-			// ok
+		case cmapi.RSAKeyAlgorithm:
+			pubKeyAlgo = x509.RSA
+		case cmapi.ECDSAKeyAlgorithm:
+			pubKeyAlgo = x509.ECDSA
+		case cmapi.Ed25519KeyAlgorithm:
+			pubKeyAlgo = x509.Ed25519
+		case cmapi.MLDSAKeyAlgorithm:
+			if !utilfeature.DefaultFeatureGate.Enabled(feature.MLDSAPrivateKeys) {
+				return fmt.Errorf("%w %q: private key algorithm %q requires the MLDSAPrivateKeys feature gate to be enabled", errInvalidIngressAnnotation, cmapi.PrivateKeyAlgorithmAnnotationKey, privateKeyAlgorithm)
+			}
+			pubKeyAlgo = x509.MLDSA
 		default:
 			return fmt.Errorf("%w %q: invalid private key algorithm %q", errInvalidIngressAnnotation, cmapi.PrivateKeyAlgorithmAnnotationKey, privateKeyAlgorithm)
+		}
+
+		if _, found := ingLikeAnnotations[cmapi.UsagesAnnotationKey]; !found {
+			// The default usages include key encipherment, which is forbidden
+			// for ECDSA (RFC 8813), Ed25519 (RFC 8410) and ML-DSA (RFC 9881)
+			// keys.
+			crt.Spec.Usages = pki.DefaultKeyUsagesForPublicKeyAlgorithm(pubKeyAlgo)
+		} else {
+			// Only ML-DSA keys have forbidden usages. Explicit usages for
+			// other keys are used as given, including key encipherment.
+			var forbidden []cmapi.KeyUsage
+			for _, u := range crt.Spec.Usages {
+				if !pki.KeyUsageAllowedForPublicKeyAlgorithm(u, pubKeyAlgo) {
+					forbidden = append(forbidden, u)
+				}
+			}
+			if len(forbidden) > 0 {
+				return fmt.Errorf("%w %q: key usages %v are not allowed for private key algorithm %q", errInvalidIngressAnnotation, cmapi.UsagesAnnotationKey, forbidden, privateKeyAlgorithm)
+			}
 		}
 
 		if crt.Spec.PrivateKey == nil {
@@ -263,6 +330,13 @@ func translateAnnotations(crt *cmapi.Certificate, ingLikeAnnotations map[string]
 				// ok
 			default:
 				return fmt.Errorf("%w %q: invalid private key size for ECDSA algorithm %q", errInvalidIngressAnnotation, cmapi.PrivateKeySizeAnnotationKey, privateKeySize)
+			}
+		case cmapi.MLDSAKeyAlgorithm:
+			switch size {
+			case pki.MLDSA44, pki.MLDSA65, pki.MLDSA87:
+				// ok
+			default:
+				return fmt.Errorf("%w %q: invalid private key size for ML-DSA algorithm %q", errInvalidIngressAnnotation, cmapi.PrivateKeySizeAnnotationKey, privateKeySize)
 			}
 		default:
 			// ok

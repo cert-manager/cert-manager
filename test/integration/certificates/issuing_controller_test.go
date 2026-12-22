@@ -21,7 +21,6 @@ import (
 	"context"
 	"encoding/pem"
 	"fmt"
-	"reflect"
 	"testing"
 	"time"
 
@@ -35,6 +34,7 @@ import (
 	utilpki "github.com/cert-manager/cert-manager/pkg/util/pki"
 	testcrypto "github.com/cert-manager/cert-manager/test/unit/crypto"
 	"github.com/cert-manager/cert-manager/test/unit/gen"
+	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
@@ -43,6 +43,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	applycorev1 "k8s.io/client-go/applyconfigurations/core/v1"
 	applymetav1 "k8s.io/client-go/applyconfigurations/meta/v1"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/utils/clock"
 
 	"github.com/cert-manager/cert-manager/integration-tests/framework"
@@ -69,11 +70,9 @@ func TestIssuingController(t *testing.T) {
 		CMClient:                  cmCl,
 		SharedInformerFactory:     cmFactory,
 		Clock:                     clock.RealClock{},
-		ContextOptions: controllerpkg.ContextOptions{
-			CertificateOptions: controllerOptions,
-		},
-		Recorder:     framework.NewEventRecorder(t, scheme),
-		FieldManager: "cert-manager-certificates-issuing-test",
+		CertificateOptions:        controllerOptions,
+		Recorder:                  framework.NewEventRecorder(t, scheme),
+		FieldManager:              "cert-manager-certificates-issuing-test",
 	}
 
 	ctrl, queue, mustSync, err := issuing.NewController(logf.Log, &controllerContext)
@@ -98,7 +97,7 @@ func TestIssuingController(t *testing.T) {
 	)
 
 	// Create Namespace
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}
+	ns := &corev1.Namespace{Name: namespace}
 	if _, err := kubeClient.CoreV1().Namespaces().Create(t.Context(), ns, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -111,20 +110,6 @@ func TestIssuingController(t *testing.T) {
 
 	// Encode the private key as PKCS#1, the default format
 	skBytes := utilpki.EncodePKCS1PrivateKey(sk)
-
-	// Store new private key in secret
-	_, err = kubeClient.CoreV1().Secrets(namespace).Create(t.Context(), &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      nextPrivateKeySecretName,
-			Namespace: namespace,
-		},
-		Data: map[string][]byte{
-			corev1.TLSPrivateKeyKey: skBytes,
-		},
-	}, metav1.CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	// Create Certificate
 	crt := gen.Certificate(crtName,
@@ -143,6 +128,9 @@ func TestIssuingController(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// Must come after the Certificate exists: the Secret needs it as owner.
+	createNextPrivateKeySecret(t, kubeClient, crt, nextPrivateKeySecretName, skBytes)
 
 	csrPEM, err := gen.CSRWithSignerForCertificate(crt, sk)
 	if err != nil {
@@ -271,11 +259,9 @@ func TestIssuingController_PKCS8_PrivateKey(t *testing.T) {
 		CMClient:                  cmCl,
 		SharedInformerFactory:     cmFactory,
 		Clock:                     clock.RealClock{},
-		ContextOptions: controllerpkg.ContextOptions{
-			CertificateOptions: controllerOptions,
-		},
-		Recorder:     framework.NewEventRecorder(t, scheme),
-		FieldManager: "cert-manager-certificates-issuing-test",
+		CertificateOptions:        controllerOptions,
+		Recorder:                  framework.NewEventRecorder(t, scheme),
+		FieldManager:              "cert-manager-certificates-issuing-test",
 	}
 
 	ctrl, queue, mustSync, err := issuing.NewController(logf.Log, &controllerContext)
@@ -300,7 +286,7 @@ func TestIssuingController_PKCS8_PrivateKey(t *testing.T) {
 	)
 
 	// Create Namespace
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}
+	ns := &corev1.Namespace{Name: namespace}
 	if _, err := kubeClient.CoreV1().Namespaces().Create(t.Context(), ns, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -314,22 +300,6 @@ func TestIssuingController_PKCS8_PrivateKey(t *testing.T) {
 	// Encode the private key as PKCS#1, the default format
 	skBytesPKCS1 := utilpki.EncodePKCS1PrivateKey(sk)
 	skBytesPKCS8, err := utilpki.EncodePKCS8PrivateKey(sk)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Store new private key in secret
-	_, err = kubeClient.CoreV1().Secrets(namespace).Create(t.Context(), &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      nextPrivateKeySecretName,
-			Namespace: namespace,
-		},
-		Data: map[string][]byte{
-			// store PKCS#1 bytes so we can ensure they are correctly converted to
-			// PKCS#8 later on
-			corev1.TLSPrivateKeyKey: skBytesPKCS1,
-		},
-	}, metav1.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,6 +322,9 @@ func TestIssuingController_PKCS8_PrivateKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// Must come after the Certificate exists: the Secret needs it as owner.
+	createNextPrivateKeySecret(t, kubeClient, crt, nextPrivateKeySecretName, skBytesPKCS1)
 
 	csrPEM, err := gen.CSRWithSignerForCertificate(crt, sk)
 	if err != nil {
@@ -482,11 +455,9 @@ func Test_IssuingController_SecretTemplate(t *testing.T) {
 		CMClient:                  cmCl,
 		SharedInformerFactory:     cmFactory,
 		Clock:                     clock.RealClock{},
-		ContextOptions: controllerpkg.ContextOptions{
-			CertificateOptions: controllerOptions,
-		},
-		Recorder:     framework.NewEventRecorder(t, scheme),
-		FieldManager: "cert-manager-certificates-issuing-test",
+		CertificateOptions:        controllerOptions,
+		Recorder:                  framework.NewEventRecorder(t, scheme),
+		FieldManager:              "cert-manager-certificates-issuing-test",
 	}
 
 	ctrl, queue, mustSync, err := issuing.NewController(logf.Log, &controllerContext)
@@ -511,7 +482,7 @@ func Test_IssuingController_SecretTemplate(t *testing.T) {
 	)
 
 	// Create Namespace
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}
+	ns := &corev1.Namespace{Name: namespace}
 	if _, err := kubeClient.CoreV1().Namespaces().Create(t.Context(), ns, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -524,20 +495,6 @@ func Test_IssuingController_SecretTemplate(t *testing.T) {
 
 	// Encode the private key as PKCS#1, the default format
 	skBytes := utilpki.EncodePKCS1PrivateKey(sk)
-
-	// Store new private key in secret
-	_, err = kubeClient.CoreV1().Secrets(namespace).Create(t.Context(), &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      nextPrivateKeySecretName,
-			Namespace: namespace,
-		},
-		Data: map[string][]byte{
-			corev1.TLSPrivateKeyKey: skBytes,
-		},
-	}, metav1.CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	// Create Certificate
 	crt := gen.Certificate(crtName,
@@ -556,6 +513,9 @@ func Test_IssuingController_SecretTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// Must come after the Certificate exists: the Secret needs it as owner.
+	createNextPrivateKeySecret(t, kubeClient, crt, nextPrivateKeySecretName, skBytes)
 
 	csrPEM, err := gen.CSRWithSignerForCertificate(crt, sk)
 	if err != nil {
@@ -715,11 +675,9 @@ func Test_IssuingController_AdditionalOutputFormats(t *testing.T) {
 		CMClient:                  cmCl,
 		SharedInformerFactory:     cmFactory,
 		Clock:                     clock.RealClock{},
-		ContextOptions: controllerpkg.ContextOptions{
-			CertificateOptions: controllerOptions,
-		},
-		Recorder:     framework.NewEventRecorder(t, scheme),
-		FieldManager: "cert-manager-certificates-issuing-test",
+		CertificateOptions:        controllerOptions,
+		Recorder:                  framework.NewEventRecorder(t, scheme),
+		FieldManager:              "cert-manager-certificates-issuing-test",
 	}
 
 	ctrl, queue, mustSync, err := issuing.NewController(logf.Log, &controllerContext)
@@ -744,7 +702,7 @@ func Test_IssuingController_AdditionalOutputFormats(t *testing.T) {
 	)
 
 	// Create Namespace
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: namespace}}
+	ns := &corev1.Namespace{Name: namespace}
 	if _, err := kubeClient.CoreV1().Namespaces().Create(t.Context(), ns, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -757,20 +715,6 @@ func Test_IssuingController_AdditionalOutputFormats(t *testing.T) {
 
 	// Encode the private key as PKCS#1, the default format
 	pkBytes := utilpki.EncodePKCS1PrivateKey(pk)
-
-	// Store new private key in secret
-	_, err = kubeClient.CoreV1().Secrets(namespace).Create(t.Context(), &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      nextPrivateKeySecretName,
-			Namespace: namespace,
-		},
-		Data: map[string][]byte{
-			corev1.TLSPrivateKeyKey: pkBytes,
-		},
-	}, metav1.CreateOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	// Create Certificate
 	crt := gen.Certificate(crtName,
@@ -789,6 +733,9 @@ func Test_IssuingController_AdditionalOutputFormats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	// Must come after the Certificate exists: the Secret needs it as owner.
+	createNextPrivateKeySecret(t, kubeClient, crt, nextPrivateKeySecretName, pkBytes)
 
 	csrPEM, err := gen.CSRWithSignerForCertificate(crt, pk)
 	if err != nil {
@@ -884,7 +831,7 @@ func Test_IssuingController_AdditionalOutputFormats(t *testing.T) {
 			t.Logf("Failed to fetch Secret resource, retrying: %s", err)
 			return false, nil
 		}
-		return reflect.DeepEqual(map[string][]byte{
+		return cmp.Equal(map[string][]byte{
 			"ca.crt": certPEM, "tls.crt": certPEM, "tls.key": pkBytes,
 			"key.der": pkDER, "tls-combined.pem": combinedPEM,
 		}, secret.Data), nil
@@ -907,7 +854,7 @@ func Test_IssuingController_AdditionalOutputFormats(t *testing.T) {
 			t.Logf("Failed to fetch Secret resource, retrying: %s", err)
 			return false, nil
 		}
-		return reflect.DeepEqual(map[string][]byte{
+		return cmp.Equal(map[string][]byte{
 			"ca.crt": certPEM, "tls.crt": certPEM, "tls.key": pkBytes,
 		}, secret.Data), nil
 	})
@@ -940,11 +887,9 @@ func Test_IssuingController_OwnerReference(t *testing.T) {
 		CMClient:                  cmClient,
 		SharedInformerFactory:     cmFactory,
 		Clock:                     clock.RealClock{},
-		ContextOptions: controllerpkg.ContextOptions{
-			CertificateOptions: controllerOptions,
-		},
-		Recorder:     framework.NewEventRecorder(t, scheme),
-		FieldManager: fieldManager,
+		CertificateOptions:        controllerOptions,
+		Recorder:                  framework.NewEventRecorder(t, scheme),
+		FieldManager:              fieldManager,
 	}
 	ctrl, queue, mustSync, err := issuing.NewController(logf.Log, &controllerContext)
 	require.NoError(t, err)
@@ -957,7 +902,7 @@ func Test_IssuingController_OwnerReference(t *testing.T) {
 	}()
 
 	t.Log("creating a Secret and Certificate which does not need issuance")
-	ns, err := kubeClient.CoreV1().Namespaces().Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "owner-reference-test"}}, metav1.CreateOptions{})
+	ns, err := kubeClient.CoreV1().Namespaces().Create(t.Context(), &corev1.Namespace{Name: "owner-reference-test"}, metav1.CreateOptions{})
 	require.NoError(t, err)
 	crt := gen.Certificate("owner-reference-test",
 		gen.SetCertificateNamespace(ns.Name),
@@ -972,7 +917,8 @@ func Test_IssuingController_OwnerReference(t *testing.T) {
 	)
 	bundle := testcrypto.MustCreateCryptoBundle(t, crt, &clock.RealClock{})
 	secret, err := kubeClient.CoreV1().Secrets(ns.Name).Create(t.Context(), &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Namespace: ns.Name, Name: crt.Spec.SecretName},
+		Namespace: ns.Name,
+		Name:      crt.Spec.SecretName,
 		Data: map[string][]byte{
 			"ca.crt":  bundle.CertBytes,
 			"tls.crt": bundle.CertBytes,
@@ -1038,11 +984,9 @@ func Test_IssuingController_OwnerReference(t *testing.T) {
 		CMClient:                  cmClient,
 		SharedInformerFactory:     cmFactory,
 		Clock:                     clock.RealClock{},
-		ContextOptions: controllerpkg.ContextOptions{
-			CertificateOptions: controllerOptions,
-		},
-		Recorder:     framework.NewEventRecorder(t, scheme),
-		FieldManager: fieldManager,
+		CertificateOptions:        controllerOptions,
+		Recorder:                  framework.NewEventRecorder(t, scheme),
+		FieldManager:              fieldManager,
 	}
 	ctrl, queue, mustSync, err = issuing.NewController(logf.Log, &controllerContext)
 	require.NoError(t, err)
@@ -1080,4 +1024,30 @@ func Test_IssuingController_OwnerReference(t *testing.T) {
 		require.NoError(t, err)
 		return apiequality.Semantic.DeepEqual(secret.OwnerReferences, []metav1.OwnerReference{*metav1.NewControllerRef(crt, cmapi.SchemeGroupVersion.WithKind("Certificate"))})
 	}, time.Second*3, time.Millisecond*10, "expected Secret to have owner reference options to Certificate reverse: %#+v", secret.OwnerReferences)
+}
+
+// createNextPrivateKeySecret stores skBytes in a Secret that looks like one the
+// keymanager controller created for crt: it carries the labels the keymanager
+// sets and has crt as its controller. The issuing controller ignores any Secret
+// that is not labeled cert-manager.io/next-private-key and owned by crt.
+func createNextPrivateKeySecret(t *testing.T, kubeClient kubernetes.Interface, crt *cmapi.Certificate, name string, skBytes []byte) {
+	t.Helper()
+
+	_, err := kubeClient.CoreV1().Secrets(crt.Namespace).Create(t.Context(), &corev1.Secret{
+		Name:      name,
+		Namespace: crt.Namespace,
+		Labels: map[string]string{
+			cmapi.IsNextPrivateKeySecretLabelKey:      "true",
+			cmapi.PartOfCertManagerControllerLabelKey: "true",
+		},
+		OwnerReferences: []metav1.OwnerReference{
+			*metav1.NewControllerRef(crt, cmapi.SchemeGroupVersion.WithKind("Certificate")),
+		},
+		Data: map[string][]byte{
+			corev1.TLSPrivateKeyKey: skBytes,
+		},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 }

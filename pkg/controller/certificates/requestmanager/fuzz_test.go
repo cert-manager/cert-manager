@@ -43,12 +43,11 @@ var (
 func init() {
 	var err error
 	globalBundle, err = createCryptoBundle(&cmapiv1.Certificate{
-		ObjectMeta: metav1.ObjectMeta{
-			Namespace: "testns",
-			Name:      "test",
-			UID:       "test",
-		},
-		Spec: cmapiv1.CertificateSpec{CommonName: "test-bundle-1"}},
+		Namespace: "testns",
+		Name:      "test",
+		UID:       "test",
+		Spec:      cmapiv1.CertificateSpec{CommonName: "test-bundle-1"},
+	},
 	)
 	if err != nil {
 		panic(err)
@@ -96,7 +95,7 @@ func FuzzProcessItem(f *testing.F) {
 				return
 			}
 			secret = &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Namespace: certificate.Namespace, Name: "secret"},
+				ObjectMeta: nextPrivateKeySecretMeta(certificate, "secret"),
 				Data:       map[string][]byte{corev1.TLSPrivateKeyKey: globalBundle.privateKeyBytes},
 			}
 		} else {
@@ -104,7 +103,7 @@ func FuzzProcessItem(f *testing.F) {
 				gen.SetCertificateNextPrivateKeySecretName("secret"),
 				gen.SetCertificateStatusCondition(cmapiv1.CertificateCondition{Type: cmapiv1.CertificateConditionIssuing, Status: cmmeta.ConditionTrue}))
 			secret = &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Namespace: globalBundle.certificate.Namespace, Name: "secret"},
+				ObjectMeta: nextPrivateKeySecretMeta(certificate, "secret"),
 				Data:       map[string][]byte{corev1.TLSPrivateKeyKey: globalBundle.privateKeyBytes},
 			}
 		}

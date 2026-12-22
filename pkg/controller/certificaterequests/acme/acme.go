@@ -312,15 +312,13 @@ func buildOrder(cr *cmapi.CertificateRequest, csr *x509.CertificateRequest, enab
 	// hash (uint32) will be at most 10 digits long, and we account for
 	// the hyphen.
 	return &cmacme.Order{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      name,
-			Namespace: cr.Namespace,
-			Labels:    cr.Labels,
-			// Annotations include the filtered annotations copied from the Certificate.
-			Annotations: cr.Annotations,
-			OwnerReferences: []metav1.OwnerReference{
-				*metav1.NewControllerRef(cr, cmapi.SchemeGroupVersion.WithKind(cmapi.CertificateRequestKind)),
-			},
+		Name:      name,
+		Namespace: cr.Namespace,
+		Labels:    cr.Labels,
+		// Annotations include the filtered annotations copied from the Certificate.
+		Annotations: cr.Annotations,
+		OwnerReferences: []metav1.OwnerReference{
+			*metav1.NewControllerRef(cr, cmapi.SchemeGroupVersion.WithKind(cmapi.CertificateRequestKind)),
 		},
 		Spec: spec,
 	}, nil
@@ -355,6 +353,12 @@ func (a *ACME) resolveReplacesCertID(ctx context.Context, cr *cmapi.CertificateR
 		log.V(logf.DebugLevel).Info("could not resolve Secret for ARI replaces", "error", err)
 		return ""
 	}
+
+	if !apiutil.SecretIssuerAnnotationsMatch(secret, cr.Spec.IssuerRef) {
+		log.V(logf.DebugLevel).Info("skipping ARI replaces: Secret issuer annotations do not match CertificateRequest issuerRef", "secret", secret.Name, "issuerRef", cr.Spec.IssuerRef)
+		return ""
+	}
+
 	pemBytes, ok := secret.Data[corev1.TLSCertKey]
 	if !ok || len(pemBytes) == 0 {
 		return ""

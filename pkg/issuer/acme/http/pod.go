@@ -23,10 +23,12 @@ import (
 	"maps"
 
 	corev1 "k8s.io/api/core/v1"
+	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/selection"
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
+	logsapi "k8s.io/component-base/logs/api/v1"
 
 	cmacme "github.com/cert-manager/cert-manager/pkg/apis/acme/v1"
 	logf "github.com/cert-manager/cert-manager/pkg/logs"
@@ -148,6 +150,12 @@ func (s *Solver) cleanupPods(ctx context.Context, ch *cmacme.Challenge) error {
 		log.V(logf.InfoLevel).Info("deleting pod resource")
 
 		err := s.Client.CoreV1().Pods(pod.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{})
+		if k8sErrors.IsNotFound(err) {
+			// the lister can be behind the API server, so a pod that is
+			// already gone is the state we wanted anyway
+			log.V(logf.DebugLevel).Info("pod resource already deleted")
+			continue
+		}
 		if err != nil {
 			log.V(logf.WarnLevel).Info("failed to delete pod resource", "error", err)
 			errs = append(errs, fmt.Errorf("error deleting pod: %w", err))
@@ -201,18 +209,30 @@ func (s *Solver) buildDefaultPod(ch *cmacme.Challenge) *corev1.Pod {
 	if s.ACMEOptions.HTTP01SolverRuntimeClassName != "" {
 		runtimeClassName = new(s.ACMEOptions.HTTP01SolverRuntimeClassName)
 	}
+	podArgs := []string{
+		fmt.Sprintf("--listen-port=%d", acmeSolverListenPort),
+		fmt.Sprintf("--domain=%s", ch.Spec.DNSName),
+		fmt.Sprintf("--token=%s", ch.Spec.Token),
+		fmt.Sprintf("--key=%s", ch.Spec.Key),
+	}
+	if s.ACMEOptions.ACMEHTTP01SolverProxyProtocol {
+		podArgs = append(podArgs, "--proxy-protocol")
+	}
+	// Give the solver the controller's log format. The flag is left out for
+	// the default format, so solver images that predate it keep working.
+	if format := s.ACMEOptions.HTTP01SolverLoggingFormat; format != "" && format != logsapi.DefaultLogFormat {
+		podArgs = append(podArgs, fmt.Sprintf("--logging-format=%s", format))
+	}
 
 	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: "cm-acme-http-solver-",
-			Namespace:    ch.Namespace,
-			Labels:       podLabels,
-			Annotations: map[string]string{
-				"sidecar.istio.io/inject":                        "false",
-				"cluster-autoscaler.kubernetes.io/safe-to-evict": "true",
-			},
-			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(ch, challengeGvk)},
+		GenerateName: "cm-acme-http-solver-",
+		Namespace:    ch.Namespace,
+		Labels:       podLabels,
+		Annotations: map[string]string{
+			"sidecar.istio.io/inject":                        "false",
+			"cluster-autoscaler.kubernetes.io/safe-to-evict": "true",
 		},
+		OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(ch, challengeGvk)},
 		Spec: corev1.PodSpec{
 			// The HTTP01 solver process does not need access to the
 			// Kubernetes API server, so we turn off automounting of
@@ -237,12 +257,7 @@ func (s *Solver) buildDefaultPod(ch *cmacme.Challenge) *corev1.Pod {
 					Image:           s.ACMEOptions.HTTP01SolverImage,
 					ImagePullPolicy: corev1.PullIfNotPresent,
 					// TODO: replace this with some kind of cmdline generator
-					Args: []string{
-						fmt.Sprintf("--listen-port=%d", acmeSolverListenPort),
-						fmt.Sprintf("--domain=%s", ch.Spec.DNSName),
-						fmt.Sprintf("--token=%s", ch.Spec.Token),
-						fmt.Sprintf("--key=%s", ch.Spec.Key),
-					},
+					Args: podArgs,
 					Resources: corev1.ResourceRequirements{
 						Requests: corev1.ResourceList{
 							corev1.ResourceCPU:    s.ACMEOptions.HTTP01SolverResourceRequestCPU,

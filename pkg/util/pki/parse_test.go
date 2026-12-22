@@ -18,8 +18,13 @@ package pki
 
 import (
 	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/pem"
+	"os"
 	"strings"
 	"testing"
 
@@ -42,6 +47,69 @@ func generatePKCS8PrivateKey(keyAlgo v1.PrivateKeyAlgorithm, keySize int) ([]byt
 		return nil, err
 	}
 	return EncodePKCS8PrivateKey(privateKey)
+}
+
+func TestDecodeX509CertificateSetBytes(t *testing.T) {
+	certBytes := mustCreateBundle(t, nil, "test").pem
+
+	keyBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: []byte("dummy")})
+
+	// A bundle containing a valid certificate followed by a non-certificate
+	// PEM block, e.g. a combined cert+key file.
+	certAndKeyBytes := append(append([]byte{}, certBytes...), keyBytes...)
+
+	_, err := DecodeX509CertificateSetBytes(certAndKeyBytes)
+	if err == nil {
+		t.Fatal("expected an error decoding a bundle containing a non-certificate PEM block, got none")
+	}
+
+	expectErrStr := `expected a "CERTIFICATE" block, found "RSA PRIVATE KEY"`
+	if !strings.Contains(err.Error(), expectErrStr) {
+		t.Errorf("expected err string to match: '%s', got: '%s'", expectErrStr, err.Error())
+	}
+
+	certs, err := DecodeX509CertificateSetBytes(certBytes)
+	if err != nil {
+		t.Fatalf("unexpected error decoding a valid certificate: %s", err)
+	}
+	if len(certs) != 1 {
+		t.Errorf("expected 1 certificate, got %d", len(certs))
+	}
+}
+
+func TestDecodeX509CertificateRequestBytes(t *testing.T) {
+	pk, err := GenerateECPrivateKey(256)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	csrDER, err := EncodeCSR(&x509.CertificateRequest{Subject: pkix.Name{CommonName: "test"}}, pk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER})
+
+	csr, err := DecodeX509CertificateRequestBytes(csrBytes)
+	if err != nil {
+		t.Fatalf("unexpected error decoding a valid CSR: %s", err)
+	}
+	if csr.Subject.CommonName != "test" {
+		t.Errorf("expected common name %q, got %q", "test", csr.Subject.CommonName)
+	}
+
+	// A PEM block that isn't labelled as a certificate request, e.g. a
+	// certificate mistakenly passed as spec.request.
+	nonCSRBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("dummy")})
+
+	_, err = DecodeX509CertificateRequestBytes(nonCSRBytes)
+	if err == nil {
+		t.Fatal("expected an error decoding a non-CSR PEM block, got none")
+	}
+
+	expectErrStr := `expected a "CERTIFICATE REQUEST" block, found "CERTIFICATE"`
+	if !strings.Contains(err.Error(), expectErrStr) {
+		t.Errorf("expected err string to match: '%s', got: '%s'", expectErrStr, err.Error())
+	}
 }
 
 func TestDecodePrivateKeyBytes(t *testing.T) {
@@ -76,6 +144,16 @@ func TestDecodePrivateKeyBytes(t *testing.T) {
 		t.Errorf("error generating key bytes: %s", err)
 		return
 	}
+
+	// openssl ecparams option writes a leading "EC PARAMETERS" block holding the OID for curve prime256v1 (OID is 1.2.840.10045.3.1.7)
+	ecParamsDER, err := asn1.Marshal(asn1.ObjectIdentifier{1, 2, 840, 10045, 3, 1, 7})
+	if err != nil {
+		t.Errorf("error marshalling EC parameters: %s", err)
+		return
+	}
+	ecParamsBytes := pem.EncodeToMemory(&pem.Block{Type: "EC PARAMETERS", Bytes: ecParamsDER})
+	// This will generate a copy of private key with EC PARAMS
+	ecdsaKeyWithParamsBytes := append(append([]byte{}, ecParamsBytes...), ecdsaKeyBytes...)
 
 	block := &pem.Block{Type: "BLAHBLAHBLAH", Bytes: []byte("blahblahblah")}
 	blahKeyBytes := pem.EncodeToMemory(block)
@@ -128,6 +206,18 @@ func TestDecodePrivateKeyBytes(t *testing.T) {
 			expectErr:    true,
 			expectErrStr: "error decoding private key PEM block",
 		},
+		{
+			name:      "decode ecdsa private key preceded by an EC PARAMETERS block",
+			keyBytes:  ecdsaKeyWithParamsBytes,
+			keyAlgo:   v1.ECDSAKeyAlgorithm,
+			expectErr: false,
+		},
+		{
+			name:         "fail to decode an EC PARAMETERS block with no key following it",
+			keyBytes:     ecParamsBytes,
+			expectErr:    true,
+			expectErrStr: "error decoding private key PEM block",
+		},
 	}
 
 	testFn := func(test testT) func(*testing.T) {
@@ -172,5 +262,85 @@ func TestDecodePrivateKeyBytes(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, testFn(test))
+	}
+}
+
+func TestDecodeMLDSAPrivateKeyPEM(t *testing.T) {
+	tests := []struct {
+		name   string
+		params mldsa.Parameters
+	}{
+		{name: "MLDSA44", params: mldsa.MLDSA44()},
+		{name: "MLDSA65", params: mldsa.MLDSA65()},
+		{name: "MLDSA87", params: mldsa.MLDSA87()},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sk, err := mldsa.GenerateKey(tt.params)
+			if err != nil {
+				t.Fatalf("failed to generate %s key: %v", tt.name, err)
+			}
+
+			pemBytes, err := EncodePKCS8PrivateKey(sk)
+			if err != nil {
+				t.Fatalf("failed to encode %s key: %v", tt.name, err)
+			}
+
+			decoded, err := DecodePrivateKeyBytes(pemBytes)
+			if err != nil {
+				t.Fatalf("failed to decode %s key: %v", tt.name, err)
+			}
+
+			mldsaKey, ok := decoded.(*mldsa.PrivateKey)
+			if !ok {
+				t.Fatalf("decoded key is not *mldsa.PrivateKey, got %T", decoded)
+			}
+
+			if mldsaKey.PublicKey().Parameters() != tt.params {
+				t.Fatalf("decoded key parameters mismatch: got %s, want %s", mldsaKey.PublicKey().Parameters(), tt.params)
+			}
+		})
+	}
+}
+
+// TestDecodeOpenSSLMLDSAPrivateKeyPEM checks the errors returned for ML-DSA
+// private keys in formats that Go doesn't support. OpenSSL 3.5+ writes the
+// "both" (seed and expanded key) format by default. The expected messages come
+// from the standard library; if this test fails, Go's behaviour has changed and
+// the documentation for these formats needs updating.
+func TestDecodeOpenSSLMLDSAPrivateKeyPEM(t *testing.T) {
+	tests := []struct {
+		file   string
+		errStr string
+	}{
+		{
+			// Generated with: openssl genpkey -algorithm ML-DSA-44
+			file:   "testdata/mldsa44-openssl-both.pem",
+			errStr: `x509: ML-DSA private keys with both seed and expanded key are not supported, use e.g. "openssl pkey -provparam ml-dsa.output_formats=seed-only" to convert to a seed-only key`,
+		},
+		{
+			// Generated with: openssl pkey -provparam ml-dsa.output_formats=priv-only
+			file:   "testdata/mldsa44-openssl-expanded.pem",
+			errStr: "x509: semi-expanded ML-DSA private keys without seed are not supported",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.file, func(t *testing.T) {
+			keyPEM, err := os.ReadFile(tt.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, err = DecodePrivateKeyBytes(keyPEM)
+			if err == nil {
+				t.Fatal("expected an error, but got none")
+			}
+
+			if !strings.Contains(err.Error(), tt.errStr) {
+				t.Errorf("expected error to contain %q, got %q", tt.errStr, err.Error())
+			}
+		})
 	}
 }

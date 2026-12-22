@@ -108,6 +108,28 @@ func TestMustKeepOrderInRawDerBytes(t *testing.T) {
 	assert.Equal(t, subject, rdnSeq.String())
 }
 
+// RFC 4512 section 1.4 says attribute type names are case insensitive, so
+// "cn" and "CN" must map to the same OID.
+func TestAttributeTypeNamesAreCaseInsensitive(t *testing.T) {
+	rdnSeq, err := UnmarshalSubjectStringToRDNSequence("cn=foo.com,ou=Dept.,o=Corp.,c=US,dc=example,uid=jdoe,serialNumber=42,Street=Main St")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	expectedRdnSeq := pkix.RDNSequence{
+		[]pkix.AttributeTypeAndValue{{Type: OIDConstants.StreetAddress, Value: "Main St"}},
+		[]pkix.AttributeTypeAndValue{{Type: OIDConstants.SerialNumber, Value: "42"}},
+		[]pkix.AttributeTypeAndValue{{Type: OIDConstants.UniqueIdentifier, Value: "jdoe"}},
+		[]pkix.AttributeTypeAndValue{{Type: OIDConstants.DomainComponent, Value: "example"}},
+		[]pkix.AttributeTypeAndValue{{Type: OIDConstants.Country, Value: "US"}},
+		[]pkix.AttributeTypeAndValue{{Type: OIDConstants.Organization, Value: "Corp."}},
+		[]pkix.AttributeTypeAndValue{{Type: OIDConstants.OrganizationalUnit, Value: "Dept."}},
+		[]pkix.AttributeTypeAndValue{{Type: OIDConstants.CommonName, Value: "foo.com"}},
+	}
+
+	assert.Equal(t, expectedRdnSeq, rdnSeq)
+}
+
 func TestShouldFailForHexDER(t *testing.T) {
 	_, err := UnmarshalSubjectStringToRDNSequence("DF=#6666666666665006838820013100000746939546349182108463491821809FBFFFFFFFFF")
 	if err == nil {
@@ -142,7 +164,11 @@ func TestRoundTripRDNSequence(t *testing.T) {
 					{Type: OIDConstants.OrganizationalUnit, Value: "Foo===Long"},
 					{Type: OIDConstants.OrganizationalUnit, Value: "Ba  rq"},
 					{Type: OIDConstants.OrganizationalUnit, Value: "Baz"},
-					{Type: OIDConstants.Country, Value: "fo\x00o-long.com"},
+					// The value contains an RFC 4514 escaped NULL character `(\00`).
+					// As the Go stdlib stringer used to produce the literal test DN implements the legacy RFC 2253,
+					// an unescaped NULL character cannot be used in the roundtrip test after upgrading go-ldap to v3.4.14,
+					// which contains stricter validation of RFC 4514 literals.
+					{Type: OIDConstants.Country, Value: "fo\\00o-long.com"},
 				},
 				[]pkix.AttributeTypeAndValue{
 					{Type: OIDConstants.Organization, Value: "C; orp."},
@@ -179,7 +205,7 @@ func TestRoundTripRDNSequence(t *testing.T) {
 func FuzzRoundTripRDNSequence(f *testing.F) {
 	f.Add("CN=foo-long.com,OU=FooLong,OU=Barq,OU=Baz,OU=Dept.,O=Corp.,C=US")
 	f.Add("CN=foo-lon❤️\\,g.com,OU=Foo===Long,OU=Ba # rq,OU=Baz,O=C\\; orp.,C=US")
-	f.Add("CN=fo\x00o-long.com,OU=\x04FooLong")
+	f.Add("CN=fo\\00o-long.com,OU=\x04FooLong")
 	f.Add("1.2.3.4=String Value")
 	f.Add("1.3.6.1.4.1.1466.0=#04024869")
 

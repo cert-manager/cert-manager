@@ -141,24 +141,25 @@ func SyncFnFor(
 
 		extraAnnotations := extractExtraAnnotations(ingLike, defaults.ExtraCertificateAnnotations)
 		newCrts, updateCrts, err := buildCertificates(rec, log, cmLister, ingLike, issuerName, issuerKind, issuerGroup, extraAnnotations, defaults)
+		if errors.Is(err, errInvalidIngressAnnotation) {
+			// Retrying won't help. Fixing an invalid annotation means changing
+			// the annotation, which triggers a new sync, or changing a feature
+			// gate, which restarts the controller and resyncs everything.
+			log.Error(err, "not creating or updating Certificates because of an invalid annotation")
+			rec.Eventf(ingLikeObj, corev1.EventTypeWarning, reasonBadConfig, "%s", err.Error())
+			return nil
+		}
 		if err != nil {
 			return err
 		}
 
 		for _, crt := range newCrts {
-			// Create with FieldManager records ownership as operation:Update.
-			// Use Apply under SSA so create ownership matches updates (operation:Apply).
 			if utilfeature.DefaultFeatureGate.Enabled(feature.ServerSideApply) {
-				err = internalcertificates.Apply(ctx, cmClient, fieldManager, &cmapi.Certificate{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:            crt.Name,
-						Namespace:       crt.Namespace,
-						Labels:          crt.Labels,
-						OwnerReferences: crt.OwnerReferences,
-						Annotations:     extraAnnotations,
-					},
-					Spec: crt.Spec,
-				})
+				// Apply, not Create, so the Certificate is born owned by an
+				// operation:Apply entry that the update path can prune from.
+				// Not forced, so a Certificate the shim does not own conflicts
+				// rather than being adopted; the error requeues the item.
+				err = internalcertificates.ApplyNonForced(ctx, cmClient, fieldManager, crt)
 			} else {
 				_, err = cmClient.CertmanagerV1().Certificates(crt.Namespace).Create(ctx, crt, metav1.CreateOptions{FieldManager: fieldManager})
 			}
@@ -171,16 +172,7 @@ func SyncFnFor(
 		for _, crt := range updateCrts {
 
 			if utilfeature.DefaultFeatureGate.Enabled(feature.ServerSideApply) {
-				err = internalcertificates.Apply(ctx, cmClient, fieldManager, &cmapi.Certificate{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:            crt.Name,
-						Namespace:       crt.Namespace,
-						Labels:          crt.Labels,
-						OwnerReferences: crt.OwnerReferences,
-						Annotations:     extraAnnotations,
-					},
-					Spec: crt.Spec,
-				})
+				err = internalcertificates.Apply(ctx, cmClient, fieldManager, crt)
 			} else {
 				_, err = cmClient.CertmanagerV1().Certificates(crt.Namespace).Update(ctx, crt, metav1.UpdateOptions{})
 			}
@@ -398,7 +390,10 @@ func buildCertificates(
 
 		dnsNames, ipAddress := splitHosts(hosts)
 
-		labels := ingLike.GetLabels()
+		// The ingresses and gateways controllers pass the informer-cached
+		// object straight in, so clone its labels before deleting from them
+		// and never let the Certificate alias the cached map.
+		labels := maps.Clone(ingLike.GetLabels())
 
 		// Remove applyset labels, as they cause certificates to be
 		// incorrectly pruned.
@@ -416,14 +411,14 @@ func buildCertificates(
 		//
 		delete(labels, applysetLabel)
 
+		// annotations is one map shared by every Certificate built in this loop,
+		// so clone it: setIssuerSpecificConfig below writes into crt.Annotations.
 		crt := &cmapi.Certificate{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:            secretRef.Name,
-				Namespace:       secretRef.Namespace,
-				Labels:          labels,
-				Annotations:     annotations,
-				OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(ingLike, controllerGVK)},
-			},
+			Name:            secretRef.Name,
+			Namespace:       secretRef.Namespace,
+			Labels:          labels,
+			Annotations:     maps.Clone(annotations),
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(ingLike, controllerGVK)},
 			Spec: cmapi.CertificateSpec{
 				DNSNames:    dnsNames,
 				IPAddresses: ipAddress,
@@ -451,6 +446,11 @@ func buildCertificates(
 			return nil, nil, err
 		}
 
+		// Hosts and annotation values can repeat each other.
+		crt.Spec.DNSNames = dedupeSANs(crt.Spec.DNSNames, nil)
+		crt.Spec.IPAddresses = dedupeSANs(crt.Spec.IPAddresses, ipSANKey)
+		crt.Spec.EmailAddresses = dedupeSANs(crt.Spec.EmailAddresses, nil)
+
 		// check if a Certificate for this TLS entry already exists, and if it
 		// does then skip this entry
 		if existingCrt != nil {
@@ -472,21 +472,22 @@ func buildCertificates(
 				continue
 			}
 
+			// An Apply declares only the fields this manager owns, so crt goes
+			// out as built. An Update replaces the whole object, so the shim's
+			// fields have to be merged into a copy of the live Certificate.
+			if utilfeature.DefaultFeatureGate.Enabled(feature.ServerSideApply) {
+				updateCrts = append(updateCrts, crt)
+				continue
+			}
+
 			updateCrt := existingCrt.DeepCopy()
 
 			updateCrt.Spec = crt.Spec
 			updateCrt.Labels = crt.Labels
 
-			// extra annotation wanted but none set
-			if len(updateCrt.GetAnnotations()) == 0 && len(annotations) > 0 {
-				updateCrt.SetAnnotations(annotations)
+			if len(crt.GetAnnotations()) > 0 {
+				updateCrt.SetAnnotations(mergeAnnotations(updateCrt.GetAnnotations(), crt.GetAnnotations()))
 			}
-			// update append extra annotations
-			if len(updateCrt.GetAnnotations()) > 0 && len(annotations) > 0 {
-				updateCrt.SetAnnotations(mergeAnnotations(updateCrt.GetAnnotations(), annotations))
-			}
-
-			setIssuerSpecificConfig(crt, ingLike)
 
 			updateCrts = append(updateCrts, updateCrt)
 		} else {
@@ -555,6 +556,36 @@ func splitHosts(hosts []string) (dnsNames, ipAddresses []string) {
 		}
 	}
 	return dnsNames, ipAddresses
+}
+
+// dedupeSANs returns sans without the values whose key repeats the key of an
+// earlier value, keeping first-seen order. A nil key compares values as they are.
+func dedupeSANs(sans []string, key func(string) string) []string {
+	if len(sans) == 0 {
+		return sans
+	}
+	seen := sets.New[string]()
+	unique := make([]string, 0, len(sans))
+	for _, san := range sans {
+		k := san
+		if key != nil {
+			k = key(san)
+		}
+		if !seen.Has(k) {
+			seen.Insert(k)
+			unique = append(unique, san)
+		}
+	}
+	return unique
+}
+
+// ipSANKey keys an IP address by its parsed value, so two spellings of one
+// address are one SAN.
+func ipSANKey(san string) string {
+	if ip := net.ParseIP(san); ip != nil {
+		return ip.String()
+	}
+	return san
 }
 
 func findCertificatesToBeRemoved(certs []*cmapi.Certificate, ingLike metav1.Object) []string {

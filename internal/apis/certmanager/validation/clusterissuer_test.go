@@ -17,12 +17,14 @@ limitations under the License.
 package validation
 
 import (
-	"reflect"
+	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	admissionv1 "k8s.io/api/admission/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 
+	cmacme "github.com/cert-manager/cert-manager/internal/apis/acme"
 	cmapi "github.com/cert-manager/cert-manager/internal/apis/certmanager"
 )
 
@@ -37,64 +39,83 @@ func TestValidateClusterIssuer(t *testing.T) {
 	for n, s := range scenarios {
 		t.Run(n, func(t *testing.T) {
 			gotE, gotW := ValidateClusterIssuer(s.a, s.cfg)
-			if len(gotE) != len(s.expectedE) {
-				t.Fatalf("Expected errors %v but got %v", s.expectedE, gotE)
-			}
-			if len(gotW) != len(s.expectedW) {
-				t.Fatalf("Expected warnings %v but got %v", s.expectedE, gotE)
-			}
-			for i, e := range gotE {
-				expectedErr := s.expectedE[i]
-				if !reflect.DeepEqual(e, expectedErr) {
-					t.Errorf("Expected warnings %v but got %v", expectedErr, e)
-				}
-			}
-			for i, w := range gotW {
-				expectedWarning := s.expectedW[i]
-				if w != expectedWarning {
-					t.Errorf("Expected warning %q but got %q", expectedWarning, w)
-				}
-			}
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.expectedE, gotE)
+			assert.Equal(t, s.expectedW, gotW)
 		})
 	}
 }
 
 func TestUpdateValidateClusterIssuer(t *testing.T) {
 	baseIssuerConfig := cmapi.IssuerSpec{
-		IssuerConfig: cmapi.IssuerConfig{
-			SelfSigned: &cmapi.SelfSignedIssuer{},
-		}}
+		SelfSigned: &cmapi.SelfSignedIssuer{},
+	}
 	baseIssuer := cmapi.ClusterIssuer{
 		Spec: baseIssuerConfig,
 	}
+
+	rfc2136ClusterIssuer := func(generation int64, algorithm string) *cmapi.ClusterIssuer {
+		return &cmapi.ClusterIssuer{
+			Generation: generation,
+			Spec: cmapi.IssuerSpec{
+				IssuerConfig: cmapi.IssuerConfig{
+					ACME: &cmacme.ACMEIssuer{
+						Email:      "valid-email",
+						Server:     "valid-server",
+						PrivateKey: validSecretKeyRef,
+						Solvers: []cmacme.ACMEChallengeSolver{
+							{
+								DNS01: &cmacme.ACMEChallengeSolverDNS01{
+									RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+										Nameserver:    "127.0.0.1",
+										TSIGAlgorithm: algorithm,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
 	scenarios := map[string]struct {
+		old       *cmapi.ClusterIssuer
 		iss       *cmapi.ClusterIssuer
 		a         *admissionv1.AdmissionRequest
 		expectedE []*field.Error
 		expectedW []string
-	}{}
+	}{
+		// The API server increments metadata.generation when the spec
+		// changes, and only then.
+		"weak solver with unchanged spec does not warn": {
+			old: rfc2136ClusterIssuer(1, "HMACMD5"),
+			iss: rfc2136ClusterIssuer(1, "HMACMD5"),
+		},
+		"weak solver added by a spec change warns": {
+			old: rfc2136ClusterIssuer(1, "HMACSHA256"),
+			iss: rfc2136ClusterIssuer(2, "HMACMD5"),
+			expectedW: []string{
+				fmt.Sprintf(weakRFC2136TSIGAlgorithm, "spec.acme.solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACMD5"),
+			},
+		},
+		"existing weak solver warns when another part of the spec changes": {
+			old: rfc2136ClusterIssuer(1, "HMACMD5"),
+			iss: rfc2136ClusterIssuer(2, "HMACMD5"),
+			expectedW: []string{
+				fmt.Sprintf(weakRFC2136TSIGAlgorithm, "spec.acme.solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACMD5"),
+			},
+		},
+	}
 
 	for n, s := range scenarios {
 		t.Run(n, func(t *testing.T) {
-			gotE, gotW := ValidateUpdateClusterIssuer(s.a, &baseIssuer, s.iss)
-			if len(gotE) != len(s.expectedE) {
-				t.Fatalf("Expected errors %v but got %v", s.expectedE, gotE)
+			old := &baseIssuer
+			if s.old != nil {
+				old = s.old
 			}
-			if len(gotW) != len(s.expectedW) {
-				t.Fatalf("Expected warnings %v but got %v", s.expectedE, gotE)
-			}
-			for i, e := range gotE {
-				expectedErr := s.expectedE[i]
-				if !reflect.DeepEqual(e, expectedErr) {
-					t.Errorf("Expected warnings %v but got %v", expectedErr, e)
-				}
-			}
-			for i, w := range gotW {
-				expectedWarning := s.expectedW[i]
-				if w != expectedWarning {
-					t.Errorf("Expected warning %q but got %q", expectedWarning, w)
-				}
-			}
+			gotE, gotW := ValidateUpdateClusterIssuer(s.a, old, s.iss)
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.expectedE, gotE)
+			assert.Equal(t, s.expectedW, gotW)
 		})
 	}
 }

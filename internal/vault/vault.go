@@ -81,6 +81,19 @@ func (w *vaultClientWrapper) Write(path string, data map[string]any) (*vault.Sec
 	return w.Client.Logical().Write(path, data)
 }
 
+// awsLoginPath returns the login path of the AWS auth method mounted at
+// mountPath, in the form that Write expects. Write prepends "/v1/" itself, so
+// the "/v1" prefix of a mount path such as the default "/v1/auth/aws" must be
+// dropped, otherwise the login request goes to "/v1/v1/auth/aws/login".
+//
+// A mount path without the "/v1" prefix, such as "auth/aws", is accepted too. As
+// a result a mount whose own name starts with "v1/" has to be written with the
+// prefix, for example "/v1/v1/aws", because "v1/aws" is read as "/v1/aws".
+func awsLoginPath(mountPath string) string {
+	loginPath := path.Join(mountPath, "login")
+	return strings.TrimPrefix(strings.TrimPrefix(loginPath, "/"), "v1/")
+}
+
 // For mocking purposes.
 type CreateToken func(ctx context.Context, saName string, req *authv1.TokenRequest, opts metav1.CreateOptions) (*authv1.TokenRequest, error)
 
@@ -116,6 +129,15 @@ type Vault struct {
 // Returned errors may be network failures and should be considered for
 // retrying.
 func New(ctx context.Context, namespace string, createTokenFn func(ns string) CreateToken, secretsLister internalinformers.SecretLister, issuer v1.GenericIssuer, canUseAmbientCredentials bool) (Interface, error) {
+	v, err := newVault(ctx, namespace, createTokenFn, secretsLister, issuer, canUseAmbientCredentials)
+	if err != nil {
+		return nil, sanitizeError(err)
+	}
+
+	return v, nil
+}
+
+func newVault(ctx context.Context, namespace string, createTokenFn func(ns string) CreateToken, secretsLister internalinformers.SecretLister, issuer v1.GenericIssuer, canUseAmbientCredentials bool) (*Vault, error) {
 	v := &Vault{
 		createToken:              createTokenFn(namespace),
 		secretsLister:            secretsLister,
@@ -160,6 +182,12 @@ func New(ctx context.Context, namespace string, createTokenFn func(ns string) Cr
 
 // Sign will connect to a Vault instance to sign a certificate signing request.
 func (v *Vault) Sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []byte, err error) {
+	cert, ca, err = v.sign(csrPEM, duration)
+
+	return cert, ca, sanitizeError(err)
+}
+
+func (v *Vault) sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []byte, err error) {
 	csr, err := pki.DecodeX509CertificateRequestBytes(csrPEM)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to decode CSR for signing: %s", err)
@@ -190,7 +218,9 @@ func (v *Vault) Sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []b
 		defer resp.Body.Close()
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to sign certificate by vault: %s", err)
+		// Wrap rather than stringify so that the response error survives for
+		// sanitizeError to recognise on the way out.
+		return nil, nil, fmt.Errorf("failed to sign certificate by vault: %w", err)
 	}
 
 	vaultResult := certutil.Secret{}
@@ -199,7 +229,28 @@ func (v *Vault) Sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []b
 		return nil, nil, fmt.Errorf("failed to decode response returned by vault: %s", err)
 	}
 
-	return extractCertificatesFromVaultCertificateSecret(&vaultResult)
+	certPEM, caPEM, leafCert, err := extractCertificatesFromVaultCertificateSecret(&vaultResult)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// When the path points at the "issue" endpoint, Vault returns its own key
+	// pair. The issuing controller rejects that too, but this names the cause.
+	// See https://github.com/cert-manager/cert-manager/issues/8234
+	matches, err := pki.PublicKeyMatchesCSR(leafCert.PublicKey, csr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to compare public keys: %s", err)
+	}
+
+	if !matches {
+		return nil, nil, fmt.Errorf(
+			"the public key in the certificate returned by Vault does not match the public key in the CSR; " +
+				"this usually means the Vault path is configured to use the 'issue' endpoint " +
+				"instead of the 'sign' endpoint (e.g., use 'pki/sign/role-name' instead of " +
+				"'pki/issue/role-name')")
+	}
+
+	return certPEM, caPEM, nil
 }
 
 func (v *Vault) setToken(ctx context.Context, client Client) error {
@@ -457,7 +508,7 @@ func (v *Vault) requestTokenWithAppRoleRef(client Client, appRole *v1.VaultAppRo
 		defer resp.Body.Close()
 	}
 	if err != nil {
-		return "", fmt.Errorf("error logging in to Vault server: %s", err.Error())
+		return "", fmt.Errorf("error logging in to Vault server: %w", err)
 	}
 
 	vaultResult := vault.Secret{}
@@ -536,7 +587,7 @@ func (v *Vault) requestTokenWithClientCertificate(client Client, clientCertifica
 		defer resp.Body.Close()
 	}
 	if err != nil {
-		return "", fmt.Errorf("error calling Vault server: %s", err.Error())
+		return "", fmt.Errorf("error calling Vault server: %w", err)
 	}
 
 	vaultResult := vault.Secret{}
@@ -639,7 +690,7 @@ func (v *Vault) requestTokenWithKubernetesAuth(ctx context.Context, client Clien
 		defer resp.Body.Close()
 	}
 	if err != nil {
-		return "", fmt.Errorf("error calling Vault server: %s", err.Error())
+		return "", fmt.Errorf("error calling Vault server: %w", err)
 	}
 
 	vaultResult := vault.Secret{}
@@ -737,10 +788,9 @@ func (v *Vault) requestTokenWithAWSAuth(ctx context.Context, client Client, awsA
 	loginData["role"] = awsAuth.Role
 
 	// Send the signed request to Vault's AWS auth endpoint using logical write
-	loginPath := path.Join(mountPath, "login")
-	secret, err := client.Write(loginPath, loginData)
+	secret, err := client.Write(awsLoginPath(mountPath), loginData)
 	if err != nil {
-		return "", fmt.Errorf("error calling Vault server: %s", err.Error())
+		return "", fmt.Errorf("error calling Vault server: %w", err)
 	}
 
 	// Guard against empty secret
@@ -864,15 +914,18 @@ func generateAWSLoginData(ctx context.Context, creds aws.Credentials, headerValu
 	return loginData, nil
 }
 
-func extractCertificatesFromVaultCertificateSecret(secret *certutil.Secret) ([]byte, []byte, error) {
+// extractCertificatesFromVaultCertificateSecret returns the certificate chain
+// and the CA of the Vault response, with the leaf that it already parsed.
+// Callers therefore do not parse the same bytes twice.
+func extractCertificatesFromVaultCertificateSecret(secret *certutil.Secret) ([]byte, []byte, *x509.Certificate, error) {
 	parsedBundle, err := certutil.ParsePKIMap(secret.Data)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to decode response returned by vault: %s", err)
+		return nil, nil, nil, fmt.Errorf("failed to decode response returned by vault: %s", err)
 	}
 
 	vbundle, err := parsedBundle.ToCertBundle()
 	if err != nil {
-		return nil, nil, fmt.Errorf("unable to convert certificate bundle to PEM bundle: %s", err.Error())
+		return nil, nil, nil, fmt.Errorf("unable to convert certificate bundle to PEM bundle: %s", err.Error())
 	}
 
 	bundle, err := pki.ParseSingleCertificateChainPEM([]byte(
@@ -882,13 +935,23 @@ func extractCertificatesFromVaultCertificateSecret(secret *certutil.Secret) ([]b
 			vbundle.Certificate,
 		), "\n")))
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to parse certificate chain from vault: %w", err)
+		return nil, nil, nil, fmt.Errorf("failed to parse certificate chain from vault: %w", err)
 	}
 
-	return bundle.ChainPEM, bundle.CAPEM, nil
+	// A response with a CA and no certificate parses without an error and
+	// leaves Certificate nil. Reject it here, so no caller dereferences nil.
+	if parsedBundle.Certificate == nil {
+		return nil, nil, nil, fmt.Errorf("no certificate in the response returned by vault")
+	}
+
+	return bundle.ChainPEM, bundle.CAPEM, parsedBundle.Certificate, nil
 }
 
 func (v *Vault) IsVaultInitializedAndUnsealed() error {
+	return sanitizeError(v.isVaultInitializedAndUnsealed())
+}
+
+func (v *Vault) isVaultInitializedAndUnsealed() error {
 	healthURL := path.Join("/v1", "sys", "health")
 	healthRequest := v.clientSys.NewRequest("GET", healthURL)
 	healthResp, err := v.clientSys.RawRequest(healthRequest)

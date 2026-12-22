@@ -410,7 +410,7 @@ func TestValidateCertificate(t *testing.T) {
 			},
 			a: someAdmissionRequest,
 			errs: []*field.Error{
-				field.Invalid(fldPath.Child("privateKey", "algorithm"), internalcmapi.PrivateKeyAlgorithm("blah"), "must be either empty or one of rsa, ecdsa or ed25519"),
+				field.Invalid(fldPath.Child("privateKey", "algorithm"), internalcmapi.PrivateKeyAlgorithm("blah"), "must be either empty or one of rsa, ecdsa, ed25519 or mldsa"),
 			},
 		},
 		"valid certificate with ipAddresses": {
@@ -436,6 +436,32 @@ func TestValidateCertificate(t *testing.T) {
 			a: someAdmissionRequest,
 			errs: []*field.Error{
 				field.Invalid(fldPath.Child("ipAddresses").Index(0), "blah", "invalid IP address"),
+			},
+		},
+		"certificate with duplicate dnsNames": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					DNSNames:   []string{"example.com", "www.example.com", "example.com"},
+					SecretName: "abc",
+					IssuerRef:  validIssuerRef,
+				},
+			},
+			a: someAdmissionRequest,
+			errs: []*field.Error{
+				field.Duplicate(fldPath.Child("dnsNames").Index(2), "example.com"),
+			},
+		},
+		"certificate with duplicate ipAddresses": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					IPAddresses: []string{"127.0.0.1", "10.0.0.1", "127.0.0.1"},
+					SecretName:  "abc",
+					IssuerRef:   validIssuerRef,
+				},
+			},
+			a: someAdmissionRequest,
+			errs: []*field.Error{
+				field.Invalid(fldPath.Child("ipAddresses").Index(2), "127.0.0.1", "duplicates ipAddresses[0]"),
 			},
 		},
 		"valid certificate with commonName exactly 64 bytes": {
@@ -748,6 +774,10 @@ func TestValidateCertificate(t *testing.T) {
 					NameConstraints: &internalcmapi.NameConstraints{
 						Permitted: &internalcmapi.NameConstraintItem{
 							DNSDomains: []string{"example.com"},
+							// The invalid CIDR must not be reported: the feature
+							// gate check short-circuits all other nameConstraints
+							// validation.
+							IPRanges: []string{"10.0.0.0"},
 						},
 					},
 					IssuerRef: validIssuerRef,
@@ -758,6 +788,54 @@ func TestValidateCertificate(t *testing.T) {
 				field.Forbidden(
 					fldPath.Child("nameConstraints"), "feature gate NameConstraints must be enabled"),
 			},
+		},
+		"valid with name constraints ipRanges": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					CommonName: "testcn",
+					SecretName: "abc",
+					IsCA:       true,
+					NameConstraints: &internalcmapi.NameConstraints{
+						Permitted: &internalcmapi.NameConstraintItem{
+							IPRanges: []string{"10.0.0.0/8", "192.168.0.0/16", "2001:db8::/32"},
+						},
+						Excluded: &internalcmapi.NameConstraintItem{
+							IPRanges: []string{"172.16.0.0/12", "fd00::/8"},
+						},
+					},
+					IssuerRef: validIssuerRef,
+				},
+			},
+			a:                             someAdmissionRequest,
+			nameConstraintsFeatureEnabled: true,
+		},
+		"invalid with name constraints ipRanges": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					CommonName: "testcn",
+					SecretName: "abc",
+					IsCA:       true,
+					NameConstraints: &internalcmapi.NameConstraints{
+						Permitted: &internalcmapi.NameConstraintItem{
+							IPRanges: []string{"10.0.0.0", "10.0.0.0/8", "not-a-cidr"},
+						},
+						Excluded: &internalcmapi.NameConstraintItem{
+							IPRanges: []string{"2001:db8::/32", "192.168.0.1"},
+						},
+					},
+					IssuerRef: validIssuerRef,
+				},
+			},
+			a: someAdmissionRequest,
+			errs: []*field.Error{
+				field.Invalid(
+					fldPath.Child("nameConstraints", "permitted", "ipRanges").Index(0), "10.0.0.0", "invalid CIDR address"),
+				field.Invalid(
+					fldPath.Child("nameConstraints", "permitted", "ipRanges").Index(2), "not-a-cidr", "invalid CIDR address"),
+				field.Invalid(
+					fldPath.Child("nameConstraints", "excluded", "ipRanges").Index(1), "192.168.0.1", "invalid CIDR address"),
+			},
+			nameConstraintsFeatureEnabled: true,
 		},
 		"signature algorithm SHA+RSA allowed for empty key (RSA)": {
 			cfg: &internalcmapi.Certificate{
@@ -934,6 +1012,30 @@ func TestValidateCertificate(t *testing.T) {
 				},
 			},
 		},
+		"invalid renewal window with zero windowDuration": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					CommonName: "testcn",
+					SecretName: "abc",
+					IssuerRef:  validIssuerRef,
+					PrivateKey: &internalcmapi.CertificatePrivateKey{
+						RotationPolicy: internalcmapi.RotationPolicyNever,
+					},
+					Renewal: &internalcmapi.CertificateRenewal{
+						Policy: internalcmapi.RenewBefore,
+						Windows: []internalcmapi.CertificateRenewalWindows{
+							{
+								WindowDuration: &metav1.Duration{Duration: 0},
+								Cron:           "0 12 * * *",
+							},
+						},
+					},
+				},
+			},
+			errs: []*field.Error{
+				field.Invalid(fldPath.Child("renewal", "windows").Index(0).Child("windowDuration"), "0s", "windowDuration must be greater than 0"),
+			},
+		},
 		"invalid renewal cron with timezone prefix and no schedule": {
 			cfg: &internalcmapi.Certificate{
 				Spec: internalcmapi.CertificateSpec{
@@ -967,6 +1069,362 @@ func TestValidateCertificate(t *testing.T) {
 			assert.Empty(t, warnings)
 		})
 	}
+}
+
+func TestValidateUpdateCertificatePreservesLegacyRenewBeforePercentageOnUnchangedUpdate(t *testing.T) {
+	oldCert := &internalcmapi.Certificate{
+		Spec: internalcmapi.CertificateSpec{
+			Duration:              &metav1.Duration{Duration: time.Hour},
+			RenewBeforePercentage: new(int32(5)),
+			CommonName:            "testcn",
+			SecretName:            "abc",
+			IssuerRef:             validIssuerRef,
+		},
+	}
+	newCert := &internalcmapi.Certificate{Spec: oldCert.Spec}
+
+	errs, warnings := ValidateUpdateCertificate(&admissionv1.AdmissionRequest{
+		Operation:   admissionv1.Update,
+		SubResource: "status",
+	}, oldCert, newCert)
+
+	assert.Empty(t, errs)
+	assert.Empty(t, warnings)
+}
+
+func TestValidateUpdateCertificateDuplicateSANs(t *testing.T) {
+	fldPath := field.NewPath("spec")
+	cert := func(dnsNames, ipAddresses []string) *internalcmapi.Certificate {
+		return &internalcmapi.Certificate{
+			Spec: internalcmapi.CertificateSpec{
+				DNSNames:    dnsNames,
+				IPAddresses: ipAddresses,
+				SecretName:  "abc",
+				IssuerRef:   validIssuerRef,
+			},
+		}
+	}
+
+	tests := map[string]struct {
+		oldCert     *internalcmapi.Certificate
+		newCert     *internalcmapi.Certificate
+		subResource string
+		errs        []*field.Error
+	}{
+		"unchanged duplicate dnsNames on status update are allowed": {
+			oldCert:     cert([]string{"a.example.com", "a.example.com"}, nil),
+			newCert:     cert([]string{"a.example.com", "a.example.com"}, nil),
+			subResource: "status",
+		},
+		"unchanged duplicate ipAddresses on update are allowed": {
+			oldCert: cert(nil, []string{"127.0.0.1", "127.0.0.1"}),
+			newCert: cert(nil, []string{"127.0.0.1", "127.0.0.1"}),
+		},
+		"unchanged equivalent IPv6 spellings on update are allowed": {
+			oldCert: cert(nil, []string{"2001:db8::1", "2001:db8:0:0:0:0:0:1"}),
+			newCert: cert(nil, []string{"2001:db8::1", "2001:db8:0:0:0:0:0:1"}),
+		},
+		"introducing duplicate dnsNames on update is rejected": {
+			oldCert: cert([]string{"a.example.com"}, nil),
+			newCert: cert([]string{"a.example.com", "a.example.com"}, nil),
+			errs: []*field.Error{
+				field.Duplicate(fldPath.Child("dnsNames").Index(1), "a.example.com"),
+			},
+		},
+		"introducing duplicate ipAddresses on update is rejected": {
+			oldCert: cert(nil, []string{"127.0.0.1"}),
+			newCert: cert(nil, []string{"127.0.0.1", "127.0.0.1"}),
+			errs: []*field.Error{
+				field.Invalid(fldPath.Child("ipAddresses").Index(1), "127.0.0.1", "duplicates ipAddresses[0]"),
+			},
+		},
+		"changing ipAddresses to equivalent IPv6 spellings on update is rejected": {
+			oldCert: cert(nil, []string{"2001:db8::1"}),
+			newCert: cert(nil, []string{"2001:db8::1", "2001:db8:0:0:0:0:0:1"}),
+			errs: []*field.Error{
+				field.Invalid(fldPath.Child("ipAddresses").Index(1), "2001:db8:0:0:0:0:0:1", "duplicates ipAddresses[0]"),
+			},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			errs, warnings := ValidateUpdateCertificate(&admissionv1.AdmissionRequest{
+				Operation:   admissionv1.Update,
+				SubResource: test.subResource,
+			}, test.oldCert, test.newCert)
+			assert.ElementsMatch(t, test.errs, errs)
+			assert.Empty(t, warnings)
+		})
+	}
+}
+
+func TestValidateUpdateCertificateRejectsChangedRenewBeforePercentageBelowMinimum(t *testing.T) {
+	fldPath := field.NewPath("spec")
+	oldCert := &internalcmapi.Certificate{
+		Spec: internalcmapi.CertificateSpec{
+			Duration:              &metav1.Duration{Duration: time.Hour},
+			RenewBeforePercentage: new(int32(5)),
+			CommonName:            "testcn",
+			SecretName:            "abc",
+			IssuerRef:             validIssuerRef,
+		},
+	}
+	newCert := &internalcmapi.Certificate{
+		Spec: internalcmapi.CertificateSpec{
+			Duration:              &metav1.Duration{Duration: time.Hour},
+			RenewBeforePercentage: new(int32(6)),
+			CommonName:            "testcn",
+			SecretName:            "abc",
+			IssuerRef:             validIssuerRef,
+		},
+	}
+
+	errs, warnings := ValidateUpdateCertificate(someAdmissionRequest, oldCert, newCert)
+
+	assert.ElementsMatch(t, []*field.Error{
+		field.Invalid(fldPath.Child("renewBeforePercentage"), int32(6), fmt.Sprintf("certificate renewBeforePercentage must result in a renewBefore of at least %s; 6%% of %s is %s", cmapi.MinimumRenewBefore, time.Hour, time.Minute*3+time.Second*36)),
+	}, errs)
+	assert.Empty(t, warnings)
+}
+
+func TestValidateCertificateMLDSA(t *testing.T) {
+	fldPath := field.NewPath("spec")
+	mldsaCert := func(size int, sigAlg internalcmapi.SignatureAlgorithm, usages ...internalcmapi.KeyUsage) *internalcmapi.Certificate {
+		return &internalcmapi.Certificate{
+			Spec: internalcmapi.CertificateSpec{
+				CommonName:         "testcn",
+				SecretName:         "abc",
+				IssuerRef:          validIssuerRef,
+				SignatureAlgorithm: sigAlg,
+				Usages:             usages,
+				PrivateKey: &internalcmapi.CertificatePrivateKey{
+					Algorithm: internalcmapi.MLDSAKeyAlgorithm,
+					Size:      size,
+				},
+			},
+		}
+	}
+	gateErr := field.Forbidden(fldPath.Child("privateKey", "algorithm"), "MLDSA requires the MLDSAPrivateKeys feature gate to be enabled")
+
+	scenarios := map[string]struct {
+		cfg            *internalcmapi.Certificate
+		featureEnabled bool
+		errs           []*field.Error
+	}{
+		"valid ML-DSA certificate with defaulted size and usages": {
+			cfg:            mldsaCert(0, ""),
+			featureEnabled: true,
+		},
+		"valid ML-DSA-44 certificate": {
+			cfg:            mldsaCert(44, ""),
+			featureEnabled: true,
+		},
+		"valid ML-DSA-65 certificate": {
+			cfg:            mldsaCert(65, ""),
+			featureEnabled: true,
+		},
+		"valid ML-DSA-87 certificate with allowed usages": {
+			cfg:            mldsaCert(87, "", internalcmapi.UsageDigitalSignature, internalcmapi.UsageCertSign, internalcmapi.UsageServerAuth),
+			featureEnabled: true,
+		},
+		"ML-DSA certificate with feature gate disabled": {
+			cfg:  mldsaCert(0, ""),
+			errs: []*field.Error{gateErr},
+		},
+		"ML-DSA certificate with unsupported size": {
+			cfg:            mldsaCert(256, ""),
+			featureEnabled: true,
+			errs: []*field.Error{
+				field.NotSupported(fldPath.Child("privateKey", "size"), 256, []string{"44", "65", "87"}),
+			},
+		},
+		"ML-DSA certificate with negative size": {
+			cfg:            mldsaCert(-1, ""),
+			featureEnabled: true,
+			errs: []*field.Error{
+				field.NotSupported(fldPath.Child("privateKey", "size"), -1, []string{"44", "65", "87"}),
+			},
+		},
+		"ML-DSA certificate with signature algorithm": {
+			cfg:            mldsaCert(0, internalcmapi.PureEd25519),
+			featureEnabled: true,
+			errs: []*field.Error{
+				field.Invalid(fldPath.Child("signatureAlgorithm"), internalcmapi.PureEd25519, "must not be set for key algorithm MLDSA: the signature algorithm follows from the key's parameter set"),
+			},
+		},
+		"ML-DSA certificate with forbidden usages": {
+			cfg: mldsaCert(0, "",
+				internalcmapi.UsageDigitalSignature,
+				internalcmapi.UsageKeyEncipherment,
+				internalcmapi.UsageDataEncipherment,
+				internalcmapi.UsageKeyAgreement,
+				internalcmapi.UsageEncipherOnly,
+				internalcmapi.UsageDecipherOnly,
+			),
+			featureEnabled: true,
+			errs: []*field.Error{
+				field.Invalid(fldPath.Child("usages").Index(1), internalcmapi.UsageKeyEncipherment, "not allowed for ML-DSA keys (RFC 9881)"),
+				field.Invalid(fldPath.Child("usages").Index(2), internalcmapi.UsageDataEncipherment, "not allowed for ML-DSA keys (RFC 9881)"),
+				field.Invalid(fldPath.Child("usages").Index(3), internalcmapi.UsageKeyAgreement, "not allowed for ML-DSA keys (RFC 9881)"),
+				field.Invalid(fldPath.Child("usages").Index(4), internalcmapi.UsageEncipherOnly, "not allowed for ML-DSA keys (RFC 9881)"),
+				field.Invalid(fldPath.Child("usages").Index(5), internalcmapi.UsageDecipherOnly, "not allowed for ML-DSA keys (RFC 9881)"),
+			},
+		},
+		"ML-DSA certificate with forbidden usages and feature gate disabled": {
+			cfg: mldsaCert(0, "", internalcmapi.UsageKeyEncipherment),
+			errs: []*field.Error{
+				gateErr,
+				field.Invalid(fldPath.Child("usages").Index(0), internalcmapi.UsageKeyEncipherment, "not allowed for ML-DSA keys (RFC 9881)"),
+			},
+		},
+	}
+	for n, s := range scenarios {
+		t.Run(n, func(t *testing.T) {
+			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultMutableFeatureGate, feature.MLDSAPrivateKeys, s.featureEnabled)
+			errs, warnings := ValidateCertificate(someAdmissionRequest, s.cfg)
+			assert.ElementsMatch(t, errs, s.errs)
+			assert.Empty(t, warnings)
+		})
+	}
+}
+
+func TestValidateUpdateCertificateMLDSA(t *testing.T) {
+	fldPath := field.NewPath("spec")
+	certWithAlgorithm := func(algorithm internalcmapi.PrivateKeyAlgorithm) *internalcmapi.Certificate {
+		return &internalcmapi.Certificate{
+			Spec: internalcmapi.CertificateSpec{
+				CommonName: "testcn",
+				SecretName: "abc",
+				IssuerRef:  validIssuerRef,
+				PrivateKey: &internalcmapi.CertificatePrivateKey{
+					Algorithm: algorithm,
+				},
+			},
+		}
+	}
+	gateErr := field.Forbidden(fldPath.Child("privateKey", "algorithm"), "MLDSA requires the MLDSAPrivateKeys feature gate to be enabled")
+
+	scenarios := map[string]struct {
+		old, new       *internalcmapi.Certificate
+		a              *admissionv1.AdmissionRequest
+		featureEnabled bool
+		errs           []*field.Error
+	}{
+		"existing ML-DSA certificate can be updated with feature gate disabled": {
+			old: certWithAlgorithm(internalcmapi.MLDSAKeyAlgorithm),
+			new: func() *internalcmapi.Certificate {
+				crt := certWithAlgorithm(internalcmapi.MLDSAKeyAlgorithm)
+				crt.Spec.CommonName = "updated"
+				return crt
+			}(),
+			a: someAdmissionRequest,
+		},
+		"existing ML-DSA certificate status can be updated with feature gate disabled": {
+			old: certWithAlgorithm(internalcmapi.MLDSAKeyAlgorithm),
+			new: certWithAlgorithm(internalcmapi.MLDSAKeyAlgorithm),
+			a: &admissionv1.AdmissionRequest{
+				Operation:   admissionv1.Update,
+				SubResource: "status",
+			},
+		},
+		"certificate can't be changed to ML-DSA with feature gate disabled": {
+			old:  certWithAlgorithm(internalcmapi.ECDSAKeyAlgorithm),
+			new:  certWithAlgorithm(internalcmapi.MLDSAKeyAlgorithm),
+			a:    someAdmissionRequest,
+			errs: []*field.Error{gateErr},
+		},
+		"certificate can be changed to ML-DSA with feature gate enabled": {
+			old:            certWithAlgorithm(internalcmapi.ECDSAKeyAlgorithm),
+			new:            certWithAlgorithm(internalcmapi.MLDSAKeyAlgorithm),
+			a:              someAdmissionRequest,
+			featureEnabled: true,
+		},
+		"certificate can be changed from ML-DSA with feature gate disabled": {
+			old: certWithAlgorithm(internalcmapi.MLDSAKeyAlgorithm),
+			new: certWithAlgorithm(internalcmapi.ECDSAKeyAlgorithm),
+			a:   someAdmissionRequest,
+		},
+	}
+	for n, s := range scenarios {
+		t.Run(n, func(t *testing.T) {
+			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultMutableFeatureGate, feature.MLDSAPrivateKeys, s.featureEnabled)
+			errs, warnings := ValidateUpdateCertificate(s.a, s.old, s.new)
+			assert.ElementsMatch(t, errs, s.errs)
+			assert.Empty(t, warnings)
+		})
+	}
+}
+
+func TestValidateUpdateCertificateAllowsLegacyZeroWindowDurationOnUnchangedUpdate(t *testing.T) {
+	oldCert := &internalcmapi.Certificate{
+		Spec: internalcmapi.CertificateSpec{
+			CommonName: "testcn",
+			SecretName: "abc",
+			IssuerRef:  validIssuerRef,
+			Renewal: &internalcmapi.CertificateRenewal{
+				Policy: internalcmapi.RenewBefore,
+				Windows: []internalcmapi.CertificateRenewalWindows{
+					{
+						WindowDuration: &metav1.Duration{Duration: 0},
+						Cron:           "* * * * *",
+					},
+				},
+			},
+		},
+	}
+	newCert := &internalcmapi.Certificate{Spec: oldCert.Spec}
+
+	errs, warnings := ValidateUpdateCertificate(&admissionv1.AdmissionRequest{
+		Operation:   admissionv1.Update,
+		SubResource: "status",
+	}, oldCert, newCert)
+
+	assert.Empty(t, errs)
+	assert.Empty(t, warnings)
+}
+
+func TestValidateUpdateCertificateRejectsChangedRenewalWithZeroWindowDuration(t *testing.T) {
+	fldPath := field.NewPath("spec")
+	oldCert := &internalcmapi.Certificate{
+		Spec: internalcmapi.CertificateSpec{
+			CommonName: "testcn",
+			SecretName: "abc",
+			IssuerRef:  validIssuerRef,
+			Renewal: &internalcmapi.CertificateRenewal{
+				Policy: internalcmapi.RenewBefore,
+				Windows: []internalcmapi.CertificateRenewalWindows{
+					{
+						WindowDuration: &metav1.Duration{Duration: 0},
+						Cron:           "* * * * *",
+					},
+				},
+			},
+		},
+	}
+	newCert := &internalcmapi.Certificate{
+		Spec: internalcmapi.CertificateSpec{
+			CommonName: "testcn",
+			SecretName: "abc",
+			IssuerRef:  validIssuerRef,
+			Renewal: &internalcmapi.CertificateRenewal{
+				Policy: internalcmapi.RenewBefore,
+				Windows: []internalcmapi.CertificateRenewalWindows{
+					{
+						WindowDuration: &metav1.Duration{Duration: 0},
+						Cron:           "*/5 * * * *",
+					},
+				},
+			},
+		},
+	}
+
+	errs, warnings := ValidateUpdateCertificate(someAdmissionRequest, oldCert, newCert)
+
+	assert.ElementsMatch(t, []*field.Error{
+		field.Invalid(fldPath.Child("renewal", "windows").Index(0).Child("windowDuration"), "0s", "windowDuration must be greater than 0"),
+	}, errs)
+	assert.Empty(t, warnings)
 }
 
 func TestValidateDuration(t *testing.T) {
@@ -1096,7 +1554,7 @@ func TestValidateDuration(t *testing.T) {
 				},
 			},
 		},
-		"renewBeforePercentage is equal to duration": {
+		"renewBeforePercentage of zero is outside the allowed range": {
 			cfg: &internalcmapi.Certificate{
 				Spec: internalcmapi.CertificateSpec{
 					RenewBeforePercentage: new(int32(0)),
@@ -1105,9 +1563,9 @@ func TestValidateDuration(t *testing.T) {
 					IssuerRef:             validIssuerRef,
 				},
 			},
-			errs: []*field.Error{field.Invalid(fldPath.Child("renewBeforePercentage"), int32(0), "certificate renewBeforePercentage must result in a renewBefore less than duration")},
+			errs: []*field.Error{field.Invalid(fldPath.Child("renewBeforePercentage"), int32(0), "must be an integer in the range (0,100)")},
 		},
-		"renewBeforePercentage results in less than the minimum permitted value": {
+		"renewBeforePercentage of one hundred is outside the allowed range": {
 			cfg: &internalcmapi.Certificate{
 				Spec: internalcmapi.CertificateSpec{
 					RenewBeforePercentage: new(int32(100)),
@@ -1116,7 +1574,69 @@ func TestValidateDuration(t *testing.T) {
 					IssuerRef:             validIssuerRef,
 				},
 			},
-			errs: []*field.Error{field.Invalid(fldPath.Child("renewBeforePercentage"), int32(100), fmt.Sprintf("certificate renewBeforePercentage must result in a renewBefore greater than %s", cmapi.MinimumRenewBefore))},
+			errs: []*field.Error{field.Invalid(fldPath.Child("renewBeforePercentage"), int32(100), "must be an integer in the range (0,100)")},
+		},
+		"negative renewBeforePercentage is outside the allowed range": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					RenewBeforePercentage: new(int32(-5)),
+					CommonName:            "testcn",
+					SecretName:            "abc",
+					IssuerRef:             validIssuerRef,
+				},
+			},
+			errs: []*field.Error{field.Invalid(fldPath.Child("renewBeforePercentage"), int32(-5), "must be an integer in the range (0,100)")},
+		},
+		"renewBeforePercentage over one hundred is outside the allowed range": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					RenewBeforePercentage: new(int32(150)),
+					CommonName:            "testcn",
+					SecretName:            "abc",
+					IssuerRef:             validIssuerRef,
+				},
+			},
+			errs: []*field.Error{field.Invalid(fldPath.Child("renewBeforePercentage"), int32(150), "must be an integer in the range (0,100)")},
+		},
+		"renewBeforePercentage resulting in exactly the minimum renewBefore is accepted": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					Duration:              &metav1.Duration{Duration: time.Hour*8 + time.Minute*20},
+					RenewBeforePercentage: new(int32(1)),
+					CommonName:            "testcn",
+					SecretName:            "abc",
+					IssuerRef:             validIssuerRef,
+				},
+			},
+		},
+		// The effective renewBefore is duration * percentage / 100. A small
+		// percentage that results in a renewBefore below the 5 minute minimum
+		// must be rejected: 1h * 5% = 3m < 5m.
+		"small renewBeforePercentage resulting in a renewBefore below the minimum is rejected": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					Duration:              &metav1.Duration{Duration: time.Hour},
+					RenewBeforePercentage: new(int32(5)),
+					CommonName:            "testcn",
+					SecretName:            "abc",
+					IssuerRef:             validIssuerRef,
+				},
+			},
+			errs: []*field.Error{field.Invalid(fldPath.Child("renewBeforePercentage"), int32(5), fmt.Sprintf("certificate renewBeforePercentage must result in a renewBefore of at least %s; 5%% of %s is %s", cmapi.MinimumRenewBefore, time.Hour, time.Minute*3))},
+		},
+		// A large percentage yields a large, valid renewBefore and must be
+		// accepted: 1h * 95% = 57m, which is above the minimum and below the
+		// duration.
+		"large renewBeforePercentage resulting in a valid renewBefore is accepted": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					Duration:              &metav1.Duration{Duration: time.Hour},
+					RenewBeforePercentage: new(int32(95)),
+					CommonName:            "testcn",
+					SecretName:            "abc",
+					IssuerRef:             validIssuerRef,
+				},
+			},
 		},
 		"duration is less than the minimum permitted value": {
 			cfg: &internalcmapi.Certificate{
@@ -1130,10 +1650,7 @@ func TestValidateDuration(t *testing.T) {
 			},
 			errs: []*field.Error{field.Invalid(fldPath.Child("duration"), usefulDurations["half hour"].Duration, fmt.Sprintf("certificate duration must be greater than %s", cmapi.MinimumCertificateDuration))},
 		},
-		// Regression tests for int64 overflow: duration * (100 - pct) overflows int64 for large
-		// durations with a small renewBeforePercentage (large multiplier). The overflow produced a
-		// negative renewBefore, which falsely triggered the MinimumRenewBefore validation error.
-		"renewBeforePercentage=1 with 10-year duration does not overflow int64": {
+		"renewBeforePercentage=1 with 10-year duration is accepted": {
 			cfg: &internalcmapi.Certificate{
 				Spec: internalcmapi.CertificateSpec{
 					Duration:              usefulDurations["ten years"],
@@ -1144,11 +1661,24 @@ func TestValidateDuration(t *testing.T) {
 				},
 			},
 		},
-		"renewBeforePercentage=1 with 3-year duration does not overflow int64": {
+		// Regression tests for int64 overflow: duration * pct can overflow int64
+		// for long durations with a large renewBeforePercentage.
+		"renewBeforePercentage=99 with 10-year duration does not overflow int64": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					Duration:              usefulDurations["ten years"],
+					RenewBeforePercentage: new(int32(99)),
+					CommonName:            "testcn",
+					SecretName:            "abc",
+					IssuerRef:             validIssuerRef,
+				},
+			},
+		},
+		"renewBeforePercentage=99 with 3-year duration does not overflow int64": {
 			cfg: &internalcmapi.Certificate{
 				Spec: internalcmapi.CertificateSpec{
 					Duration:              &metav1.Duration{Duration: time.Hour * 24 * 365 * 3},
-					RenewBeforePercentage: new(int32(1)),
+					RenewBeforePercentage: new(int32(99)),
 					CommonName:            "testcn",
 					SecretName:            "abc",
 					IssuerRef:             validIssuerRef,
@@ -1160,6 +1690,137 @@ func TestValidateDuration(t *testing.T) {
 		t.Run(n, func(t *testing.T) {
 			errs := ValidateDuration(&s.cfg.Spec, fldPath)
 			assert.ElementsMatch(t, errs, s.errs)
+		})
+	}
+}
+
+func Test_validateDNSNames(t *testing.T) {
+	fldPath := field.NewPath("spec")
+	tests := map[string]struct {
+		crt    *internalcmapi.CertificateSpec
+		oldCrt *internalcmapi.CertificateSpec
+		expErr field.ErrorList
+	}{
+		"if unique dnsNames defined, expect no error": {
+			crt: &internalcmapi.CertificateSpec{
+				DNSNames: []string{"example.com", "www.example.com"},
+			},
+		},
+		"if duplicate dnsNames defined, expect error": {
+			crt: &internalcmapi.CertificateSpec{
+				DNSNames: []string{"example.com", "www.example.com", "example.com"},
+			},
+			expErr: field.ErrorList{
+				field.Duplicate(fldPath.Child("dnsNames").Index(2), "example.com"),
+			},
+		},
+		"if multiple duplicate dnsNames defined, expect error for each later occurrence": {
+			crt: &internalcmapi.CertificateSpec{
+				DNSNames: []string{"example.com", "example.com", "other.example.com", "example.com"},
+			},
+			expErr: field.ErrorList{
+				field.Duplicate(fldPath.Child("dnsNames").Index(1), "example.com"),
+				field.Duplicate(fldPath.Child("dnsNames").Index(3), "example.com"),
+			},
+		},
+		"if dnsNames unchanged on update including duplicates, expect no error": {
+			crt: &internalcmapi.CertificateSpec{
+				DNSNames: []string{"example.com", "example.com"},
+			},
+			oldCrt: &internalcmapi.CertificateSpec{
+				DNSNames: []string{"example.com", "example.com"},
+			},
+		},
+		"if dnsNames change to introduce duplicates on update, expect error": {
+			crt: &internalcmapi.CertificateSpec{
+				DNSNames: []string{"example.com", "example.com"},
+			},
+			oldCrt: &internalcmapi.CertificateSpec{
+				DNSNames: []string{"example.com"},
+			},
+			expErr: field.ErrorList{
+				field.Duplicate(fldPath.Child("dnsNames").Index(1), "example.com"),
+			},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			gotErr := validateDNSNames(test.crt, test.oldCrt, fldPath)
+			assert.ElementsMatch(t, test.expErr, gotErr)
+		})
+	}
+}
+
+func Test_validateIPAddresses(t *testing.T) {
+	fldPath := field.NewPath("spec")
+	tests := map[string]struct {
+		crt    *internalcmapi.CertificateSpec
+		oldCrt *internalcmapi.CertificateSpec
+		expErr field.ErrorList
+	}{
+		"if unique ipAddresses defined, expect no error": {
+			crt: &internalcmapi.CertificateSpec{
+				IPAddresses: []string{"127.0.0.1", "10.0.0.1", "2001:db8::1"},
+			},
+		},
+		"if invalid ipAddress defined, expect error": {
+			crt: &internalcmapi.CertificateSpec{
+				IPAddresses: []string{"blah"},
+			},
+			expErr: field.ErrorList{
+				field.Invalid(fldPath.Child("ipAddresses").Index(0), "blah", "invalid IP address"),
+			},
+		},
+		"if duplicate ipAddresses defined, expect error": {
+			crt: &internalcmapi.CertificateSpec{
+				IPAddresses: []string{"127.0.0.1", "10.0.0.1", "127.0.0.1"},
+			},
+			expErr: field.ErrorList{
+				field.Invalid(fldPath.Child("ipAddresses").Index(2), "127.0.0.1", "duplicates ipAddresses[0]"),
+			},
+		},
+		"if equivalent IPv6 spellings defined, expect error naming first index": {
+			crt: &internalcmapi.CertificateSpec{
+				IPAddresses: []string{"2001:db8::1", "2001:db8:0:0:0:0:0:1"},
+			},
+			expErr: field.ErrorList{
+				field.Invalid(fldPath.Child("ipAddresses").Index(1), "2001:db8:0:0:0:0:0:1", "duplicates ipAddresses[0]"),
+			},
+		},
+		"if equivalent IPv6 spellings including uppercase defined, expect error naming first index": {
+			crt: &internalcmapi.CertificateSpec{
+				IPAddresses: []string{"2001:DB8::1", "::1", "2001:db8:0:0:0:0:0:1"},
+			},
+			expErr: field.ErrorList{
+				field.Invalid(fldPath.Child("ipAddresses").Index(2), "2001:db8:0:0:0:0:0:1", "duplicates ipAddresses[0]"),
+			},
+		},
+		"if ipAddresses unchanged on update including duplicates, expect no error": {
+			crt: &internalcmapi.CertificateSpec{
+				IPAddresses: []string{"127.0.0.1", "127.0.0.1"},
+			},
+			oldCrt: &internalcmapi.CertificateSpec{
+				IPAddresses: []string{"127.0.0.1", "127.0.0.1"},
+			},
+		},
+		"if ipAddresses change to introduce duplicates on update, expect error": {
+			crt: &internalcmapi.CertificateSpec{
+				IPAddresses: []string{"127.0.0.1", "10.0.0.1", "127.0.0.1"},
+			},
+			oldCrt: &internalcmapi.CertificateSpec{
+				IPAddresses: []string{"127.0.0.1", "10.0.0.1"},
+			},
+			expErr: field.ErrorList{
+				field.Invalid(fldPath.Child("ipAddresses").Index(2), "127.0.0.1", "duplicates ipAddresses[0]"),
+			},
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			gotErr := validateIPAddresses(test.crt, test.oldCrt, fldPath)
+			assert.ElementsMatch(t, test.expErr, gotErr)
 		})
 	}
 }
@@ -1292,6 +1953,17 @@ func Test_validateLiteralSubject(t *testing.T) {
 			cfg: &internalcmapi.Certificate{
 				Spec: internalcmapi.CertificateSpec{
 					LiteralSubject: "CN=James \\\"Jim\\\" Smith\\, III,DC=dc,DC=net,UID=jamessmith,STREET=La Rambla,L=Barcelona,C=Spain,O=Acme,OU=IT,OU=Admins",
+					SecretName:     "abc",
+					IssuerRef:      validIssuerRef,
+				},
+			},
+			a: someAdmissionRequest,
+		},
+		"valid with a `literalSubject` using lowercase attribute type names": {
+			featureEnabled: true,
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					LiteralSubject: "cn=testcn,ou=IT,o=Acme,c=US",
 					SecretName:     "abc",
 					IssuerRef:      validIssuerRef,
 				},

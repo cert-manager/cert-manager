@@ -1,0 +1,6 @@
+dependencies:
+- name: vault-issuer
+  repository: oci://quay.io/jetstack/charts
+  version: v0.2.1
+digest: sha256:2f2fa456dffb22f740c5d58ceee2303f5f49ae0c292a88603580dca545b41364
+generated: "2026-12-03T09:37:21.746812-07:00"

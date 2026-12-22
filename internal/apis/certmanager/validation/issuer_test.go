@@ -17,7 +17,7 @@ limitations under the License.
 package validation
 
 import (
-	"reflect"
+	"fmt"
 	"testing"
 	"time"
 
@@ -27,7 +27,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	"k8s.io/utils/clock"
-	"k8s.io/utils/ptr"
 	gwapi "sigs.k8s.io/gateway-api/apis/v1"
 
 	cmacme "github.com/cert-manager/cert-manager/internal/apis/acme"
@@ -43,10 +42,8 @@ var (
 		Project:        "valid",
 	}
 	validSecretKeyRef = cmmeta.SecretKeySelector{
-		LocalObjectReference: cmmeta.LocalObjectReference{
-			Name: "valid",
-		},
-		Key: "validkey",
+		Name: "valid",
+		Key:  "validkey",
 	}
 	// TODO (JS): Missing test for validCloudflareProvider
 	//nolint: unused
@@ -85,10 +82,8 @@ func TestValidateVaultIssuerConfig(t *testing.T) {
 				Path:     "secret/path",
 				CABundle: caBundle,
 				CABundleSecretRef: &cmmeta.SecretKeySelector{
-					Key: "ca.crt",
-					LocalObjectReference: cmmeta.LocalObjectReference{
-						Name: "test-secret",
-					},
+					Key:  "ca.crt",
+					Name: "test-secret",
 				},
 				Auth: cmapi.VaultAuth{
 					TokenSecretRef: &validSecretKeyRef,
@@ -128,16 +123,12 @@ func TestValidateVaultIssuerConfig(t *testing.T) {
 				Server: "https://vault.example.com",
 				Path:   "secret/path",
 				CABundleSecretRef: &cmmeta.SecretKeySelector{
-					Key: "ca.crt",
-					LocalObjectReference: cmmeta.LocalObjectReference{
-						Name: "test-secret",
-					},
+					Key:  "ca.crt",
+					Name: "test-secret",
 				},
 				ClientCertSecretRef: &cmmeta.SecretKeySelector{
-					Key: "tls.crt",
-					LocalObjectReference: cmmeta.LocalObjectReference{
-						Name: "test-secret",
-					},
+					Key:  "tls.crt",
+					Name: "test-secret",
 				},
 				Auth: cmapi.VaultAuth{
 					TokenSecretRef: &validSecretKeyRef,
@@ -152,16 +143,12 @@ func TestValidateVaultIssuerConfig(t *testing.T) {
 				Server: "https://vault.example.com",
 				Path:   "secret/path",
 				CABundleSecretRef: &cmmeta.SecretKeySelector{
-					Key: "ca.crt",
-					LocalObjectReference: cmmeta.LocalObjectReference{
-						Name: "test-secret",
-					},
+					Key:  "ca.crt",
+					Name: "test-secret",
 				},
 				ClientKeySecretRef: &cmmeta.SecretKeySelector{
-					Key: "tls.key",
-					LocalObjectReference: cmmeta.LocalObjectReference{
-						Name: "test-secret",
-					},
+					Key:  "tls.key",
+					Name: "test-secret",
 				},
 				Auth: cmapi.VaultAuth{
 					TokenSecretRef: &validSecretKeyRef,
@@ -187,16 +174,7 @@ func TestValidateVaultIssuerConfig(t *testing.T) {
 	for n, s := range scenarios {
 		t.Run(n, func(t *testing.T) {
 			errs := ValidateVaultIssuerConfig(s.spec, fldPath)
-			if len(errs) != len(s.errs) {
-				t.Errorf("Expected %v but got %v", s.errs, errs)
-				return
-			}
-			for i, e := range errs {
-				expectedErr := s.errs[i]
-				if !reflect.DeepEqual(e, expectedErr) {
-					t.Errorf("Expected %v but got %v", expectedErr, e)
-				}
-			}
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.errs, errs)
 		})
 	}
 }
@@ -232,10 +210,8 @@ func TestValidateVaultIssuerAuth(t *testing.T) {
 		"valid auth.tokenSecretRef": {
 			auth: &cmapi.VaultAuth{
 				TokenSecretRef: &cmmeta.SecretKeySelector{
-					LocalObjectReference: cmmeta.LocalObjectReference{
-						Name: "secret",
-					},
-					Key: "key",
+					Name: "secret",
+					Key:  "key",
 				},
 			},
 		},
@@ -245,9 +221,7 @@ func TestValidateVaultIssuerAuth(t *testing.T) {
 		"invalid auth.tokenSecretRef: key can be omitted": {
 			auth: &cmapi.VaultAuth{
 				TokenSecretRef: &cmmeta.SecretKeySelector{
-					LocalObjectReference: cmmeta.LocalObjectReference{
-						Name: "secret",
-					},
+					Name: "secret",
 				},
 			},
 		},
@@ -477,16 +451,7 @@ func TestValidateVaultIssuerAuth(t *testing.T) {
 	for n, s := range scenarios {
 		t.Run(n, func(t *testing.T) {
 			errs := ValidateVaultIssuerAuth(s.auth, fldPath)
-			if len(errs) != len(s.errs) {
-				t.Errorf("Expected %v but got %v", s.errs, errs)
-				return
-			}
-			for i, e := range errs {
-				expectedErr := s.errs[i]
-				if !reflect.DeepEqual(e, expectedErr) {
-					t.Errorf("Expected %v but got %v", expectedErr, e)
-				}
-			}
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.errs, errs)
 		})
 	}
 }
@@ -674,8 +639,9 @@ func TestValidateACMEIssuerConfig(t *testing.T) {
 				Server:     "valid-server",
 				PrivateKey: validSecretKeyRef,
 				ExternalAccountBinding: &cmacme.ACMEExternalAccountBinding{
-					KeyID:        "test",
-					Key:          validSecretKeyRef,
+					KeyID: "test",
+					Key:   validSecretKeyRef,
+					//nolint:staticcheck // SA1019 setting the deprecated eab.KeyAlgorithm field is intentional: this test asserts the deprecation warning.
 					KeyAlgorithm: cmacme.HS384,
 				},
 				Solvers: []cmacme.ACMEChallengeSolver{
@@ -687,6 +653,104 @@ func TestValidateACMEIssuerConfig(t *testing.T) {
 				},
 			},
 			warnings: []string{deprecatedACMEEABKeyAlgorithmField},
+		},
+		"acme solver with weak rfc2136 HMACMD5 TSIG algorithm": {
+			spec: &cmacme.ACMEIssuer{
+				Email:      "valid-email",
+				Server:     "valid-server",
+				PrivateKey: validSecretKeyRef,
+				Solvers: []cmacme.ACMEChallengeSolver{
+					{
+						DNS01: &cmacme.ACMEChallengeSolverDNS01{
+							RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+								Nameserver:    "127.0.0.1",
+								TSIGAlgorithm: "HMACMD5",
+							},
+						},
+					},
+				},
+			},
+			warnings: []string{fmt.Sprintf(weakRFC2136TSIGAlgorithm, "solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACMD5")},
+		},
+		"acme solver with weak rfc2136 HMAC-SHA1 TSIG algorithm in lower case": {
+			spec: &cmacme.ACMEIssuer{
+				Email:      "valid-email",
+				Server:     "valid-server",
+				PrivateKey: validSecretKeyRef,
+				Solvers: []cmacme.ACMEChallengeSolver{
+					{
+						DNS01: &cmacme.ACMEChallengeSolverDNS01{
+							RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+								Nameserver:    "127.0.0.1",
+								TSIGAlgorithm: "hmacsha1",
+							},
+						},
+					},
+				},
+			},
+			warnings: []string{fmt.Sprintf(weakRFC2136TSIGAlgorithm, "solvers[0].dns01.rfc2136.tsigAlgorithm", "hmacsha1")},
+		},
+		"acme solvers with two weak rfc2136 TSIG algorithms": {
+			spec: &cmacme.ACMEIssuer{
+				Email:      "valid-email",
+				Server:     "valid-server",
+				PrivateKey: validSecretKeyRef,
+				Solvers: []cmacme.ACMEChallengeSolver{
+					{
+						DNS01: &cmacme.ACMEChallengeSolverDNS01{
+							RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+								Nameserver:    "127.0.0.1",
+								TSIGAlgorithm: "HMACSHA1",
+							},
+						},
+					},
+					{
+						DNS01: &cmacme.ACMEChallengeSolverDNS01{
+							RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+								Nameserver:    "127.0.0.1",
+								TSIGAlgorithm: "HMACMD5",
+							},
+						},
+					},
+				},
+			},
+			warnings: []string{
+				fmt.Sprintf(weakRFC2136TSIGAlgorithm, "solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACSHA1"),
+				fmt.Sprintf(weakRFC2136TSIGAlgorithm, "solvers[1].dns01.rfc2136.tsigAlgorithm", "HMACMD5"),
+			},
+		},
+		"acme solver with supported rfc2136 HMACSHA256 TSIG algorithm": {
+			spec: &cmacme.ACMEIssuer{
+				Email:      "valid-email",
+				Server:     "valid-server",
+				PrivateKey: validSecretKeyRef,
+				Solvers: []cmacme.ACMEChallengeSolver{
+					{
+						DNS01: &cmacme.ACMEChallengeSolverDNS01{
+							RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+								Nameserver:    "127.0.0.1",
+								TSIGAlgorithm: "HMACSHA256",
+							},
+						},
+					},
+				},
+			},
+		},
+		"acme solver with rfc2136 and no TSIG algorithm": {
+			spec: &cmacme.ACMEIssuer{
+				Email:      "valid-email",
+				Server:     "valid-server",
+				PrivateKey: validSecretKeyRef,
+				Solvers: []cmacme.ACMEChallengeSolver{
+					{
+						DNS01: &cmacme.ACMEChallengeSolverDNS01{
+							RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+								Nameserver: "127.0.0.1",
+							},
+						},
+					},
+				},
+			},
 		},
 		"acme solver with missing http01 config type": {
 			spec: &cmacme.ACMEIssuer{
@@ -805,13 +869,11 @@ func TestValidateACMEIssuerConfig(t *testing.T) {
 						HTTP01: &cmacme.ACMEChallengeSolverHTTP01{
 							Ingress: &cmacme.ACMEChallengeSolverHTTP01Ingress{
 								PodTemplate: &cmacme.ACMEChallengeSolverHTTP01IngressPodTemplate{
-									ACMEChallengeSolverHTTP01IngressPodObjectMeta: cmacme.ACMEChallengeSolverHTTP01IngressPodObjectMeta{
-										Labels: map[string]string{
-											"valid_to_contain": "labels",
-										},
-										Annotations: map[string]string{
-											"valid_to_contain": "annotations",
-										},
+									Labels: map[string]string{
+										"valid_to_contain": "labels",
+									},
+									Annotations: map[string]string{
+										"valid_to_contain": "annotations",
 									},
 								},
 							},
@@ -859,10 +921,8 @@ func TestValidateACMEIssuerConfig(t *testing.T) {
 						HTTP01: &cmacme.ACMEChallengeSolverHTTP01{
 							Ingress: &cmacme.ACMEChallengeSolverHTTP01Ingress{
 								PodTemplate: &cmacme.ACMEChallengeSolverHTTP01IngressPodTemplate{
-									ACMEChallengeSolverHTTP01IngressPodObjectMeta: cmacme.ACMEChallengeSolverHTTP01IngressPodObjectMeta{
-										Labels: map[string]string{
-											"valid_to_contain": "labels",
-										},
+									Labels: map[string]string{
+										"valid_to_contain": "labels",
 									},
 									Spec: cmacme.ACMEChallengeSolverHTTP01IngressPodSpec{
 										NodeSelector: map[string]string{
@@ -880,16 +940,7 @@ func TestValidateACMEIssuerConfig(t *testing.T) {
 	for n, s := range scenarios {
 		t.Run(n, func(t *testing.T) {
 			errs, warnings := ValidateACMEIssuerConfig(s.spec, fldPath)
-			if len(errs) != len(s.errs) {
-				t.Errorf("Expected %v but got %v", s.errs, errs)
-				return
-			}
-			for i, e := range errs {
-				expectedErr := s.errs[i]
-				if !reflect.DeepEqual(e, expectedErr) {
-					t.Errorf("Expected %v but got %v", expectedErr, e)
-				}
-			}
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.errs, errs)
 			assert.Equal(t, s.warnings, warnings)
 		})
 	}
@@ -907,7 +958,7 @@ func TestValidateACMEIssuerGatewayParentRefs(t *testing.T) {
 			name: "kind without name",
 			parentRefs: []gwapi.ParentReference{
 				{
-					Kind: ptr.To(gwapi.Kind("Gateway")),
+					Kind: new(gwapi.Kind("Gateway")),
 				},
 			},
 			wantErrContains: "name is required",
@@ -928,7 +979,7 @@ func TestValidateACMEIssuerGatewayParentRefs(t *testing.T) {
 			parentRefs: []gwapi.ParentReference{
 				{
 					Name: gwapi.ObjectName("test-gateway"),
-					Kind: ptr.To(gwapi.Kind("Gateway")),
+					Kind: new(gwapi.Kind("Gateway")),
 				},
 			},
 		},
@@ -937,11 +988,11 @@ func TestValidateACMEIssuerGatewayParentRefs(t *testing.T) {
 			parentRefs: []gwapi.ParentReference{
 				{
 					Name: gwapi.ObjectName("gateway-1"),
-					Kind: ptr.To(gwapi.Kind("Gateway")),
+					Kind: new(gwapi.Kind("Gateway")),
 				},
 				{
 					Name: gwapi.ObjectName("gateway-2"),
-					Kind: ptr.To(gwapi.Kind("Gateway")),
+					Kind: new(gwapi.Kind("Gateway")),
 				},
 			},
 		},
@@ -994,43 +1045,54 @@ func TestValidateIssuerSpec(t *testing.T) {
 	}{
 		"valid ca issuer": {
 			spec: &cmapi.IssuerSpec{
-				IssuerConfig: cmapi.IssuerConfig{
-					CA: &cmapi.CAIssuer{
-						SecretName: "valid",
-					},
+				CA: &cmapi.CAIssuer{
+					SecretName: "valid",
 				},
 			},
 			errs: []*field.Error{},
 		},
 		"ca issuer without secret name specified": {
 			spec: &cmapi.IssuerSpec{
-				IssuerConfig: cmapi.IssuerConfig{
-					CA: &cmapi.CAIssuer{},
-				},
+				CA: &cmapi.CAIssuer{},
 			},
 			errs: []*field.Error{field.Required(fldPath.Child("ca", "secretName"), "")},
 		},
 		"valid self-signed issuer": {
 			spec: &cmapi.IssuerSpec{
-				IssuerConfig: cmapi.IssuerConfig{
-					SelfSigned: &cmapi.SelfSignedIssuer{},
-				},
+				SelfSigned: &cmapi.SelfSignedIssuer{},
 			},
 			errs: []*field.Error{},
 		},
 		"valid acme issuer": {
 			spec: &cmapi.IssuerSpec{
-				IssuerConfig: cmapi.IssuerConfig{
-					ACME: &validACMEIssuer,
-				},
+				ACME: &validACMEIssuer,
 			},
 			errs: []*field.Error{},
 		},
+		"acme issuer with weak rfc2136 HMACSHA1 TSIG algorithm": {
+			spec: &cmapi.IssuerSpec{
+				ACME: &cmacme.ACMEIssuer{
+					Email:      "valid-email",
+					Server:     "valid-server",
+					PrivateKey: validSecretKeyRef,
+					Solvers: []cmacme.ACMEChallengeSolver{
+						{
+							DNS01: &cmacme.ACMEChallengeSolverDNS01{
+								RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+									Nameserver:    "127.0.0.1",
+									TSIGAlgorithm: "HMACSHA1",
+								},
+							},
+						},
+					},
+				},
+			},
+			errs:     []*field.Error{},
+			warnings: []string{fmt.Sprintf(weakRFC2136TSIGAlgorithm, "acme.solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACSHA1")},
+		},
 		"valid vault issuer": {
 			spec: &cmapi.IssuerSpec{
-				IssuerConfig: cmapi.IssuerConfig{
-					Vault: &validVaultIssuer,
-				},
+				Vault: &validVaultIssuer,
 			},
 			errs: []*field.Error{},
 		},
@@ -1044,11 +1106,9 @@ func TestValidateIssuerSpec(t *testing.T) {
 		},
 		"multiple issuers configured": {
 			spec: &cmapi.IssuerSpec{
-				IssuerConfig: cmapi.IssuerConfig{
-					SelfSigned: &cmapi.SelfSignedIssuer{},
-					CA: &cmapi.CAIssuer{
-						SecretName: "valid",
-					},
+				SelfSigned: &cmapi.SelfSignedIssuer{},
+				CA: &cmapi.CAIssuer{
+					SecretName: "valid",
 				},
 			},
 			errs: []*field.Error{
@@ -1057,22 +1117,18 @@ func TestValidateIssuerSpec(t *testing.T) {
 		},
 		"valid ocsp url": {
 			spec: &cmapi.IssuerSpec{
-				IssuerConfig: cmapi.IssuerConfig{
-					CA: &cmapi.CAIssuer{
-						SecretName:  "valid",
-						OCSPServers: []string{"http://ocsp.int-x3.letsencrypt.org"},
-					},
+				CA: &cmapi.CAIssuer{
+					SecretName:  "valid",
+					OCSPServers: []string{"http://ocsp.int-x3.letsencrypt.org"},
 				},
 			},
 			errs: []*field.Error{},
 		},
 		"invalid ocsp url": {
 			spec: &cmapi.IssuerSpec{
-				IssuerConfig: cmapi.IssuerConfig{
-					CA: &cmapi.CAIssuer{
-						SecretName:  "valid",
-						OCSPServers: []string{""},
-					},
+				CA: &cmapi.CAIssuer{
+					SecretName:  "valid",
+					OCSPServers: []string{""},
 				},
 			},
 			errs: []*field.Error{
@@ -1081,22 +1137,18 @@ func TestValidateIssuerSpec(t *testing.T) {
 		},
 		"valid IssuingCertificateURLs": {
 			spec: &cmapi.IssuerSpec{
-				IssuerConfig: cmapi.IssuerConfig{
-					CA: &cmapi.CAIssuer{
-						SecretName:             "valid",
-						IssuingCertificateURLs: []string{"http://ca.example.com/ca.crt"},
-					},
+				CA: &cmapi.CAIssuer{
+					SecretName:             "valid",
+					IssuingCertificateURLs: []string{"http://ca.example.com/ca.crt"},
 				},
 			},
 			errs: []*field.Error{},
 		},
 		"invalid IssuingCertificateURLs": {
 			spec: &cmapi.IssuerSpec{
-				IssuerConfig: cmapi.IssuerConfig{
-					CA: &cmapi.CAIssuer{
-						SecretName:             "valid",
-						IssuingCertificateURLs: []string{""},
-					},
+				CA: &cmapi.CAIssuer{
+					SecretName:             "valid",
+					IssuingCertificateURLs: []string{""},
 				},
 			},
 			errs: []*field.Error{
@@ -1237,16 +1289,7 @@ func TestValidateACMEIssuerHTTP01Config(t *testing.T) {
 	for n, s := range scenarios {
 		t.Run(n, func(t *testing.T) {
 			errs := ValidateACMEIssuerChallengeSolverHTTP01Config(s.cfg, fldPath)
-			if len(errs) != len(s.errs) {
-				t.Errorf("Expected %v but got %v", s.errs, errs)
-				return
-			}
-			for i, e := range errs {
-				expectedErr := s.errs[i]
-				if !reflect.DeepEqual(e, expectedErr) {
-					t.Errorf("Expected %v but got %v", expectedErr, e)
-				}
-			}
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.errs, errs)
 		})
 	}
 }
@@ -1272,8 +1315,8 @@ func TestValidateACMEIssuerDNS01Config(t *testing.T) {
 				CloudDNS: &cmacme.ACMEIssuerDNS01ProviderCloudDNS{
 					Project: "valid",
 					ServiceAccount: &cmmeta.SecretKeySelector{
-						LocalObjectReference: cmmeta.LocalObjectReference{Name: "something"},
-						Key:                  "",
+						Name: "something",
+						Key:  "",
 					},
 				},
 			},
@@ -1286,8 +1329,8 @@ func TestValidateACMEIssuerDNS01Config(t *testing.T) {
 				CloudDNS: &cmacme.ACMEIssuerDNS01ProviderCloudDNS{
 					Project: "valid",
 					ServiceAccount: &cmmeta.SecretKeySelector{
-						LocalObjectReference: cmmeta.LocalObjectReference{Name: ""},
-						Key:                  "something",
+						Name: "",
+						Key:  "something",
 					},
 				},
 			},
@@ -1395,8 +1438,8 @@ func TestValidateACMEIssuerDNS01Config(t *testing.T) {
 				Route53: &cmacme.ACMEIssuerDNS01ProviderRoute53{
 					Region: "valid",
 					SecretAccessKeyID: &cmmeta.SecretKeySelector{
-						LocalObjectReference: cmmeta.LocalObjectReference{Name: "name"},
-						Key:                  "",
+						Name: "name",
+						Key:  "",
 					},
 				},
 			},
@@ -1449,10 +1492,8 @@ func TestValidateACMEIssuerDNS01Config(t *testing.T) {
 			cfg: &cmacme.ACMEChallengeSolverDNS01{
 				AzureDNS: &cmacme.ACMEIssuerDNS01ProviderAzureDNS{
 					ClientSecret: &cmmeta.SecretKeySelector{
-						Key: "some-key",
-						LocalObjectReference: cmmeta.LocalObjectReference{
-							Name: "some-secret-name",
-						},
+						Key:  "some-key",
+						Name: "some-secret-name",
 					},
 				},
 			},
@@ -1480,10 +1521,8 @@ func TestValidateACMEIssuerDNS01Config(t *testing.T) {
 			cfg: &cmacme.ACMEChallengeSolverDNS01{
 				AzureDNS: &cmacme.ACMEIssuerDNS01ProviderAzureDNS{
 					ClientSecret: &cmmeta.SecretKeySelector{
-						Key: "some-key",
-						LocalObjectReference: cmmeta.LocalObjectReference{
-							Name: "some-secret-name",
-						},
+						Key:  "some-key",
+						Name: "some-secret-name",
 					},
 					TenantID: "some-tenant-id",
 				},
@@ -1513,9 +1552,7 @@ func TestValidateACMEIssuerDNS01Config(t *testing.T) {
 					TenantID: "some-tenant-id",
 					ClientID: "some-client-id",
 					ClientSecret: &cmmeta.SecretKeySelector{
-						LocalObjectReference: cmmeta.LocalObjectReference{
-							Name: "some-secret-name",
-						},
+						Name: "some-secret-name",
 					},
 				},
 			},
@@ -1546,10 +1583,8 @@ func TestValidateACMEIssuerDNS01Config(t *testing.T) {
 				AzureDNS: &cmacme.ACMEIssuerDNS01ProviderAzureDNS{
 					ClientID: "some-client-id",
 					ClientSecret: &cmmeta.SecretKeySelector{
-						Key: "some-key",
-						LocalObjectReference: cmmeta.LocalObjectReference{
-							Name: "some-secret-name",
-						},
+						Key:  "some-key",
+						Name: "some-secret-name",
 					},
 				},
 			},
@@ -1628,10 +1663,8 @@ func TestValidateACMEIssuerDNS01Config(t *testing.T) {
 			cfg: &cmacme.ACMEChallengeSolverDNS01{
 				AzureDNS: &cmacme.ACMEIssuerDNS01ProviderAzureDNS{
 					ClientSecret: &cmmeta.SecretKeySelector{
-						Key: "some-key",
-						LocalObjectReference: cmmeta.LocalObjectReference{
-							Name: "some-secret-name",
-						},
+						Key:  "some-key",
+						Name: "some-secret-name",
 					},
 					ManagedIdentity: &cmacme.AzureManagedIdentity{
 						ClientID: "test",
@@ -1832,6 +1865,15 @@ func TestValidateACMEIssuerDNS01Config(t *testing.T) {
 				field.Required(fldPath.Child("rfc2136", "tsigKeyName"), ""),
 			},
 		},
+		"valid acmeDNS config": {
+			cfg: &cmacme.ACMEChallengeSolverDNS01{
+				AcmeDNS: &cmacme.ACMEIssuerDNS01ProviderAcmeDNS{
+					Host:          "https://acme-dns.example.com",
+					AccountSecret: validSecretKeyRef,
+				},
+			},
+			errs: []*field.Error{},
+		},
 		"multiple providers configured": {
 			cfg: &cmacme.ACMEChallengeSolverDNS01{
 				CloudDNS: &cmacme.ACMEIssuerDNS01ProviderCloudDNS{
@@ -1841,6 +1883,34 @@ func TestValidateACMEIssuerDNS01Config(t *testing.T) {
 			},
 			errs: []*field.Error{
 				field.Forbidden(fldPath.Child("cloudflare"), "may not specify more than one provider type"),
+			},
+		},
+		"acmeDNS configured together with another provider": {
+			cfg: &cmacme.ACMEChallengeSolverDNS01{
+				CloudDNS: &validCloudDNSProvider,
+				AcmeDNS: &cmacme.ACMEIssuerDNS01ProviderAcmeDNS{
+					Host:          "https://acme-dns.example.com",
+					AccountSecret: validSecretKeyRef,
+				},
+			},
+			errs: []*field.Error{
+				field.Forbidden(fldPath.Child("acmeDNS"), "may not specify more than one provider type"),
+			},
+		},
+		// digitalocean is checked after acmeDNS, so here it is digitalocean that
+		// is reported, not acmeDNS.
+		"acmeDNS configured together with digitalocean": {
+			cfg: &cmacme.ACMEChallengeSolverDNS01{
+				AcmeDNS: &cmacme.ACMEIssuerDNS01ProviderAcmeDNS{
+					Host:          "https://acme-dns.example.com",
+					AccountSecret: validSecretKeyRef,
+				},
+				DigitalOcean: &cmacme.ACMEIssuerDNS01ProviderDigitalOcean{
+					Token: validSecretKeyRef,
+				},
+			},
+			errs: []*field.Error{
+				field.Forbidden(fldPath.Child("digitalocean"), "may not specify more than one provider type"),
 			},
 		},
 		"valid nameservers with ip:port": {
@@ -1886,16 +1956,7 @@ func TestValidateACMEIssuerDNS01Config(t *testing.T) {
 	for n, s := range scenarios {
 		t.Run(n, func(t *testing.T) {
 			errs, _ := ValidateACMEChallengeSolverDNS01(s.cfg, fldPath)
-			if len(errs) != len(s.errs) {
-				t.Errorf("Expected %v but got %v", s.errs, errs)
-				return
-			}
-			for i, e := range errs {
-				expectedErr := s.errs[i]
-				if !reflect.DeepEqual(e, expectedErr) {
-					t.Errorf("Expected %v but got %v", expectedErr, e)
-				}
-			}
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.errs, errs)
 		})
 	}
 }
@@ -1952,16 +2013,7 @@ func TestValidateSecretKeySelector(t *testing.T) {
 	for n, s := range scenarios {
 		t.Run(n, func(t *testing.T) {
 			errs := ValidateSecretKeySelector(s.selector, fldPath)
-			if len(errs) != len(s.errs) {
-				t.Errorf("Expected %v but got %v", s.errs, errs)
-				return
-			}
-			for i, e := range errs {
-				expectedErr := s.errs[i]
-				if !reflect.DeepEqual(e, expectedErr) {
-					t.Errorf("Expected %v but got %v", expectedErr, e)
-				}
-			}
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.errs, errs)
 		})
 	}
 }
@@ -2065,15 +2117,7 @@ func TestValidateVenafiIssuerConfig(t *testing.T) {
 	for n, s := range scenarios {
 		t.Run(n, func(t *testing.T) {
 			errs := ValidateVenafiIssuerConfig(s.cfg, fldPath)
-			if len(errs) != len(s.errs) {
-				t.Fatalf("Expected %v but got %v", s.errs, errs)
-			}
-			for i, e := range errs {
-				expectedErr := s.errs[i]
-				if !reflect.DeepEqual(e, expectedErr) {
-					t.Errorf("Expected %v but got %v", expectedErr, e)
-				}
-			}
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.errs, errs)
 		})
 	}
 }
@@ -2104,10 +2148,8 @@ func TestValidateVenafiTPP(t *testing.T) {
 				URL:      "https://tpp.example.com/vedsdk",
 				CABundle: caBundle,
 				CABundleSecretRef: &cmmeta.SecretKeySelector{
-					Key: "ca.crt",
-					LocalObjectReference: cmmeta.LocalObjectReference{
-						Name: "test-secret",
-					},
+					Key:  "ca.crt",
+					Name: "test-secret",
 				},
 			},
 			errs: []*field.Error{
@@ -2119,15 +2161,7 @@ func TestValidateVenafiTPP(t *testing.T) {
 	for n, s := range scenarios {
 		t.Run(n, func(t *testing.T) {
 			errs := ValidateVenafiTPP(s.cfg, fldPath)
-			if len(errs) != len(s.errs) {
-				t.Fatalf("Expected %v but got %v", s.errs, errs)
-			}
-			for i, e := range errs {
-				expectedErr := s.errs[i]
-				if !reflect.DeepEqual(e, expectedErr) {
-					t.Errorf("Expected %v but got %v", expectedErr, e)
-				}
-			}
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.errs, errs)
 		})
 	}
 }
@@ -2191,15 +2225,7 @@ func TestValidateVenafiNGTS(t *testing.T) {
 	for n, s := range scenarios {
 		t.Run(n, func(t *testing.T) {
 			errs := ValidateVenafiNGTS(s.cfg, fldPath)
-			if len(errs) != len(s.errs) {
-				t.Fatalf("Expected %v but got %v", s.errs, errs)
-			}
-			for i, e := range errs {
-				expectedErr := s.errs[i]
-				if !reflect.DeepEqual(e, expectedErr) {
-					t.Errorf("Expected %v but got %v", expectedErr, e)
-				}
-			}
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.errs, errs)
 		})
 	}
 }
@@ -2215,64 +2241,200 @@ func TestValidateIssuer(t *testing.T) {
 	for n, s := range scenarios {
 		t.Run(n, func(t *testing.T) {
 			gotE, gotW := ValidateIssuer(s.a, s.cfg)
-			if len(gotE) != len(s.expectedE) {
-				t.Fatalf("Expected errors %v but got %v", s.expectedE, gotE)
-			}
-			if len(gotW) != len(s.expectedW) {
-				t.Fatalf("Expected warnings %v but got %v", s.expectedE, gotE)
-			}
-			for i, e := range gotE {
-				expectedErr := s.expectedE[i]
-				if !reflect.DeepEqual(e, expectedErr) {
-					t.Errorf("Expected warnings %v but got %v", expectedErr, e)
-				}
-			}
-			for i, w := range gotW {
-				expectedWarning := s.expectedW[i]
-				if w != expectedWarning {
-					t.Errorf("Expected warning %q but got %q", expectedWarning, w)
-				}
-			}
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.expectedE, gotE)
+			assert.Equal(t, s.expectedW, gotW)
 		})
 	}
 }
 
 func TestUpdateValidateIssuer(t *testing.T) {
 	baseIssuerConfig := cmapi.IssuerSpec{
-		IssuerConfig: cmapi.IssuerConfig{
-			SelfSigned: &cmapi.SelfSignedIssuer{},
-		}}
+		SelfSigned: &cmapi.SelfSignedIssuer{},
+	}
 	baseIssuer := cmapi.Issuer{
 		Spec: baseIssuerConfig,
 	}
+
+	rfc2136Issuer := func(generation int64, algorithm string) *cmapi.Issuer {
+		return &cmapi.Issuer{
+			Generation: generation,
+			Spec: cmapi.IssuerSpec{
+				IssuerConfig: cmapi.IssuerConfig{
+					ACME: &cmacme.ACMEIssuer{
+						Email:      "valid-email",
+						Server:     "valid-server",
+						PrivateKey: validSecretKeyRef,
+						Solvers: []cmacme.ACMEChallengeSolver{
+							{
+								DNS01: &cmacme.ACMEChallengeSolverDNS01{
+									RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+										Nameserver:    "127.0.0.1",
+										TSIGAlgorithm: algorithm,
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	eabIssuer := func(generation int64) *cmapi.Issuer {
+		return &cmapi.Issuer{
+			Generation: generation,
+			Spec: cmapi.IssuerSpec{
+				IssuerConfig: cmapi.IssuerConfig{
+					ACME: &cmacme.ACMEIssuer{
+						Email:      "valid-email",
+						Server:     "valid-server",
+						PrivateKey: validSecretKeyRef,
+						ExternalAccountBinding: &cmacme.ACMEExternalAccountBinding{
+							KeyID: "test",
+							Key:   validSecretKeyRef,
+							//nolint:staticcheck // SA1019 setting the deprecated eab.KeyAlgorithm field is intentional.
+							KeyAlgorithm: cmacme.HS384,
+						},
+						Solvers: []cmacme.ACMEChallengeSolver{
+							{
+								DNS01: &cmacme.ACMEChallengeSolverDNS01{
+									CloudDNS: &validCloudDNSProvider,
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
 	scenarios := map[string]struct {
+		old       *cmapi.Issuer
 		iss       *cmapi.Issuer
 		a         *admissionv1.AdmissionRequest
 		expectedE []*field.Error
 		expectedW []string
-	}{}
+	}{
+		// The API server increments metadata.generation when the spec
+		// changes, and only then.
+		"weak solver with unchanged spec does not warn": {
+			old: rfc2136Issuer(1, "HMACMD5"),
+			iss: rfc2136Issuer(1, "HMACMD5"),
+		},
+		"weak solver added by a spec change warns": {
+			old: rfc2136Issuer(1, "HMACSHA256"),
+			iss: rfc2136Issuer(2, "HMACMD5"),
+			expectedW: []string{
+				fmt.Sprintf(weakRFC2136TSIGAlgorithm, "spec.acme.solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACMD5"),
+			},
+		},
+		"existing weak solver warns when another part of the spec changes": {
+			old: rfc2136Issuer(1, "HMACMD5"),
+			iss: rfc2136Issuer(2, "HMACMD5"),
+			expectedW: []string{
+				fmt.Sprintf(weakRFC2136TSIGAlgorithm, "spec.acme.solvers[0].dns01.rfc2136.tsigAlgorithm", "HMACMD5"),
+			},
+		},
+		"deprecated EAB key algorithm with unchanged spec does not warn": {
+			old: eabIssuer(1),
+			iss: eabIssuer(1),
+		},
+		"deprecated EAB key algorithm added by a spec change warns": {
+			old:       &baseIssuer,
+			iss:       eabIssuer(1),
+			expectedW: []string{deprecatedACMEEABKeyAlgorithmField},
+		},
+		"existing deprecated EAB key algorithm warns when another part of the spec changes": {
+			old:       eabIssuer(1),
+			iss:       eabIssuer(2),
+			expectedW: []string{deprecatedACMEEABKeyAlgorithmField},
+		},
+	}
 
 	for n, s := range scenarios {
 		t.Run(n, func(t *testing.T) {
-			gotE, gotW := ValidateUpdateIssuer(s.a, &baseIssuer, s.iss)
-			if len(gotE) != len(s.expectedE) {
-				t.Fatalf("Expected errors %v but got %v", s.expectedE, gotE)
+			old := &baseIssuer
+			if s.old != nil {
+				old = s.old
 			}
-			if len(gotW) != len(s.expectedW) {
-				t.Fatalf("Expected warnings %v but got %v", s.expectedE, gotE)
-			}
-			for i, e := range gotE {
-				expectedErr := s.expectedE[i]
-				if !reflect.DeepEqual(e, expectedErr) {
-					t.Errorf("Expected warnings %v but got %v", expectedErr, e)
-				}
-			}
-			for i, w := range gotW {
-				expectedWarning := s.expectedW[i]
-				if w != expectedWarning {
-					t.Errorf("Expected warning %q but got %q", expectedWarning, w)
-				}
-			}
+			gotE, gotW := ValidateUpdateIssuer(s.a, old, s.iss)
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.expectedE, gotE)
+			assert.Equal(t, s.expectedW, gotW)
+		})
+	}
+}
+
+// An Issuer that has acmeDNS together with another DNS01 provider was accepted
+// before that was rejected, so it can already be stored. Its status is updated
+// by the controller, and the webhook validates that update too, so the
+// combination must only be rejected where the solver is new or was changed.
+func TestValidateUpdateIssuerAcmeDNSWithAnotherProvider(t *testing.T) {
+	// akamai is checked before acmeDNS, so a solver with both is reported on acmeDNS.
+	withAcmeDNS := func(serviceConsumerDomain string) cmacme.ACMEChallengeSolver {
+		return cmacme.ACMEChallengeSolver{DNS01: &cmacme.ACMEChallengeSolverDNS01{
+			Akamai: &cmacme.ACMEIssuerDNS01ProviderAkamai{
+				AccessToken:           validSecretKeyRef,
+				ClientSecret:          validSecretKeyRef,
+				ClientToken:           validSecretKeyRef,
+				ServiceConsumerDomain: serviceConsumerDomain,
+			},
+			AcmeDNS: &cmacme.ACMEIssuerDNS01ProviderAcmeDNS{
+				Host:          "https://acme-dns.example.com",
+				AccountSecret: validSecretKeyRef,
+			},
+		}}
+	}
+	valid := cmacme.ACMEChallengeSolver{DNS01: &cmacme.ACMEChallengeSolverDNS01{CloudDNS: &validCloudDNSProvider}}
+	spec := func(solvers ...cmacme.ACMEChallengeSolver) cmapi.IssuerSpec {
+		acme := validACMEIssuer
+		acme.Solvers = solvers
+		var spec cmapi.IssuerSpec
+		spec.ACME = &acme
+		return spec
+	}
+	forbidden := func(solver int) *field.Error {
+		return field.Forbidden(
+			field.NewPath("spec", "acme", "solvers").Index(solver).Child("dns01", "acmeDNS"),
+			"may not specify more than one provider type",
+		)
+	}
+
+	scenarios := map[string]struct {
+		oldSpec, newSpec cmapi.IssuerSpec
+		errs             []*field.Error
+	}{
+		"unchanged": {
+			oldSpec: spec(withAcmeDNS("a")),
+			newSpec: spec(withAcmeDNS("a")),
+		},
+		"unchanged solver kept, another one added before it": {
+			oldSpec: spec(withAcmeDNS("a")),
+			newSpec: spec(valid, withAcmeDNS("a")),
+		},
+		"solver added that combines acmeDNS with another provider": {
+			oldSpec: spec(valid),
+			newSpec: spec(valid, withAcmeDNS("a")),
+			errs:    []*field.Error{forbidden(1)},
+		},
+		"solver changed while it still combines acmeDNS with another provider": {
+			oldSpec: spec(withAcmeDNS("a")),
+			newSpec: spec(withAcmeDNS("b")),
+			errs:    []*field.Error{forbidden(0)},
+		},
+		"second solver added next to an unchanged one": {
+			oldSpec: spec(withAcmeDNS("a")),
+			newSpec: spec(withAcmeDNS("a"), withAcmeDNS("b")),
+			errs:    []*field.Error{forbidden(1)},
+		},
+	}
+
+	for n, s := range scenarios {
+		t.Run(n, func(t *testing.T) {
+			gotE, _ := ValidateUpdateIssuer(nil, &cmapi.Issuer{Spec: s.oldSpec}, &cmapi.Issuer{Spec: s.newSpec})
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.errs, gotE)
+
+			gotE, _ = ValidateUpdateClusterIssuer(nil, &cmapi.ClusterIssuer{Spec: s.oldSpec}, &cmapi.ClusterIssuer{Spec: s.newSpec})
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, s.errs, gotE)
 		})
 	}
 }

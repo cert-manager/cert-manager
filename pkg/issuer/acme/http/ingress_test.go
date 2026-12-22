@@ -18,10 +18,8 @@ package http
 
 import (
 	"fmt"
-	"reflect"
 	"testing"
 
-	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -33,6 +31,7 @@ import (
 	featuregatetesting "k8s.io/component-base/featuregate/testing"
 
 	internalfeature "github.com/cert-manager/cert-manager/internal/controller/feature"
+	"github.com/cert-manager/cert-manager/internal/test/testutil"
 	cmacme "github.com/cert-manager/cert-manager/pkg/apis/acme/v1"
 	"github.com/cert-manager/cert-manager/pkg/controller/test"
 	"github.com/cert-manager/cert-manager/pkg/util/feature"
@@ -69,9 +68,7 @@ func TestGetIngressesForChallenge(t *testing.T) {
 					t.Fail()
 					return
 				}
-				if !reflect.DeepEqual(resp[0], createdIngress) {
-					t.Errorf("Expected %v to equal %v", resp[0], createdIngress)
-				}
+				testutil.AssertEqual(t, createdIngress, resp[0])
 			},
 		},
 		"should return one ingress with pathType Exact": {
@@ -103,9 +100,7 @@ func TestGetIngressesForChallenge(t *testing.T) {
 					t.Fail()
 					return
 				}
-				if !reflect.DeepEqual(resp[0], createdIngress) {
-					t.Errorf("Expected %v to equal %v", resp[0], createdIngress)
-				}
+				testutil.AssertEqual(t, createdIngress, resp[0])
 				if *resp[0].Spec.Rules[0].HTTP.Paths[0].PathType != networkingv1.PathTypeExact {
 					t.Errorf("Expected pathType to be Exact, but got %s", *resp[0].Spec.Rules[0].HTTP.Paths[0].PathType)
 				}
@@ -140,9 +135,7 @@ func TestGetIngressesForChallenge(t *testing.T) {
 					t.Fail()
 					return
 				}
-				if !reflect.DeepEqual(resp[0], createdIngress) {
-					t.Errorf("Expected %v to equal %v", resp[0], createdIngress)
-				}
+				testutil.AssertEqual(t, createdIngress, resp[0])
 				if *resp[0].Spec.Rules[0].HTTP.Paths[0].PathType != networkingv1.PathTypeImplementationSpecific {
 					t.Errorf("Expected pathType to be ImplementationSpecific, but got %s", *resp[0].Spec.Rules[0].HTTP.Paths[0].PathType)
 				}
@@ -176,9 +169,7 @@ func TestGetIngressesForChallenge(t *testing.T) {
 					t.Fail()
 					return
 				}
-				if !reflect.DeepEqual(resp[0], createdIngress) {
-					t.Errorf("Expected %v to equal %v", resp[0], createdIngress)
-				}
+				testutil.AssertEqual(t, createdIngress, resp[0])
 			},
 		},
 		"should not return an ingress for the same certificate but different domain": {
@@ -301,10 +292,8 @@ func TestCleanupIngresses(t *testing.T) {
 			Builder: &test.Builder{
 				KubeObjects: []runtime.Object{
 					&networkingv1.Ingress{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "testingress",
-							Namespace: defaultTestNamespace,
-						},
+						Name:      "testingress",
+						Namespace: defaultTestNamespace,
 						Spec: networkingv1.IngressSpec{
 							DefaultBackend: &networkingv1.IngressBackend{
 								Service: &networkingv1.IngressServiceBackend{
@@ -317,17 +306,15 @@ func TestCleanupIngresses(t *testing.T) {
 							Rules: []networkingv1.IngressRule{
 								{
 									Host: "example.com",
-									IngressRuleValue: networkingv1.IngressRuleValue{
-										HTTP: &networkingv1.HTTPIngressRuleValue{
-											Paths: []networkingv1.HTTPIngressPath{
-												{
-													Path: "/.well-known/acme-challenge/abcd",
-													Backend: networkingv1.IngressBackend{
-														Service: &networkingv1.IngressServiceBackend{
-															Name: "solversvc",
-															Port: networkingv1.ServiceBackendPort{
-																Number: 8081,
-															},
+									HTTP: &networkingv1.HTTPIngressRuleValue{
+										Paths: []networkingv1.HTTPIngressPath{
+											{
+												Path: "/.well-known/acme-challenge/abcd",
+												Backend: networkingv1.IngressBackend{
+													Service: &networkingv1.IngressServiceBackend{
+														Name: "solversvc",
+														Port: networkingv1.ServiceBackendPort{
+															Number: 8081,
 														},
 													},
 												},
@@ -341,10 +328,8 @@ func TestCleanupIngresses(t *testing.T) {
 				},
 			},
 			Challenge: &cmacme.Challenge{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "testchal",
-					Namespace: defaultTestNamespace,
-				},
+				Name:      "testchal",
+				Namespace: defaultTestNamespace,
 				Spec: cmacme.ChallengeSpec{
 					DNSName: "example.com",
 					Token:   "abcd",
@@ -371,19 +356,15 @@ func TestCleanupIngresses(t *testing.T) {
 					t.Errorf("error getting ingress resource: %v", err)
 				}
 
-				if diff := cmp.Diff(expectedIng, actualIng); diff != "" {
-					t.Errorf("expected did not match actual (-want +got):\n%s", diff)
-				}
+				testutil.AssertEqual(t, expectedIng, actualIng)
 			},
 		},
 		"should clean up an ingress with a single challenge path inserted without removing second HTTP rule": {
 			Builder: &test.Builder{
 				KubeObjects: []runtime.Object{
 					&networkingv1.Ingress{
-						ObjectMeta: metav1.ObjectMeta{
-							Name:      "testingress",
-							Namespace: defaultTestNamespace,
-						},
+						Name:      "testingress",
+						Namespace: defaultTestNamespace,
 						Spec: networkingv1.IngressSpec{
 							DefaultBackend: &networkingv1.IngressBackend{
 								Service: &networkingv1.IngressServiceBackend{
@@ -396,17 +377,15 @@ func TestCleanupIngresses(t *testing.T) {
 							Rules: []networkingv1.IngressRule{
 								{
 									Host: "example.com",
-									IngressRuleValue: networkingv1.IngressRuleValue{
-										HTTP: &networkingv1.HTTPIngressRuleValue{
-											Paths: []networkingv1.HTTPIngressPath{
-												{
-													Path: "/.well-known/acme-challenge/abcd",
-													Backend: networkingv1.IngressBackend{
-														Service: &networkingv1.IngressServiceBackend{
-															Name: "solversvc",
-															Port: networkingv1.ServiceBackendPort{
-																Number: 8081,
-															},
+									HTTP: &networkingv1.HTTPIngressRuleValue{
+										Paths: []networkingv1.HTTPIngressPath{
+											{
+												Path: "/.well-known/acme-challenge/abcd",
+												Backend: networkingv1.IngressBackend{
+													Service: &networkingv1.IngressServiceBackend{
+														Name: "solversvc",
+														Port: networkingv1.ServiceBackendPort{
+															Number: 8081,
 														},
 													},
 												},
@@ -416,17 +395,15 @@ func TestCleanupIngresses(t *testing.T) {
 								},
 								{
 									Host: "a.example.com",
-									IngressRuleValue: networkingv1.IngressRuleValue{
-										HTTP: &networkingv1.HTTPIngressRuleValue{
-											Paths: []networkingv1.HTTPIngressPath{
-												{
-													Path: "/",
-													Backend: networkingv1.IngressBackend{
-														Service: &networkingv1.IngressServiceBackend{
-															Name: "real-backend-svc",
-															Port: networkingv1.ServiceBackendPort{
-																Number: 8081,
-															},
+									HTTP: &networkingv1.HTTPIngressRuleValue{
+										Paths: []networkingv1.HTTPIngressPath{
+											{
+												Path: "/",
+												Backend: networkingv1.IngressBackend{
+													Service: &networkingv1.IngressServiceBackend{
+														Name: "real-backend-svc",
+														Port: networkingv1.ServiceBackendPort{
+															Number: 8081,
 														},
 													},
 												},
@@ -440,10 +417,8 @@ func TestCleanupIngresses(t *testing.T) {
 				},
 			},
 			Challenge: &cmacme.Challenge{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "testchal",
-					Namespace: defaultTestNamespace,
-				},
+				Name:      "testchal",
+				Namespace: defaultTestNamespace,
 				Spec: cmacme.ChallengeSpec{
 					DNSName: "example.com",
 					Token:   "abcd",
@@ -472,9 +447,33 @@ func TestCleanupIngresses(t *testing.T) {
 
 				expectedIng.ManagedFields = actualIng.ManagedFields
 
-				if diff := cmp.Diff(expectedIng, actualIng); diff != "" {
-					t.Errorf("expected did not match actual (-want +got):\n%s", diff)
+				testutil.AssertEqual(t, expectedIng, actualIng)
+			},
+		},
+		"should not return an error if the ingress is already gone": {
+			Challenge: &cmacme.Challenge{
+				Spec: cmacme.ChallengeSpec{
+					DNSName: "example.com",
+					Token:   "abcd",
+					Solver: cmacme.ACMEChallengeSolver{
+						HTTP01: &cmacme.ACMEChallengeSolverHTTP01{
+							Ingress: &cmacme.ACMEChallengeSolverHTTP01Ingress{
+								Class: new("nginx"),
+							},
+						},
+					},
+				},
+			},
+			PreFn: func(t *testing.T, s *solverFixture) {
+				ing, err := s.Solver.createIngress(t.Context(), s.Challenge, "fakeservice")
+				if err != nil {
+					t.Errorf("error preparing test: %v", err)
 				}
+
+				// the lister still has the ingress, the API server no longer does
+				s.Builder.FakeKubeClient().PrependReactor("delete", "ingresses", func(action coretesting.Action) (handled bool, ret runtime.Object, err error) {
+					return true, nil, apierrors.NewNotFound(networkingv1.Resource("ingresses"), ing.Name)
+				})
 			},
 		},
 		"should return an error if a delete fails": {
@@ -612,16 +611,14 @@ func TestMergeIngressObjectMetaWithIngressResourceTemplate(t *testing.T) {
 							Ingress: &cmacme.ACMEChallengeSolverHTTP01Ingress{
 								Class: new("nginx"),
 								IngressTemplate: &cmacme.ACMEChallengeSolverHTTP01IngressTemplate{
-									ACMEChallengeSolverHTTP01IngressObjectMeta: cmacme.ACMEChallengeSolverHTTP01IngressObjectMeta{
-										Labels: map[string]string{
-											"this is a":           "label",
-											cmacme.DomainLabelKey: "44655555555",
-										},
-										Annotations: map[string]string{
-											"nginx.ingress.kubernetes.io/whitelist-source-range":  "0.0.0.0/0,::/0",
-											"nginx.org/mergeable-ingress-type":                    "minion",
-											"traefik.ingress.kubernetes.io/frontend-entry-points": "http",
-										},
+									Labels: map[string]string{
+										"this is a":           "label",
+										cmacme.DomainLabelKey: "44655555555",
+									},
+									Annotations: map[string]string{
+										"nginx.ingress.kubernetes.io/whitelist-source-range":  "0.0.0.0/0,::/0",
+										"nginx.org/mergeable-ingress-type":                    "minion",
+										"traefik.ingress.kubernetes.io/frontend-entry-points": "http",
 									},
 								},
 							},
@@ -665,9 +662,7 @@ func TestMergeIngressObjectMetaWithIngressResourceTemplate(t *testing.T) {
 				expectedIngress.ManagedFields = resp.ManagedFields
 				expectedIngress.Name = resp.Name
 
-				if diff := cmp.Diff(expectedIngress, resp); diff != "" {
-					t.Errorf("unexpected ingress generated from merge (-want +got):\n%s", diff)
-				}
+				testutil.AssertEqual(t, expectedIngress, resp)
 			},
 		},
 		"should apply extra labels from HTTP01SolverExtraLabels and filter ACME identity labels": {
@@ -718,9 +713,7 @@ func TestMergeIngressObjectMetaWithIngressResourceTemplate(t *testing.T) {
 				expectedIngress.OwnerReferences = resp.OwnerReferences
 				expectedIngress.ManagedFields = resp.ManagedFields
 				expectedIngress.Name = resp.Name
-				if diff := cmp.Diff(expectedIngress, resp); diff != "" {
-					t.Errorf("unexpected ingress generated (-want +got):\n%s", diff)
-				}
+				testutil.AssertEqual(t, expectedIngress, resp)
 			},
 		},
 		"should allow ingress template to override extra labels from HTTP01SolverExtraLabels": {
@@ -733,10 +726,8 @@ func TestMergeIngressObjectMetaWithIngressResourceTemplate(t *testing.T) {
 						HTTP01: &cmacme.ACMEChallengeSolverHTTP01{
 							Ingress: &cmacme.ACMEChallengeSolverHTTP01Ingress{
 								IngressTemplate: &cmacme.ACMEChallengeSolverHTTP01IngressTemplate{
-									ACMEChallengeSolverHTTP01IngressObjectMeta: cmacme.ACMEChallengeSolverHTTP01IngressObjectMeta{
-										Labels: map[string]string{
-											"custom-extra-label": "overridden-by-template",
-										},
+									Labels: map[string]string{
+										"custom-extra-label": "overridden-by-template",
 									},
 								},
 							},
@@ -771,9 +762,7 @@ func TestMergeIngressObjectMetaWithIngressResourceTemplate(t *testing.T) {
 				expectedIngress.OwnerReferences = resp.OwnerReferences
 				expectedIngress.ManagedFields = resp.ManagedFields
 				expectedIngress.Name = resp.Name
-				if diff := cmp.Diff(expectedIngress, resp); diff != "" {
-					t.Errorf("unexpected ingress generated (-want +got):\n%s", diff)
-				}
+				testutil.AssertEqual(t, expectedIngress, resp)
 			},
 		},
 	}
@@ -799,16 +788,14 @@ func TestOverrideNginxIngressWhitelistAnnotation(t *testing.T) {
 							Ingress: &cmacme.ACMEChallengeSolverHTTP01Ingress{
 								Class: new("nginx"),
 								IngressTemplate: &cmacme.ACMEChallengeSolverHTTP01IngressTemplate{
-									ACMEChallengeSolverHTTP01IngressObjectMeta: cmacme.ACMEChallengeSolverHTTP01IngressObjectMeta{
-										Labels: map[string]string{
-											"this is a":           "label",
-											cmacme.DomainLabelKey: "44655555555",
-										},
-										Annotations: map[string]string{
-											"ingress.kubernetes.io/whitelist-source-range":        "0.0.0.0/0,::/0",
-											"nginx.org/mergeable-ingress-type":                    "minion",
-											"traefik.ingress.kubernetes.io/frontend-entry-points": "http",
-										},
+									Labels: map[string]string{
+										"this is a":           "label",
+										cmacme.DomainLabelKey: "44655555555",
+									},
+									Annotations: map[string]string{
+										"ingress.kubernetes.io/whitelist-source-range":        "0.0.0.0/0,::/0",
+										"nginx.org/mergeable-ingress-type":                    "minion",
+										"traefik.ingress.kubernetes.io/frontend-entry-points": "http",
 									},
 								},
 							},
@@ -852,9 +839,7 @@ func TestOverrideNginxIngressWhitelistAnnotation(t *testing.T) {
 				expectedIngress.ManagedFields = resp.ManagedFields
 				expectedIngress.Name = resp.Name
 
-				if diff := cmp.Diff(expectedIngress, resp); diff != "" {
-					t.Errorf("unexpected ingress generated from merge (-want +got):\n%s", diff)
-				}
+				testutil.AssertEqual(t, expectedIngress, resp)
 			},
 		},
 	}

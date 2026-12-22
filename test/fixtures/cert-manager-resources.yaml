@@ -38,6 +38,31 @@ spec:
     name: selfsigned-issuer
   secretName: test1
 ---
+# test-ecdsa-default exists to catch a change to the implicit default for
+# spec.privateKey.size being applied retroactively to keys already in the
+# cluster. It deliberately sets an algorithm without a size, so its key is on
+# whatever curve the release that issued it defaulted to. verify-upgrade.sh
+# asserts that upgrading cert-manager neither re-issues it nor replaces its
+# key: a Certificate should move to a new default by being renewed on its own
+# schedule, not because a controller restarted.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: test-ecdsa-default
+  namespace: default
+  labels:
+    test: first
+spec:
+  dnsNames:
+  - example.com
+  privateKey:
+    algorithm: ECDSA
+  issuerRef:
+    group: cert-manager.io
+    kind: Issuer
+    name: selfsigned-issuer
+  secretName: test-ecdsa-default
+---
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:

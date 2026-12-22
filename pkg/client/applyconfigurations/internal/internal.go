@@ -1200,6 +1200,9 @@ var schemaYAML = typed.YAMLObject(`types:
 - name: com.github.cert-manager.cert-manager.pkg.apis.certmanager.v1.CertificateACMEARIStatus
   map:
     fields:
+    - name: certID
+      type:
+        scalar: string
     - name: explanationURL
       type:
         scalar: string
@@ -1907,6 +1910,9 @@ var schemaYAML = typed.YAMLObject(`types:
         scalar: string
       default: ""
     - name: url
+      type:
+        scalar: string
+    - name: workspaceID
       type:
         scalar: string
 - name: com.github.cert-manager.cert-manager.pkg.apis.certmanager.v1.VenafiTPP

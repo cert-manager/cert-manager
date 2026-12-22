@@ -34,7 +34,6 @@ import (
 	"github.com/Venafi/vcert/v5/pkg/venafi/tpp"
 	"github.com/Venafi/vcert/v5/pkg/verror"
 	"github.com/go-logr/logr"
-	"k8s.io/utils/ptr"
 
 	internalinformers "github.com/cert-manager/cert-manager/internal/informers"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
@@ -133,7 +132,7 @@ func New(namespace string, secretsLister internalinformers.SecretLister, issuer 
 	// has been created.
 	vcertClient, err := vcert.NewClient(cfg, false)
 	if err != nil {
-		return nil, fmt.Errorf("error creating vcert client: %s", err.Error())
+		return nil, fmt.Errorf("error creating vcert client: %w", err)
 	}
 
 	var tppc *tpp.Connector
@@ -234,7 +233,7 @@ func configForIssuer(iss cmapi.GenericIssuer, secretsLister internalinformers.Se
 			Client: httpClientForVcert(&httpClientForVcertOptions{
 				UserAgent:               new(userAgent),
 				CABundle:                caBundle,
-				TLSRenegotiationSupport: ptr.To(tls.RenegotiateOnceAsClient),
+				TLSRenegotiationSupport: new(tls.RenegotiateOnceAsClient),
 			}),
 		}, nil
 	case venaCfg.Cloud != nil:
@@ -282,6 +281,7 @@ func configForIssuer(iss cmapi.GenericIssuer, secretsLister internalinformers.Se
 			ConnectorType: endpoint.ConnectorTypeNGTS,
 			BaseUrl:       ngtsConfig.URL,
 			Zone:          venaCfg.Zone,
+			Workspace:     ngtsConfig.WorkspaceID,
 			LogVerbose:    true,
 			Credentials: &endpoint.Authentication{
 				ClientId:     clientID,
@@ -372,9 +372,6 @@ func httpClientForVcert(options *httpClientForVcertOptions) *http.Client {
 		DialContext: (&net.Dialer{
 			Timeout:   30 * time.Second,
 			KeepAlive: 30 * time.Second,
-			// Note: This DualStack setting is copied from vcert but
-			// deviates from the http.DefaultTransport in Go's stdlib.
-			DualStack: true,
 		}).DialContext,
 		MaxIdleConns:          100,
 		IdleConnTimeout:       90 * time.Second,

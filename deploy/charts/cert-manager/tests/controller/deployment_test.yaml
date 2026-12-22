@@ -5,6 +5,43 @@ release:
   name: cert-manager
   namespace: cert-manager
 tests:
+  - it: should prefix the container name with nameOverride
+    set:
+      nameOverride: my-cert-manager
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: my-cert-manager-controller
+
+  - it: should shorten a long nameOverride to keep the container name within 63 characters
+    set:
+      nameOverride: platform-security-certificate-management-production-eu
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: platform-security-certificate-management-production-controller
+
+  - it: should fail when nameOverride cannot be used in a container name
+    set:
+      nameOverride: cert-manager.platform
+    asserts:
+      - failedTemplate:
+          errorPattern: 'nameOverride \(or the chart alias\) "cert-manager.platform" cannot be used in container names'
+
+  - it: should fail when nameOverride contains an upper-case letter
+    set:
+      nameOverride: CertManager
+    asserts:
+      - failedTemplate:
+          errorPattern: 'nameOverride \(or the chart alias\) "CertManager" cannot be used in container names'
+
+  - it: should fail when nameOverride contains an underscore
+    set:
+      nameOverride: cert_manager
+    asserts:
+      - failedTemplate:
+          errorPattern: 'nameOverride \(or the chart alias\) "cert_manager" cannot be used in container names'
+
   - it: should set replicaCount
     set:
       replicaCount: 3
@@ -172,6 +209,179 @@ tests:
           path: spec.template.spec.containers[0].args
           content: "--extra-flag=value"
 
+  - it: should not disable in-tree issuer controllers by default
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers=-certificaterequests-issuer-vault,-certificatesigningrequests-issuer-vault"
+
+  - it: should disable in-tree vault issuer controllers when the external vault issuer is enabled
+    set:
+      externalIssuers:
+        vault: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers=-certificaterequests-issuer-vault,-certificatesigningrequests-issuer-vault"
+
+  - it: should append the disabled in-tree vault issuer controllers to a --controllers flag in extraArgs
+    set:
+      externalIssuers:
+        vault: true
+      extraArgs:
+        - --extra-flag=value
+        - --controllers=*,-certificaterequests-approver
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers=*,-certificaterequests-approver,-certificaterequests-issuer-vault,-certificatesigningrequests-issuer-vault"
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--extra-flag=value"
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers=-certificaterequests-issuer-vault,-certificatesigningrequests-issuer-vault"
+      - notContains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers=*,-certificaterequests-approver"
+
+  - it: should merge disableAutoApproval, external issuers and extraArgs into a single --controllers flag
+    set:
+      disableAutoApproval: true
+      externalIssuers:
+        vault: true
+      extraArgs:
+        - --controllers=*,-foo
+        - --extra-flag=value
+        - --controllers=-bar
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args[?(@ =~ /^--controllers/)]
+          value: "--controllers=*,-foo,-bar,-certificaterequests-issuer-vault,-certificatesigningrequests-issuer-vault,-certificaterequests-approver"
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--extra-flag=value"
+
+  - it: should not duplicate in-tree vault issuer controllers already disabled in extraArgs
+    set:
+      externalIssuers:
+        vault: true
+      extraArgs:
+        - --controllers=*,-certificaterequests-issuer-vault
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers=*,-certificaterequests-issuer-vault,-certificatesigningrequests-issuer-vault"
+
+  - it: should keep an empty --controllers flag from extraArgs
+    set:
+      extraArgs:
+        - --controllers=
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers="
+
+  - it: should drop the empty value when the chart also disables controllers
+    set:
+      disableAutoApproval: true
+      extraArgs:
+        - --controllers=
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args[?(@ =~ /^--controllers/)]
+          value: "--controllers=-certificaterequests-approver"
+
+  - it: should leave a --controllers flag in extraArgs untouched when no external issuer is enabled
+    set:
+      extraArgs:
+        - --controllers=*,-certificaterequests-approver
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--controllers=*,-certificaterequests-approver"
+
+  # The external vault-issuer and cert-manager each resolve ClusterIssuer
+  # Secrets from their own --cluster-resource-namespace. The chart refuses to
+  # render a pair that disagree.
+  #
+  # The sub-chart's own default is only visible to the parent when the
+  # dependency is present in charts/, which it is not in a fresh checkout, so
+  # these tests set vault-issuer.app.issuer.clusterResourceNamespace explicitly
+  # rather than relying on it.
+  - it: should render the external vault issuer when installed into the vault-issuer cluster resource namespace
+    release:
+      namespace: cert-manager
+    set:
+      externalIssuers:
+        vault: true
+      vault-issuer:
+        app:
+          issuer:
+            clusterResourceNamespace: cert-manager
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--cluster-resource-namespace=$(POD_NAMESPACE)"
+
+  - it: should fail when the release namespace differs from the vault-issuer cluster resource namespace
+    release:
+      namespace: my-certs
+    set:
+      externalIssuers:
+        vault: true
+      vault-issuer:
+        app:
+          issuer:
+            clusterResourceNamespace: cert-manager
+    asserts:
+      - failedTemplate:
+          errorPattern: 'vault-issuer.app.issuer.clusterResourceNamespace is "cert-manager" but cert-manager.s clusterResourceNamespace is "my-certs"'
+
+  - it: should fail when clusterResourceNamespace differs from the vault-issuer cluster resource namespace
+    set:
+      externalIssuers:
+        vault: true
+      clusterResourceNamespace: shared-secrets
+      vault-issuer:
+        app:
+          issuer:
+            clusterResourceNamespace: cert-manager
+    asserts:
+      - failedTemplate:
+          errorPattern: 'is "cert-manager" but cert-manager.s clusterResourceNamespace is "shared-secrets".*--set vault-issuer.app.issuer.clusterResourceNamespace=shared-secrets'
+
+  - it: should render the external vault issuer when both cluster resource namespaces are set to the same value
+    release:
+      namespace: my-certs
+    set:
+      externalIssuers:
+        vault: true
+      clusterResourceNamespace: shared-secrets
+      vault-issuer:
+        app:
+          issuer:
+            clusterResourceNamespace: shared-secrets
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--cluster-resource-namespace=shared-secrets"
+
+  - it: should treat an empty vault-issuer cluster resource namespace as the release namespace
+    release:
+      namespace: my-certs
+    set:
+      externalIssuers:
+        vault: true
+      vault-issuer:
+        app:
+          issuer:
+            clusterResourceNamespace: ""
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: "--cluster-resource-namespace=$(POD_NAMESPACE)"
+
   - it: should set DNS01 recursive nameservers
     set:
       dns01RecursiveNameservers: "8.8.8.8:53,1.1.1.1:53"
@@ -266,6 +476,22 @@ tests:
           content:
             name: NO_PROXY
             value: localhost,127.0.0.1
+
+  - it: should render proxy env vars as strings when they need YAML quoting
+    set:
+      http_proxy: "*.example.com,1.2.3.4/8"
+      no_proxy: "*.example.com"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: HTTP_PROXY
+            value: "*.example.com,1.2.3.4/8"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: NO_PROXY
+            value: "*.example.com"
 
   - it: should merge global and component node selectors
     set:

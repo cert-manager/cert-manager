@@ -112,7 +112,7 @@ If a component-specific nodeSelector is also set, it will be merged and take pre
 Labels to apply to all resources.  
 These labels are also applied to dynamically-created ACME HTTP01 solver resources  
 (pods, services, ingresses, or Gateway API HTTPRoutes).  
-The following ACME identity label keys are reserved and will be silently ignored on dynamically-created resources: acme.cert-manager.io/http-domain, acme.cert-manager.io/http-token, acme.cert-manager.io/http01-solver. For per-Issuer-specific labels, use the HTTP01 ingress solver podTemplate and ingressTemplate fields for pod/ingress resources, or the gatewayHTTPRoute solver labels field for Gateway API HTTPRoute resources.
+The following ACME identity label keys are reserved and will be silently ignored on dynamically-created resources: acme.cert-manager.io/http-domain, acme.cert-manager.io/http-token, acme.cert-manager.io/http01-solver. For per-Issuer-specific labels, use the HTTP01 ingress solver podTemplate and ingressTemplate fields for pod/ingress resources, or the gatewayHTTPRoute solver labels field for Gateway API HTTPRoute resources. These override the chart's own labels but not podLabels, serviceLabels or serviceAccount.labels, and cannot change the selector labels on the Pods or on the Services the ServiceMonitor selects.
 #### **global.revisionHistoryLimit** ~ `number`
 
 The number of old ReplicaSets to retain to allow rollback (if not set, the default Kubernetes value is set to 10).
@@ -228,6 +228,41 @@ This option decides if the CRDs should be installed as part of the Helm installa
 
 This option makes it so that the "helm.sh/resource-policy": keep annotation is added to the CRD. This will prevent Helm from uninstalling the CRD when the Helm release is uninstalled. WARNING: when the CRDs are removed, all cert-manager custom resources  
 (Certificates, Issuers, ...) will be removed too by the garbage collector.
+### External Issuers
+
+#### **externalIssuers.vault** ~ `bool`
+> Default value:
+> ```yaml
+> false
+> ```
+
+Install the external vault-issuer (https://github.com/cert-manager/vault-issuer) and disable the in-tree Vault issuer controllers.  
+  
+This option is experimental. vault-issuer is not yet ready for production use, and this option may change or be removed in a future release.
+#### **vault-issuer** ~ `object`
+> Default value:
+> ```yaml
+> {}
+> ```
+
+Values passed through to the vault-issuer sub-chart when  
+`externalIssuers.vault` is true. For the available options, see  
+https://github.com/cert-manager/vault-issuer/blob/main/deploy/charts/vault-issuer/README.md  
+  
+`vault-issuer.app.issuer.clusterResourceNamespace` must equal the namespace  
+cert-manager reads ClusterIssuer Secrets from: `clusterResourceNamespace` if set, otherwise the release namespace. The sub-chart defaults it to  
+`cert-manager`, so set it explicitly when installing anywhere else. The chart  
+refuses to render if the two disagree.  
+  
+For example:
+
+```yaml
+vault-issuer:
+  app:
+    logLevel: 2
+    issuer:
+      clusterResourceNamespace: my-cert-manager-namespace
+```
 ### Controller
 
 #### **replicaCount** ~ `number`
@@ -381,7 +416,7 @@ Override the "cert-manager.fullname" value. This value is used as part of most o
 
 #### **nameOverride** ~ `string`
 
-Override the "cert-manager.name" value, which is used to annotate some of the resources that are created by this Chart (using "app.kubernetes.io/name"). NOTE: There are some inconsistencies in the Helm chart when it comes to these annotations (some resources use, e.g., "cainjector.name" which resolves to the value "cainjector").
+Override the "cert-manager.name" value, which is used to annotate some of the resources that are created by this Chart (using "app.kubernetes.io/name"), and as the prefix of the container names (for example "my-cert-manager-controller"). Because it is used in container names, the value must contain only lower-case letters, digits and "-", and start and end with a letter or digit; it is shortened as needed to keep each container name within 63 characters. NOTE: There are some inconsistencies in the Helm chart when it comes to these annotations (some resources use, e.g., "cainjector.name" which resolves to the value "cainjector").
 
 #### **serviceAccount.create** ~ `bool`
 > Default value:
@@ -453,14 +488,16 @@ config:
   numberOfConcurrentWorkers: 200
   gatewayAPI:
     enabled: true
-  # Feature gates as of v1.20.0. Listed with their default values.
+  # Feature gates as of v1.21.0. Listed with their default values.
   # See https://cert-manager.io/docs/cli/controller/
   featureGates:
     AllAlpha: false # ALPHA - default=false
     AllBeta: false # BETA - default=false
     ACMEHTTP01IngressPathTypeExact: true # BETA - default=true
+    ACMEUseARI: false # ALPHA - default=false
     ExperimentalCertificateSigningRequestControllers: false # ALPHA - default=false
     ExperimentalGatewayAPISupport: true # BETA - default=true
+    ListenerSets: false # ALPHA - default=false
     LiteralCertificateSubject: true # BETA - default=true
     NameConstraints: true # BETA - default=true
     OtherNames: true # BETA - default=true
@@ -545,7 +582,7 @@ Extra containers to add to the pod spec in the deployment of the cert-manager co
 ```yaml
 extraEnv:
   - name: AWS_EC2_METADATA_SERVICE_ENDPOINT
-  - value: http://127.0.0.1:9911
+    value: http://127.0.0.1:9911
 extraContainers:
   - name: rolesanywhere-credential-helper
     image: public.ecr.aws/rolesanywhere/credential-helper:latest
