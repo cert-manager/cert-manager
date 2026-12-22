@@ -44,8 +44,8 @@ targets:
       repo_path: modules/repository-base
     - folder_name: tools
       repo_url: https://github.com/wallrj/makefile-modules.git
-      repo_ref: aws-emulator-tool
-      repo_hash: c4fed795cb1fb800d0c3f9b753c9493d7e2e06d6
+      repo_ref: aws-emulator-tool-for-9586
+      repo_hash: c6dfc9d819e3671ab40d0829b46859e1e6a18636
       repo_path: modules/tools
   make/_shared_new:
     - folder_name: helm
