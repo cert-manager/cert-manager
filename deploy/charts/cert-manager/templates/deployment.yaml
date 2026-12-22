@@ -111,19 +111,9 @@ spec:
           {{- end }}
           {{- end }}
           - --acme-http01-solver-image={{ template "cert-manager.image" (tuple .Values.acmesolver.image .Values.imageRegistry .Values.imageNamespace (printf ":%s" .Chart.AppVersion)) }}
-          {{- $disabledControllers := list }}
-          {{- range $name, $enabled := .Values.externalIssuers }}
-          {{- if $enabled }}
-          {{- $disabledControllers = append $disabledControllers (printf "-certificaterequests-issuer-%s" $name) }}
-          {{- $disabledControllers = append $disabledControllers (printf "-certificatesigningrequests-issuer-%s" $name) }}
-          {{- end }}
-          {{- end }}
-          {{- if $disabledControllers }}
-          - --controllers={{ join "," $disabledControllers }}
-          {{- end }}
           {{- include "cert-manager.external-issuers-check" . }}
-          {{- with .Values.extraArgs }}
-          {{- toYaml . | nindent 10 }}
+          {{- with include "cert-manager.controller-extra-args" . }}
+          {{- . | nindent 10 }}
           {{- end }}
           {{- with .Values.ingressShim }}
           {{- if .defaultIssuerName }}
@@ -155,9 +145,6 @@ spec:
           {{- end }}
           {{- with .Values.dns01RecursiveNameservers }}
           - --dns01-recursive-nameservers={{ . }}
-          {{- end }}
-          {{- if .Values.disableAutoApproval }}
-          - --controllers=-certificaterequests-approver
           {{- end }}
           {{- with .Values.acmesolver.runtimeClassName }}
           - --acme-http01-solver-runtime-class-name={{ . | quote }}
