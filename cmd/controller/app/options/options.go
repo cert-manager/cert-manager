@@ -18,6 +18,7 @@ package options
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	config "github.com/cert-manager/cert-manager/internal/apis/config/controller"
@@ -69,8 +70,31 @@ func AddConfigFlags(fs *pflag.FlagSet, c *config.ControllerConfiguration) {
 		"will be attempted.")
 	fs.StringVar(&c.KubeConfig, "kubeconfig", c.KubeConfig, ""+
 		"Paths to a kubeconfig. Only required if out-of-cluster.")
-	fs.Float32Var(&c.KubernetesAPIQPS, "kube-api-qps", c.KubernetesAPIQPS, "indicates the maximum queries-per-second requests to the Kubernetes apiserver")
-	fs.IntVar(&c.KubernetesAPIBurst, "kube-api-burst", c.KubernetesAPIBurst, "the maximum burst queries-per-second of requests sent to the Kubernetes apiserver")
+	fs.Func("kube-api-qps", ""+
+		"The maximum number of queries per second sent to the Kubernetes API server, as a `float32`. "+
+		"If --kube-api-qps and --kube-api-burst are not set, client-side rate limiting is disabled if the "+
+		"API server has API Priority and Fairness enabled. Otherwise it is limited to 20 queries per second with a burst of 50. "+
+		"If both are -1, client-side rate limiting is disabled. Otherwise both must be 1 or greater. "+
+		"Leader election is not limited, and events have their own limit of the same size.",
+		func(s string) error {
+			v, err := strconv.ParseFloat(s, 32)
+			if err != nil {
+				return err
+			}
+			c.KubernetesAPIQPS = new(float32(v))
+			return nil
+		})
+	fs.Func("kube-api-burst", ""+
+		"The maximum burst of queries sent to the Kubernetes API server, as an `int32`. "+
+		"Must be set if --kube-api-qps is set, and must not be less than it.",
+		func(s string) error {
+			v, err := strconv.ParseInt(s, 0, 32)
+			if err != nil {
+				return err
+			}
+			c.KubernetesAPIBurst = new(int32(v))
+			return nil
+		})
 	fs.StringVar(&c.ClusterResourceNamespace, "cluster-resource-namespace", c.ClusterResourceNamespace, ""+
 		"Namespace to store resources owned by cluster scoped resources such as ClusterIssuer in. "+
 		"This must be specified if ClusterIssuers are enabled.")

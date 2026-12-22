@@ -29,6 +29,7 @@ func ValidateCAInjectorConfiguration(cfg *config.CAInjectorConfiguration, fldPat
 
 	allErrors = append(allErrors, logsapi.Validate(&cfg.Logging, nil, fldPath.Child("logging"))...)
 	allErrors = append(allErrors, sharedvalidation.ValidateLeaderElectionConfig(&cfg.LeaderElectionConfig, fldPath.Child("leaderElectionConfig"))...)
+	allErrors = append(allErrors, sharedvalidation.ValidateKubernetesAPIRateLimits(cfg.KubernetesAPIQPS, cfg.KubernetesAPIBurst, fldPath)...)
 
 	if cfg.Namespace != "" && len(cfg.IgnoreNamespaces) > 0 {
 		allErrors = append(allErrors, field.Forbidden(

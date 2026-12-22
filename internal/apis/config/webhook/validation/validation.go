@@ -29,6 +29,7 @@ func ValidateWebhookConfiguration(cfg *config.WebhookConfiguration, fldPath *fie
 
 	allErrors = append(allErrors, logsapi.Validate(&cfg.Logging, nil, fldPath.Child("logging"))...)
 	allErrors = append(allErrors, sharedvalidation.ValidateTLSConfig(&cfg.TLSConfig, fldPath.Child("tlsConfig"))...)
+	allErrors = append(allErrors, sharedvalidation.ValidateKubernetesAPIRateLimits(cfg.KubernetesAPIQPS, cfg.KubernetesAPIBurst, fldPath)...)
 
 	if cfg.HealthzPort < 0 || cfg.HealthzPort > 65535 {
 		allErrors = append(allErrors, field.Invalid(fldPath.Child("healthzPort"), cfg.HealthzPort, "must be a valid port number"))

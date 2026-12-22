@@ -1,6 +1,4 @@
 {
-	"kubernetesAPIQPS": 20,
-	"kubernetesAPIBurst": 50,
 	"clusterResourceNamespace": "kube-system",
 	"leaderElectionConfig": {
 		"enabled": true,

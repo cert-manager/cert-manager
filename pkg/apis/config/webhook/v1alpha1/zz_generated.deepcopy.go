@@ -76,6 +76,16 @@ func (in *WebhookConfiguration) DeepCopyInto(out *WebhookConfiguration) {
 		**out = **in
 	}
 	in.TLSConfig.DeepCopyInto(&out.TLSConfig)
+	if in.KubernetesAPIQPS != nil {
+		in, out := &in.KubernetesAPIQPS, &out.KubernetesAPIQPS
+		*out = new(float32)
+		**out = **in
+	}
+	if in.KubernetesAPIBurst != nil {
+		in, out := &in.KubernetesAPIBurst, &out.KubernetesAPIBurst
+		*out = new(int32)
+		**out = **in
+	}
 	in.Logging.DeepCopyInto(&out.Logging)
 	if in.FeatureGates != nil {
 		in, out := &in.FeatureGates, &out.FeatureGates

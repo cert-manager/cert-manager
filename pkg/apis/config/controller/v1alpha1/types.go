@@ -37,11 +37,18 @@ type ControllerConfiguration struct {
 	// Deprecated: use `kubeConfig` instead.
 	APIServerHost string `json:"apiServerHost,omitempty"`
 
-	// Indicates the maximum queries-per-second requests to the Kubernetes apiserver
+	// The maximum number of queries per second sent to the Kubernetes API server.
+	// If kubernetesAPIQPS and kubernetesAPIBurst are not set, client-side rate
+	// limiting is disabled if the API server has API Priority and Fairness
+	// enabled. Otherwise it is limited to 20 queries per second with a burst of 50.
+	// If both are -1, client-side rate limiting is disabled.
+	// Otherwise both must be 1 or greater.
+	// Leader election is not limited, and events have their own limit of the same size.
 	// TODO: floats are not recommended. Maybe we should use resource.Quantity? https://kubernetes.io/docs/reference/kubernetes-api/common-definitions/quantity/
 	KubernetesAPIQPS *float32 `json:"kubernetesAPIQPS,omitempty"`
 
-	// The maximum burst queries-per-second of requests sent to the Kubernetes apiserver
+	// The maximum burst of queries sent to the Kubernetes API server.
+	// Must be set if kubernetesAPIQPS is set, and must not be less than it.
 	KubernetesAPIBurst *int32 `json:"kubernetesAPIBurst,omitempty"`
 
 	// If set, this limits the scope of cert-manager to a single namespace and
