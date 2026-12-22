@@ -51,6 +51,7 @@ const (
 
 	// Owner: @spockz, @irbekrm
 	// Alpha: v1.9
+	// Beta: v1.15
 	//
 	// LiteralCertificateSubject will enable providing a subject in the Certificate that will be used literally in the CertificateSigningRequest. The subject can be provided via `LiteralSubject` field on `Certificate`'s spec.
 	// This feature gate must be used together with LiteralCertificateSubject webhook feature gate.
