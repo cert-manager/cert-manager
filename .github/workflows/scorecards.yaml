@@ -5,6 +5,7 @@ name: Scorecards supply-chain security
 on:
   # Only the default branch is supported.
   branch_protection_rule:
+  pull_request: # Demo only.
   push:
     # We don't have a consistent name on our default branches, so include both variants for now.
     branches: ["main", "master"]
@@ -17,7 +18,6 @@ jobs:
     name: Scorecards analysis
     runs-on: ubuntu-latest
     # Private repositories cannot upload to code scanning without GitHub Advanced Security.
-    if: github.repository_owner == 'cert-manager' && !github.event.repository.private && github.ref_name == github.event.repository.default_branch
     permissions:
       # Needed to upload the results to code-scanning dashboard.
       security-events: write
