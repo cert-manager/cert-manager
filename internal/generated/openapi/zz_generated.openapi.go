@@ -24160,7 +24160,7 @@ func schema_sigsk8sio_gateway_api_apis_v1_ForwardBodyConfig(ref common.Reference
 				Properties: map[string]spec.Schema{
 					"maxSize": {
 						SchemaProps: spec.SchemaProps{
-							Description: "MaxSize specifies how large in bytes the largest body that will be buffered and sent to the authorization server. If the body size is larger than `maxSize`, then the body sent to the authorization server must be truncated to `maxSize` bytes.\n\nExperimental note: This behavior needs to be checked against various dataplanes; it may need to be changed. See https://github.com/kubernetes-sigs/gateway-api/pull/4001#discussion_r2291405746 for more.\n\nIf 0, the body will not be sent to the authorization server.",
+							Description: "MaxSize specifies how large in bytes the largest body that will be buffered and sent to the authorization server. If the body size is larger than `maxSize`, then the request must be rejected with a 413 status code, and fail processing of the filter.\n\nIf unset, or set to 0, the body will not be sent to the authorization server.",
 							Type:        []string{"integer"},
 							Format:      "int32",
 						},
@@ -25512,7 +25512,7 @@ func schema_sigsk8sio_gateway_api_apis_v1_HTTPAuthConfig(ref common.ReferenceCal
 							},
 						},
 						SchemaProps: spec.SchemaProps{
-							Description: "AllowedResponseHeaders specifies what headers from the authorization response will be copied into the request to the backend.\n\nIf this list is empty, then all headers from the authorization server except Authority or Host must be copied.",
+							Description: "AllowedResponseHeaders specifies which headers from the authorization response will be copied into the request to the backend.\n\nIf this list is empty, then no headers are to be copied from the authorization response.\n\nIn order to prevent request smuggling, configuration MUST be rejected if any of the following control headers are listed: * `Content-Length` * `Transfer-Encoding` * `TE` * `Connection` * `Keep-Alive` * `Upgrade` * `Proxy-Connection` * `Trailer` * `HTTP2-Settings` * `Expect` * `Host` * `Authority` * `:authority` * `Proxy-Authenticate` * `Proxy-Authorization`\n\nHeaders named by the authorization response's `Connection` header MUST also be rejected.",
 							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
@@ -25745,7 +25745,7 @@ func schema_sigsk8sio_gateway_api_apis_v1_HTTPExternalAuthFilter(ref common.Refe
 					},
 					"forwardBody": {
 						SchemaProps: spec.SchemaProps{
-							Description: "ForwardBody controls if requests to the authorization server should include the body of the client request; and if so, how big that body is allowed to be.\n\nIt is expected that implementations will buffer the request body up to `forwardBody.maxSize` bytes. Bodies over that size must be rejected with a 4xx series error (413 or 403 are common examples), and fail processing of the filter.\n\nIf unset, or `forwardBody.maxSize` is set to `0`, then the body will not be forwarded.\n\nFeature Name: HTTPRouteExternalAuthForwardBody",
+							Description: "ForwardBody controls if requests to the authorization server should include the body of the client request; and if so, how big that body is allowed to be.\n\nIt is expected that implementations will buffer the request body up to `forwardBody.maxSize` bytes. Bodies over that size must be rejected with a 413 status code, and fail processing of the filter.\n\nIf unset, or `forwardBody.maxSize` is set to `0`, then the body will not be forwarded.\n\nFeature Name: HTTPRouteExternalAuthForwardBody",
 							Ref:         ref("sigs.k8s.io/gateway-api/apis/v1.ForwardBodyConfig"),
 						},
 					},
