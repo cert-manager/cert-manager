@@ -160,7 +160,7 @@ spec:
           - --controllers=-certificaterequests-approver
           {{- end }}
           {{- with .Values.acmesolver.runtimeClassName }}
-          - --acme-http01-solver-runtime-class-name={{ . | quote }}
+          - {{ printf "--acme-http01-solver-runtime-class-name=%s" . | quote }}
           {{- end }}
           ports:
           - containerPort: 9402
