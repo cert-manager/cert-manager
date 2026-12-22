@@ -52,3 +52,22 @@ shared_verify_targets += verify-zizmor
 ## @category [shared] Generate/ Verify
 fix-zizmor: | $(NEEDS_ZIZMOR)
 	$(ZIZMOR) $(zizmor_flags) --fix=all $(zizmor_inputs)
+
+# Only repositories in the cert-manager organization get the shared workflows.
+# Other repositories, including private ones, can use the rest of this module
+# without having their own workflows overwritten or deleted.
+ifneq (,$(filter github.com/cert-manager/%,$(repo_name)))
+
+gh_workflows_base_dir := $(dir $(lastword $(MAKEFILE_LIST)))base
+
+.PHONY: generate-gh-workflows
+## Generate the shared GitHub Actions workflows in the repository
+## @category [shared] Generate/ Verify
+generate-gh-workflows:
+	cp -r $(gh_workflows_base_dir)/. ./
+	# TODO: Remove when cert-manager/cert-manager uses scorecards.yaml
+	rm -f ./.github/workflows/scorecards.yml
+
+shared_generate_targets += generate-gh-workflows
+
+endif # github.com/cert-manager/%

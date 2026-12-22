@@ -18,9 +18,9 @@ targets:
       repo_hash: b50dd2e8567315adccb18e3a94aa8cc149c4183e
       repo_path: modules/generate-verify
     - folder_name: gh-workflows
-      repo_url: https://github.com/cert-manager/makefile-modules.git
-      repo_ref: main
-      repo_hash: b50dd2e8567315adccb18e3a94aa8cc149c4183e
+      repo_url: https://github.com/erikgb/cert-manager-makefile-modules.git
+      repo_ref: add-scorecard
+      repo_hash: f3de33cd90fe4e23004467f580abcb16446a7687
       repo_path: modules/gh-workflows
     - folder_name: go
       repo_url: https://github.com/cert-manager/makefile-modules.git
