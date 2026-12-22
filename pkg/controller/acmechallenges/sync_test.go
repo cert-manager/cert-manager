@@ -105,7 +105,11 @@ func TestSyncHappyPath(t *testing.T) {
 	oldPresentedAt := metav1.NewTime(time.Now().Add(-time.Minute))
 	presentedNow := metav1.NewTime(time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC))
 
-	simulatedCleanupError := errors.New("simulated-cleanup-error")
+	simulatedCleanupError := &godo.ErrorResponse{
+		Response:  &http.Response{StatusCode: http.StatusTooManyRequests, Request: &http.Request{}},
+		Message:   "Too many requests",
+		RequestID: "SOMEREQUESTID",
+	}
 	tests := map[string]testT{
 		"cleanup if the challenge is deleted and remove the finalizer (step1: finalizer set)": {
 			challenge: gen.ChallengeFrom(deletedChallenge,
@@ -174,7 +178,7 @@ func TestSyncHappyPath(t *testing.T) {
 				},
 			},
 		},
-		"if the challenge is deleted and the cleanup fails, set the reason": {
+		"if the challenge is deleted and the cleanup fails, set the reason without the unique request ID": {
 			challenge: gen.ChallengeFrom(deletedChallenge,
 				gen.SetChallengeProcessing(true),
 				gen.SetChallengeURL("testurl"),
@@ -203,7 +207,7 @@ func TestSyncHappyPath(t *testing.T) {
 								gen.SetChallengeProcessing(true),
 								gen.SetChallengeType(cmacme.ACMEChallengeTypeHTTP01),
 								gen.SetChallengeURL("testurl"),
-								gen.SetChallengeReason(fmt.Sprintf("Error cleaning up challenge: %s", simulatedCleanupError)),
+								gen.SetChallengeReason("Error cleaning up challenge: <redacted DigitalOcean SDK error: godo.ErrorResponse: see events and logs for details>"),
 							))),
 				},
 				ExpectedEvents: []string{
