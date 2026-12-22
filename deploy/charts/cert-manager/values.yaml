@@ -126,8 +126,8 @@ crds:
 # Enabling an external issuer installs its sub-chart and disables the
 # corresponding in-tree controllers by passing
 # `--controllers=-certificaterequests-issuer-<name>,-certificatesigningrequests-issuer-<name>`
-# to the cert-manager controller. This composes with any `--controllers` flag
-# in `extraArgs`.
+# to the cert-manager controller. These are merged with any
+# `--controllers=...` flag in `extraArgs` into a single flag.
 externalIssuers:
   # Install the external vault-issuer (https://github.com/cert-manager/vault-issuer)
   # and disable the in-tree Vault issuer controllers.
