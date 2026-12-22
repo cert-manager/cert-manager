@@ -25,7 +25,9 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/pires/go-proxyproto"
@@ -146,6 +148,56 @@ func TestSolver(t *testing.T) {
 			}
 		})
 	}
+}
+
+// acceptSignalListener closes accepted on the first Accept call.
+// Serve stores its http.Server before Accept, so that close is the
+// happens-before edge for reading the installed timeouts.
+type acceptSignalListener struct {
+	net.Listener
+	once     sync.Once
+	accepted chan struct{}
+}
+
+func (l *acceptSignalListener) Accept() (net.Conn, error) {
+	l.once.Do(func() { close(l.accepted) })
+	return l.Listener.Accept()
+}
+
+func Test_serveSetsTimeouts(t *testing.T) {
+	t.Parallel()
+
+	lc := net.ListenConfig{}
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	accepted := make(chan struct{})
+	solver := &HTTP01Solver{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = solver.Serve(logr.Discard(), &acceptSignalListener{Listener: ln, accepted: accepted})
+	}()
+	// Close the listener, not solver.Server: Serve assigns
+	// solver.Server in the other goroutine.
+	t.Cleanup(func() {
+		_ = ln.Close()
+		<-done
+	})
+
+	select {
+	case <-accepted:
+	case <-done:
+		select {
+		case <-accepted:
+		default:
+			t.Fatal("Serve returned before Accept")
+		}
+	}
+
+	require.Equal(t, 8*time.Second, solver.ReadTimeout)
+	require.Equal(t, 8*time.Second, solver.IdleTimeout)
+	require.Equal(t, 32*time.Second, solver.ReadHeaderTimeout)
 }
 
 func Test_parseHost(t *testing.T) {

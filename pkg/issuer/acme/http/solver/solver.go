@@ -38,6 +38,9 @@ const (
 	// * controller-runtime:
 	//   https://github.com/kubernetes-sigs/controller-runtime/blob/1ea2be573f7887a9fbd766e9a921c5af344da6eb/pkg/internal/httpserver/server.go#L14
 	defaultReadHeaderTimeout = 32 * time.Second
+	// defaultReadTimeout and defaultIdleTimeout bound the body discard and idle keep-alive.
+	defaultReadTimeout = 8 * time.Second
+	defaultIdleTimeout = 8 * time.Second
 )
 
 type HTTP01Solver struct {
@@ -60,6 +63,16 @@ func (h *HTTP01Solver) Listen(ctx context.Context, log logr.Logger) error {
 	return h.Serve(log, ln)
 }
 
+func (h *HTTP01Solver) serverConfig(log logr.Logger, addr string) http.Server {
+	return http.Server{
+		Addr:              addr,
+		Handler:           h.challengeHandler(log),
+		ReadHeaderTimeout: defaultReadHeaderTimeout, // Mitigation for G112: Potential slowloris attack
+		ReadTimeout:       defaultReadTimeout,
+		IdleTimeout:       defaultIdleTimeout,
+	}
+}
+
 func (h *HTTP01Solver) Serve(log logr.Logger, ln net.Listener) error {
 	log.Info("starting listener",
 		"expected_domain", h.Domain,
@@ -68,11 +81,7 @@ func (h *HTTP01Solver) Serve(log logr.Logger, ln net.Listener) error {
 		"listen_port", h.ListenPort,
 	)
 
-	h.Server = http.Server{
-		Addr:              ln.Addr().String(),
-		Handler:           h.challengeHandler(log),
-		ReadHeaderTimeout: defaultReadHeaderTimeout, // Mitigation for G112: Potential slowloris attack
-	}
+	h.Server = h.serverConfig(log, ln.Addr().String())
 
 	if h.ProxyProtocol {
 		// Default policy is REQUIRE
