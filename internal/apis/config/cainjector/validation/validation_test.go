@@ -43,6 +43,20 @@ func TestValidateCAInjectorConfiguration(t *testing.T) {
 			nil,
 		},
 		{
+			"with invalid Kubernetes API rate limits",
+			&config.CAInjectorConfiguration{
+				Logging: logsapi.LoggingConfiguration{
+					Format: "text",
+				},
+				KubernetesAPIQPS: new(float32(1)),
+			},
+			func(*config.CAInjectorConfiguration) field.ErrorList {
+				return field.ErrorList{
+					field.Required(field.NewPath("kubernetesAPIBurst"), "must be set when kubernetesAPIQPS is set"),
+				}
+			},
+		},
+		{
 			"with invalid logging config",
 			&config.CAInjectorConfiguration{
 				Logging: logsapi.LoggingConfiguration{

@@ -72,3 +72,36 @@ func ValidateLeaderElectionConfig(leaderElectionConfig *shared.LeaderElectionCon
 
 	return allErrors
 }
+
+// ValidateKubernetesAPIRateLimits validates the kubernetesAPIQPS and
+// kubernetesAPIBurst fields, which are children of fldPath in all the component
+// configurations.
+func ValidateKubernetesAPIRateLimits(qps *float32, burst *int32, fldPath *field.Path) field.ErrorList {
+	qpsPath, burstPath := fldPath.Child("kubernetesAPIQPS"), fldPath.Child("kubernetesAPIBurst")
+
+	switch {
+	case qps == nil && burst == nil:
+		return nil
+	case qps == nil:
+		return field.ErrorList{field.Required(qpsPath, "must be set when kubernetesAPIBurst is set")}
+	case burst == nil:
+		return field.ErrorList{field.Required(burstPath, "must be set when kubernetesAPIQPS is set")}
+	case *qps == -1 && *burst == -1:
+		return nil
+	}
+
+	const limitMessage = "must be greater than or equal to 1, or both kubernetesAPIQPS and kubernetesAPIBurst must be -1"
+
+	var allErrors field.ErrorList
+	// The conditions are negated so that NaN is rejected.
+	if !(*qps >= 1) {
+		allErrors = append(allErrors, field.Invalid(qpsPath, *qps, limitMessage))
+	}
+	if *burst < 1 {
+		allErrors = append(allErrors, field.Invalid(burstPath, *burst, limitMessage))
+	}
+	if len(allErrors) == 0 && float64(*burst) < float64(*qps) {
+		allErrors = append(allErrors, field.Invalid(burstPath, *burst, "must be greater than or equal to kubernetesAPIQPS"))
+	}
+	return allErrors
+}

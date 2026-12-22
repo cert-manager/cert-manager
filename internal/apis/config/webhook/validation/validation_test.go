@@ -54,6 +54,21 @@ func TestValidateWebhookConfiguration(t *testing.T) {
 			nil,
 		},
 		{
+			"with invalid Kubernetes API rate limits",
+			&config.WebhookConfiguration{
+				Logging: logsapi.LoggingConfiguration{
+					Format: "text",
+				},
+				KubernetesAPIQPS:    new(float32(1)),
+				PEMSizeLimitsConfig: validPEMSizeLimitsConfig(),
+			},
+			func(*config.WebhookConfiguration) field.ErrorList {
+				return field.ErrorList{
+					field.Required(field.NewPath("kubernetesAPIBurst"), "must be set when kubernetesAPIQPS is set"),
+				}
+			},
+		},
+		{
 			"with invalid logging config",
 			&config.WebhookConfiguration{
 				Logging: logsapi.LoggingConfiguration{

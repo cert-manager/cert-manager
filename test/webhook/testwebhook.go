@@ -151,7 +151,7 @@ func startWebhookServer(t *testing.T, args []string, argumentsForNewServerWithOp
 	webhookConfig.MetricsListenAddress = "0"
 
 	errCh := make(chan error)
-	srv, err := webhook.NewCertManagerWebhookServer(log, *webhookConfig, argumentsForNewServerWithOptions...)
+	srv, err := webhook.NewCertManagerWebhookServer(stoppableCtx, log, *webhookConfig, argumentsForNewServerWithOptions...)
 	if err != nil {
 		t.Fatal(err)
 	}

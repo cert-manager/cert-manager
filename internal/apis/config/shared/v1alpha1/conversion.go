@@ -51,21 +51,6 @@ func Convert_v1alpha1_LeaderElectionConfig_To_shared_LeaderElectionConfig(in *v1
 	return autoConvert_v1alpha1_LeaderElectionConfig_To_shared_LeaderElectionConfig(in, out, s)
 }
 
-func Convert_Pointer_float32_To_float32(in **float32, out *float32, s conversion.Scope) error {
-	if *in == nil {
-		*out = 0
-		return nil
-	}
-	*out = float32(**in)
-	return nil
-}
-
-func Convert_float32_To_Pointer_float32(in *float32, out **float32, s conversion.Scope) error {
-	temp := float32(*in)
-	*out = &temp
-	return nil
-}
-
 func Convert_Pointer_int32_To_int(in **int32, out *int, s conversion.Scope) error {
 	if *in == nil {
 		*out = 0

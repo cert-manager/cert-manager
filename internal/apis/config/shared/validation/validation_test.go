@@ -17,6 +17,7 @@ limitations under the License.
 package validation
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -191,6 +192,42 @@ func TestValidateLeaderElectionConfig(t *testing.T) {
 				expErrs = tt.errs(tt.config)
 			}
 			assert.ElementsMatch(t, expErrs, errList)
+		})
+	}
+}
+
+func TestValidateKubernetesAPIRateLimits(t *testing.T) {
+	const (
+		qpsField   = "config.kubernetesAPIQPS"
+		burstField = "config.kubernetesAPIBurst"
+	)
+
+	tests := map[string]struct {
+		qps       *float32
+		burst     *int32
+		errFields []string
+	}{
+		"unset":                   {},
+		"disabled":                {qps: new(float32(-1)), burst: new(int32(-1))},
+		"minimum":                 {qps: new(float32(1)), burst: new(int32(1))},
+		"fractional QPS":          {qps: new(float32(1.5)), burst: new(int32(2))},
+		"only QPS":                {qps: new(float32(1)), errFields: []string{burstField}},
+		"only burst":              {burst: new(int32(1)), errFields: []string{qpsField}},
+		"only QPS disabled":       {qps: new(float32(-1)), burst: new(int32(50)), errFields: []string{qpsField}},
+		"only burst disabled":     {qps: new(float32(20)), burst: new(int32(-1)), errFields: []string{burstField}},
+		"zero":                    {qps: new(float32(0)), burst: new(int32(0)), errFields: []string{qpsField, burstField}},
+		"fractional negative QPS": {qps: new(float32(-0.5)), burst: new(int32(1)), errFields: []string{qpsField}},
+		"QPS between 0 and 1":     {qps: new(float32(0.5)), burst: new(int32(1)), errFields: []string{qpsField}},
+		"QPS is not a number":     {qps: new(float32(math.NaN())), burst: new(int32(1)), errFields: []string{qpsField}},
+		"burst less than QPS":     {qps: new(float32(1.5)), burst: new(int32(1)), errFields: []string{burstField}},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			var errFields []string
+			for _, err := range ValidateKubernetesAPIRateLimits(tt.qps, tt.burst, field.NewPath("config")) {
+				errFields = append(errFields, err.Field)
+			}
+			assert.Equal(t, tt.errFields, errFields)
 		})
 	}
 }

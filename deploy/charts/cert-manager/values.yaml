@@ -331,8 +331,12 @@ enableCertificateOwnerRef: false
 #      format: text
 #    leaderElectionConfig:
 #      namespace: kube-system
-#    kubernetesAPIQPS: 9000
-#    kubernetesAPIBurst: 9000
+#    # Hard limits on the rate of requests to the Kubernetes API server.
+#    # We recommend that you leave these unset. cert-manager then relies on API
+#    # Priority and Fairness if the API server has it enabled, and otherwise uses
+#    # a limit of 20 with a burst of 50. Set both to -1 to disable the limits.
+#    kubernetesAPIQPS: 20
+#    kubernetesAPIBurst: 50
 #    numberOfConcurrentWorkers: 200
 #    gatewayAPI:
 #      enabled: true
@@ -839,6 +843,12 @@ webhook:
   #  # This should be uncommented and set as a default by the chart once
   #  # the apiVersion of WebhookConfiguration graduates beyond v1alpha1.
   #  securePort: 10250
+  #  # Hard limits on the rate of requests to the Kubernetes API server.
+  #  # We recommend that you leave these unset. cert-manager then relies on API
+  #  # Priority and Fairness if the API server has it enabled, and otherwise uses
+  #  # a limit of 20 with a burst of 50. Set both to -1 to disable the limits.
+  #  kubernetesAPIQPS: 20
+  #  kubernetesAPIBurst: 50
   #  # Configure the metrics server for TLS
   #  # See https://cert-manager.io/docs/devops-tips/prometheus-metrics/#tls
   #  metricsTLSConfig:
@@ -1254,6 +1264,12 @@ cainjector:
   #   format: text
   #  leaderElectionConfig:
   #   namespace: kube-system
+  #  # Hard limits on the rate of requests to the Kubernetes API server.
+  #  # We recommend that you leave these unset. cert-manager then relies on API
+  #  # Priority and Fairness if the API server has it enabled, and otherwise uses
+  #  # a limit of 20 with a burst of 50. Set both to -1 to disable the limits.
+  #  kubernetesAPIQPS: 20
+  #  kubernetesAPIBurst: 50
   #  # Configure the metrics server for TLS
   #  # See https://cert-manager.io/docs/devops-tips/prometheus-metrics/#tls
   #  metricsTLSConfig:

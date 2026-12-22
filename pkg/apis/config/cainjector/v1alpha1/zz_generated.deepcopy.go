@@ -29,6 +29,16 @@ import (
 func (in *CAInjectorConfiguration) DeepCopyInto(out *CAInjectorConfiguration) {
 	*out = *in
 	out.TypeMeta = in.TypeMeta
+	if in.KubernetesAPIQPS != nil {
+		in, out := &in.KubernetesAPIQPS, &out.KubernetesAPIQPS
+		*out = new(float32)
+		**out = **in
+	}
+	if in.KubernetesAPIBurst != nil {
+		in, out := &in.KubernetesAPIBurst, &out.KubernetesAPIBurst
+		*out = new(int32)
+		**out = **in
+	}
 	if in.IgnoreNamespaces != nil {
 		in, out := &in.IgnoreNamespaces, &out.IgnoreNamespaces
 		*out = make([]string, len(*in))

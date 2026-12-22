@@ -24,18 +24,22 @@ limitations under the License.
 // acme_client_request_duration_seconds{"scheme", "host", "action", "method", "status"}
 // venafi_client_request_duration_seconds{"scheme", "host", "path", "method", "status"}
 // controller_sync_call_count{"controller"}
+// rest_client_rate_limiter_duration_seconds{"verb", "host"}
 package metrics
 
 import (
 	"net"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/go-logr/logr"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	dto "github.com/prometheus/client_model/go"
 	"k8s.io/utils/clock"
+	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
 	"github.com/cert-manager/cert-manager/internal/buildinfo"
 	cmcollectors "github.com/cert-manager/cert-manager/internal/collectors"
@@ -243,6 +247,16 @@ func (m *Metrics) ACMERequestCounter() *prometheus.CounterVec {
 	return m.acmeClientRequestCount
 }
 
+// gatherRateLimiterLatency gathers the client-go rate limiter metric, which
+// controller-runtime keeps in its own registry. The other metrics in that
+// registry are left out because some of them duplicate the ones in m.registry.
+func gatherRateLimiterLatency() ([]*dto.MetricFamily, error) {
+	families, err := ctrlmetrics.Registry.Gather()
+	return slices.DeleteFunc(families, func(family *dto.MetricFamily) bool {
+		return family.GetName() != "rest_client_rate_limiter_duration_seconds"
+	}), err
+}
+
 // NewServer registers Prometheus metrics and returns a new Prometheus metrics HTTP server.
 func (m *Metrics) NewServer(ln net.Listener) *http.Server {
 	m.registry.MustRegister(m.clockTimeSeconds)
@@ -276,7 +290,7 @@ func (m *Metrics) NewServer(ln net.Listener) *http.Server {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/metrics", promhttp.HandlerFor(m.registry, promhttp.HandlerOpts{}))
+	mux.Handle("/metrics", promhttp.HandlerFor(prometheus.Gatherers{m.registry, prometheus.GathererFunc(gatherRateLimiterLatency)}, promhttp.HandlerOpts{}))
 
 	server := &http.Server{
 		Addr:           ln.Addr().String(),

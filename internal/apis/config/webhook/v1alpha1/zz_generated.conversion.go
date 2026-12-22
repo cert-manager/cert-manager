@@ -116,6 +116,8 @@ func autoConvert_v1alpha1_WebhookConfiguration_To_webhook_WebhookConfiguration(i
 	}
 	out.KubeConfig = in.KubeConfig
 	out.APIServerHost = in.APIServerHost
+	out.KubernetesAPIQPS = (*float32)(unsafe.Pointer(in.KubernetesAPIQPS))
+	out.KubernetesAPIBurst = (*int32)(unsafe.Pointer(in.KubernetesAPIBurst))
 	out.EnablePprof = in.EnablePprof
 	out.PprofAddress = in.PprofAddress
 	out.Logging = in.Logging
@@ -150,6 +152,8 @@ func autoConvert_webhook_WebhookConfiguration_To_v1alpha1_WebhookConfiguration(i
 	}
 	out.KubeConfig = in.KubeConfig
 	out.APIServerHost = in.APIServerHost
+	out.KubernetesAPIQPS = (*float32)(unsafe.Pointer(in.KubernetesAPIQPS))
+	out.KubernetesAPIBurst = (*int32)(unsafe.Pointer(in.KubernetesAPIBurst))
 	out.EnablePprof = in.EnablePprof
 	out.PprofAddress = in.PprofAddress
 	out.Logging = in.Logging
