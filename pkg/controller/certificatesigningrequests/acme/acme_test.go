@@ -961,6 +961,7 @@ func Test_buildOrder(t *testing.T) {
 
 	tests := map[string]struct {
 		enableDurationFeature bool
+		profile               string
 
 		want    *cmacme.Order
 		wantErr bool
@@ -998,6 +999,22 @@ func Test_buildOrder(t *testing.T) {
 			},
 			wantErr: false,
 		},
+		"Building with profile": {
+			profile: "shortlived",
+			want: &cmacme.Order{
+				Spec: cmacme.OrderSpec{
+					Request:    csrPEM,
+					CommonName: "example.com",
+					DNSNames:   []string{"example.com"},
+					Profile:    "shortlived",
+					IssuerRef: cmmeta.IssuerReference{
+						Name:  "test-name",
+						Kind:  "Issuer",
+						Group: "cert-manager.io",
+					},
+				},
+			},
+		},
 	}
 
 	for name, test := range tests {
@@ -1007,6 +1024,7 @@ func Test_buildOrder(t *testing.T) {
 					IssuerConfig: cmapi.IssuerConfig{
 						ACME: &cmacme.ACMEIssuer{
 							EnableDurationFeature: test.enableDurationFeature,
+							Profile:               test.profile,
 						},
 					},
 				},
@@ -1019,6 +1037,24 @@ func Test_buildOrder(t *testing.T) {
 			// for the current purpose we only test the spec
 			testutil.AssertEqual(t, test.want.Spec, got.Spec)
 		})
+	}
+
+	// The order name is a hash of the spec. A profile change must not
+	// reuse an order built for a different profile.
+	orderWithProfile, err := new(ACME).buildOrder(csr, req, &cmapi.Issuer{
+		Spec: cmapi.IssuerSpec{IssuerConfig: cmapi.IssuerConfig{ACME: &cmacme.ACMEIssuer{Profile: "shortlived"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orderWithoutProfile, err := new(ACME).buildOrder(csr, req, &cmapi.Issuer{
+		Spec: cmapi.IssuerSpec{IssuerConfig: cmapi.IssuerConfig{ACME: &cmacme.ACMEIssuer{}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if orderWithProfile.Name == orderWithoutProfile.Name {
+		t.Fatalf("profile did not change the order name, both were %s", orderWithProfile.Name)
 	}
 
 	longCSROne := gen.CertificateSigningRequest(
