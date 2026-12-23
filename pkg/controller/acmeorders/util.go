@@ -221,7 +221,13 @@ func applyGatewayAPIAnnotationParentRefOverride(o *cmacme.Order, s *cmacme.ACMEC
 		for _, pr := range s.HTTP01.GatewayHTTPRoute.ParentRefs {
 			// Drop the issuer-configured parentRef if it matches the annotation override target.
 			// A nil Kind in issuer config is treated as matching any kind for this name/ns pair.
-			sameNamespace := pr.Namespace != nil && *pr.Namespace == ns
+			// A nil Namespace means the local (Order) namespace in Gateway API,
+			// so resolve it before comparing.
+			effectiveNamespace := gwapi.Namespace(o.GetNamespace())
+			if pr.Namespace != nil {
+				effectiveNamespace = *pr.Namespace
+			}
+			sameNamespace := effectiveNamespace == ns
 			sameName := pr.Name == name
 			sameKind := pr.Kind == nil || *pr.Kind == kind
 
