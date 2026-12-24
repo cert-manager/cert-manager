@@ -53,3 +53,30 @@ kubeConfig: %s`, kubeConfigPath), nil
 		t.Errorf("expected kubeConfig to be set to %q but got %q", absKubeConfigPath, webhookConfig.Config.KubeConfig)
 	}
 }
+
+func TestFSLoaderRelativeFilename(t *testing.T) {
+	filename := filepath.Join("config", "webhook.yaml")
+	loader, err := NewConfigurationFSLoader(func(path string) ([]byte, error) {
+		if path != filename {
+			t.Fatalf("read %q, want %q", path, filename)
+		}
+		return []byte(`apiVersion: webhook.config.cert-manager.io/v1alpha1
+kind: WebhookConfiguration
+kubeConfig: ../client/kubeconfig`), nil
+	}, filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := configfile.New()
+	if err := loader.Load(cfg); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.Abs(filepath.Join("client", "kubeconfig"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Config.KubeConfig; got != want {
+		t.Errorf("kubeConfig = %q, want %q", got, want)
+	}
+}

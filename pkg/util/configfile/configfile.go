@@ -46,11 +46,16 @@ func (f *configurationFSLoader) Load(config ConfigFile) error {
 		return err
 	}
 
-	// make all paths absolute
-	if paths, err := config.GetPathRefs(); err != nil {
+	paths, err := config.GetPathRefs()
+	if err != nil {
 		return err
-	} else {
-		resolveRelativePaths(paths, filepath.Dir(f.filename))
+	}
+	if len(paths) > 0 {
+		root, err := filepath.Abs(filepath.Dir(f.filename))
+		if err != nil {
+			return fmt.Errorf("failed to resolve directory of config file %q: %w", f.filename, err)
+		}
+		resolveRelativePaths(paths, root)
 	}
 
 	return nil
