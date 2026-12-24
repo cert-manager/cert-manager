@@ -22,7 +22,6 @@ import (
 	"crypto/ecdsa"
 	"crypto/rsa"
 	"crypto/sha256"
-	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -471,7 +470,7 @@ func (a *Acme) setup(ctx context.Context, issuer v1.GenericIssuer) setupResult {
 
 	log.V(logf.InfoLevel).Info("verified existing registration with ACME server")
 
-	privateKeyBytes, err := x509.MarshalPKCS8PrivateKey(pk)
+	privateKeyBytes, err := accounts.MarshalPrivateKey(pk)
 	if err != nil {
 		msg := messageAccountUpdateFailed + err.Error()
 		return setupResult{

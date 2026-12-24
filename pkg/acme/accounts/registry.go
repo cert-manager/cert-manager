@@ -101,6 +101,15 @@ func (c stableOptions) equalTo(c2 stableOptions) bool {
 	return c == c2
 }
 
+// MarshalPrivateKey encodes RSA keys as PKCS#1 and all other keys as PKCS#8.
+func MarshalPrivateKey(pk crypto.Signer) ([]byte, error) {
+	if rsaKey, ok := pk.(*rsa.PrivateKey); ok {
+		return x509.MarshalPKCS1PrivateKey(rsaKey), nil
+	}
+
+	return x509.MarshalPKCS8PrivateKey(pk)
+}
+
 func newStableOptions(uid string, options NewClientOptions) (stableOptions, error) {
 	baseOpts := stableOptions{
 		serverURL:     options.Server,
@@ -109,7 +118,7 @@ func newStableOptions(uid string, options NewClientOptions) (stableOptions, erro
 		caBundle:      string(options.CABundle),
 	}
 
-	privateKeyBytes, err := x509.MarshalPKCS8PrivateKey(options.PrivateKey)
+	privateKeyBytes, err := MarshalPrivateKey(options.PrivateKey)
 	if err != nil {
 		return stableOptions{}, fmt.Errorf("failed to marshal private key: %w", err)
 	}
@@ -226,7 +235,7 @@ func (r *registry) IsKeyCheckSumCached(lastPrivateKeyHash string, privateKey cry
 	defer r.lock.RUnlock()
 
 	if privateKey != nil && lastPrivateKeyHash != "" {
-		privateKeyBytes, err := x509.MarshalPKCS8PrivateKey(privateKey)
+		privateKeyBytes, err := MarshalPrivateKey(privateKey)
 		if err != nil {
 			// If we can't encode the key, consider it not cached
 			return false

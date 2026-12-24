@@ -17,6 +17,7 @@ limitations under the License.
 package accounts
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -190,7 +191,7 @@ func TestRegistry_AddClient_UpdatesClientPKChecksum(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pkBytes, err := x509.MarshalPKCS8PrivateKey(pk)
+	pkBytes, err := MarshalPrivateKey(pk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -318,5 +319,36 @@ func TestRegistry_AddClient_UpdatesClientPKChecksum_ECDSA(t *testing.T) {
 	isCached = r.IsKeyCheckSumCached(pkChecksumString, ecdsaKey2)
 	if isCached == true {
 		t.Fatal("checksum reported same for different ECDSA keys")
+	}
+}
+
+func TestMarshalPrivateKey(t *testing.T) {
+	rsaKey, err := pki.GenerateRSAPrivateKey(2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := MarshalPrivateKey(rsaKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := x509.MarshalPKCS1PrivateKey(rsaKey); !bytes.Equal(got, want) {
+		t.Error("RSA keys must be encoded as PKCS#1 to keep existing checksums stable")
+	}
+
+	got, err = MarshalPrivateKey(ecKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := x509.MarshalPKCS8PrivateKey(ecKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Error("ECDSA keys must be encoded as PKCS#8")
 	}
 }
