@@ -406,6 +406,26 @@ func TestValidateControllerConfiguration(t *testing.T) {
 				}
 			},
 		},
+		{
+			"with negative acmeChallengeMaxDuration",
+			&config.ControllerConfiguration{
+				Logging: logsapi.LoggingConfiguration{
+					Format: "text",
+				},
+				IngressShimConfig: config.IngressShimConfig{
+					DefaultIssuerKind: "Issuer",
+				},
+				KubernetesAPIBurst:       1,
+				KubernetesAPIQPS:         1,
+				PEMSizeLimitsConfig:      validPEMSizeLimitsConfig(),
+				ACMEChallengeMaxDuration: -1 * time.Hour,
+			},
+			func(cc *config.ControllerConfiguration) field.ErrorList {
+				return field.ErrorList{
+					field.Invalid(field.NewPath("acmeChallengeMaxDuration"), "-1h0m0s", "must not be negative"),
+				}
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

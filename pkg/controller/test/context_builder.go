@@ -130,6 +130,9 @@ func (b *Builder) Init() {
 		b.T.Fatalf("error adding meta to scheme: %v", err)
 	}
 	b.ACMEOptions.ACMEHTTP01SolverRunAsNonRoot = true // default from cmd/controller/app/options/options.go
+	if b.ACMEOptions.ACMEChallengeMaxDuration == 0 {
+		b.ACMEOptions.ACMEChallengeMaxDuration = 720 * time.Hour // default from cmd/controller/app/options/options.go
+	}
 	b.Client = kubefake.NewClientset(b.KubeObjects...)
 	b.CMClient = cmfake.NewClientset(b.CertManagerObjects...)
 	// FIXME: gwfake.NewClientset lacks CRD support (kubernetes/kubernetes#126850), causing incorrect

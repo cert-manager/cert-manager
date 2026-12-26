@@ -18,11 +18,33 @@ package options
 
 import (
 	"testing"
+	"time"
 
 	config "github.com/cert-manager/cert-manager/internal/apis/config/controller"
 	defaults "github.com/cert-manager/cert-manager/internal/apis/config/controller/v1alpha1"
+	"github.com/spf13/pflag"
 	"k8s.io/apimachinery/pkg/util/sets"
 )
+
+func TestAddConfigFlags_ACMEChallengeMaxDuration(t *testing.T) {
+	cfg, err := NewControllerConfiguration()
+	if err != nil {
+		t.Fatalf("unexpected error creating default controller configuration: %v", err)
+	}
+	if cfg.ACMEChallengeMaxDuration != 720*time.Hour {
+		t.Fatalf("expected default ACMEChallengeMaxDuration to be 720h, got %v", cfg.ACMEChallengeMaxDuration)
+	}
+
+	fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+	AddConfigFlags(fs, cfg)
+
+	if err := fs.Parse([]string{"--acme-challenge-max-duration=48h"}); err != nil {
+		t.Fatalf("unexpected error parsing flag: %v", err)
+	}
+	if cfg.ACMEChallengeMaxDuration != 48*time.Hour {
+		t.Fatalf("expected ACMEChallengeMaxDuration to be 48h after parsing flag, got %v", cfg.ACMEChallengeMaxDuration)
+	}
+}
 
 func TestEnabledControllers(t *testing.T) {
 	tests := map[string]struct {

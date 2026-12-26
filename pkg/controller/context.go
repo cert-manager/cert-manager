@@ -235,6 +235,10 @@ type ACMEOptions struct {
 
 	// DNS01CheckRetryPeriod is the time the controller should wait between checking if a ACME dns entry exists.
 	DNS01CheckRetryPeriod time.Duration
+
+	// ACMEChallengeMaxDuration is the maximum duration the controller will attempt
+	// propagation checks for a stalled ACME challenge before marking it as errored.
+	ACMEChallengeMaxDuration time.Duration
 }
 
 // IngressShimOptions contain default Issuer GVK config for the certificate-shim controllers.
