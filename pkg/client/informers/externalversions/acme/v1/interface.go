@@ -24,9 +24,9 @@ import (
 
 // Interface provides access to all the informers in this group version.
 type Interface interface {
-	// Challenges returns a ChallengeInformer.
+	// Challenges returns a TypedChallengeInformer.
 	Challenges() TypedChallengeInformer
-	// Orders returns a OrderInformer.
+	// Orders returns a TypedOrderInformer.
 	Orders() TypedOrderInformer
 }
 
