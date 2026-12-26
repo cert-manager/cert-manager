@@ -646,6 +646,30 @@ func TestBuildChallengeSpecFromOrder_ParentRefAnnotations(t *testing.T) {
 			want:    parentRefs("eg", "envoy-gateway-system"),
 		},
 		{
+			name:   "issuer parentRef without namespace deduplicates against Order namespace",
+			issuer: gatewayIssuer([]gwapi.ParentReference{{Name: "eg"}}),
+			orderAnnotations: map[string]string{
+				"acme.cert-manager.io/http01-parentrefname": "eg",
+				"acme.cert-manager.io/http01-parentrefkind": "Gateway",
+			},
+			orderNS: "api",
+			want:    parentRefs("eg", "api"),
+		},
+		{
+			name:   "issuer parentRef without namespace kept when annotation namespace differs",
+			issuer: gatewayIssuer([]gwapi.ParentReference{{Name: "eg"}}),
+			orderAnnotations: map[string]string{
+				"acme.cert-manager.io/http01-parentrefname":      "eg",
+				"acme.cert-manager.io/http01-parentrefkind":      "Gateway",
+				"acme.cert-manager.io/http01-parentrefnamespace": "envoy-gateway-system",
+			},
+			orderNS: "api",
+			want: []gwapi.ParentReference{
+				{Name: "eg"},
+				ref("Gateway", "eg", "envoy-gateway-system"),
+			},
+		},
+		{
 			name:   "namespace annotation deduplicates matching issuer parentRef",
 			issuer: gatewayIssuer(parentRefs("eg", "envoy-gateway-system")),
 			orderAnnotations: map[string]string{
