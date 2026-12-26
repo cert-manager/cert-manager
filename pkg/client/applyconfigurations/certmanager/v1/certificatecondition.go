@@ -29,7 +29,7 @@ import (
 //
 // CertificateCondition contains condition information for a Certificate.
 type CertificateConditionApplyConfiguration struct {
-	// Type of the condition, known values are (`Ready`, `Issuing`).
+	// Type of the condition, known values are (`Ready`, `Issuing`, `IssuanceFailed`).
 	Type *certmanagerv1.CertificateConditionType `json:"type,omitempty"`
 	// Status of the condition, one of (`True`, `False`, `Unknown`).
 	Status *metav1.ConditionStatus `json:"status,omitempty"`
