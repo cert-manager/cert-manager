@@ -25,8 +25,12 @@ import (
 	"testing"
 
 	config "github.com/cert-manager/cert-manager/internal/apis/config/controller"
+	"github.com/cert-manager/cert-manager/internal/controller/feature"
 	"github.com/cert-manager/cert-manager/internal/test/testutil"
+	internalvault "github.com/cert-manager/cert-manager/internal/vault"
+	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
 	"github.com/go-logr/logr"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
 	logsapi "k8s.io/component-base/logs/api/v1"
 
 	"github.com/cert-manager/cert-manager/controller-binary/app/options"
@@ -284,4 +288,69 @@ func TestConfigurePEMSizeLimits(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestVaultTokenCacheFollowsFeatureGate(t *testing.T) {
+	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultMutableFeatureGate, feature.VaultTokenCache, false)
+	t.Cleanup(internalvault.DisableTokenCache)
+
+	run := func(t *testing.T, yaml string, args func(string) []string) {
+		t.Helper()
+		if err := utilfeature.DefaultMutableFeatureGate.SetFromMap(map[string]bool{
+			string(feature.VaultTokenCache): false,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		internalvault.DisableTokenCache()
+
+		if _, err := testCmdCommand(t, t.TempDir(), yaml, args); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("default off", func(t *testing.T) {
+		run(t, "", func(string) []string {
+			return []string{"--kubeconfig=valid"}
+		})
+		if internalvault.TokenCacheEnabled() {
+			t.Fatal("cache enabled with VaultTokenCache off")
+		}
+	})
+
+	t.Run("flag on", func(t *testing.T) {
+		run(t, "", func(string) []string {
+			return []string{"--kubeconfig=valid", "--feature-gates=VaultTokenCache=true"}
+		})
+		if !internalvault.TokenCacheEnabled() {
+			t.Fatal("cache disabled with VaultTokenCache on")
+		}
+	})
+
+	t.Run("config file on", func(t *testing.T) {
+		run(t, `
+apiVersion: controller.config.cert-manager.io/v1alpha1
+kind: ControllerConfiguration
+featureGates:
+  VaultTokenCache: true
+`, func(configPath string) []string {
+			return []string{"--kubeconfig=valid", "--config=" + configPath}
+		})
+		if !internalvault.TokenCacheEnabled() {
+			t.Fatal("cache disabled when the config file enables VaultTokenCache")
+		}
+	})
+
+	t.Run("flag overrides config file", func(t *testing.T) {
+		run(t, `
+apiVersion: controller.config.cert-manager.io/v1alpha1
+kind: ControllerConfiguration
+featureGates:
+  VaultTokenCache: true
+`, func(configPath string) []string {
+			return []string{"--kubeconfig=valid", "--config=" + configPath, "--feature-gates=VaultTokenCache=false"}
+		})
+		if internalvault.TokenCacheEnabled() {
+			t.Fatal("cache stayed enabled after the flag turned VaultTokenCache off")
+		}
+	})
 }
