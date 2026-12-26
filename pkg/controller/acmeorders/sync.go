@@ -219,25 +219,16 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 
 	switch {
 	case anyChallengesFailed(challenges):
-		// TODO (@munnerz): instead of waiting for the ACME server to
-		// mark this Order as failed, we could just mark the Order as
-		// failed as there is no way that we will attempt and continue
-		// the order anyway. This might, however, be a breaking change
-		// in edge cases where the status of the order resource in ACME
-		// server cannot be determined from challenge resource statuses
-		// correctly. Do not change this unless there is a real need for
-		// it.
-		log.V(logf.DebugLevel).Info("Update Order status as at least one Challenge has failed")
-		_, err := c.updateOrderStatusFromACMEOrder(o, acmeOrder)
-		if acmeErr, ok := err.(*acmeapi.Error); ok {
-			if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
-				log.Error(err, "failed to update Order status due to a 4xx error, marking Order as failed")
-				c.setOrderState(&o.Status, string(cmacme.Errored))
-				o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %v", err)
-				return nil
-			}
+		switch acmeOrder.Status {
+		case acmeapi.StatusPending:
+			return c.handlePendingOrderWithFailedChallenges(ctx, cl, o, acmeOrder, challenges)
+		case acmeapi.StatusProcessing:
+			c.processingOrder(ctx, o, acmeOrder)
+			return nil
+		default:
+			_, err := c.updateOrderStatusFromACMEOrder(o, acmeOrder)
+			return err
 		}
-		return err
 
 	// anyChallengesFailed(challenges) == false is already implied by the above
 	// case, but explicitly check it in the following cases for if anything changes in future.
@@ -284,6 +275,60 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 
 	log.V(logf.DebugLevel).Info("No action taken")
 
+	return nil
+}
+
+// handlePendingOrderWithFailedChallenges checks whether locally failed challenges
+// can still complete on the ACME server. A terminal local challenge will never
+// be presented again, so leaving an unaccepted challenge and its Order pending
+// can prevent the owning CertificateRequest from ever being retried.
+func (c *controller) handlePendingOrderWithFailedChallenges(ctx context.Context, cl acmecl.Interface, o *cmacme.Order, acmeOrder *acmeapi.Order, challenges []*cmacme.Challenge) error {
+	expires := acmeOrder.Expires
+	if expires.IsZero() {
+		expires = o.CreationTimestamp.Add(ProcessingTimeout)
+	}
+	remaining := expires.Sub(c.clock.Now())
+	if remaining <= 0 {
+		c.setOrderState(&o.Status, string(cmacme.Errored))
+		o.Status.Reason = fmt.Sprintf("ACME order remained pending with failed challenges until expiry at %s", expires.Format(time.RFC3339))
+		return nil
+	}
+
+	requeue := max(RequeuePeriod, acmeOrder.RetryAfter)
+	for _, ch := range challenges {
+		if !acme.IsFailureState(ch.Status.State) {
+			continue
+		}
+
+		authz, err := cl.GetAuthorization(ctx, ch.Spec.AuthorizationURL)
+		if err != nil {
+			if ae, ok := errors.AsType[*acmeapi.Error](err); ok && ae.StatusCode == http.StatusGone {
+				c.setOrderState(&o.Status, string(cmacme.Errored))
+				o.Status.Reason = fmt.Sprintf("ACME authorization for failed Challenge %q is no longer available: %v", ch.Name, err)
+				return nil
+			}
+			// A 404 can come from replica lag (see cert-manager#8939).
+			// Leave the Order pending and let the work queue back off.
+			return err
+		}
+		// Let the server finish an already accepted challenge. Any successful
+		// challenge for this authorization can satisfy the Order.
+		if authz.Status == acmeapi.StatusValid {
+			continue
+		}
+		if authz.Status == acmeapi.StatusPending && slices.ContainsFunc(authz.Challenges, func(remote *acmeapi.Challenge) bool {
+			return remote.Status == acmeapi.StatusProcessing || remote.Status == acmeapi.StatusValid
+		}) {
+			requeue = max(requeue, authz.RetryAfter)
+			continue
+		}
+
+		c.setOrderState(&o.Status, string(cmacme.Errored))
+		o.Status.Reason = fmt.Sprintf("Challenge %q is in state %q and its ACME authorization cannot complete: %s", ch.Name, ch.Status.State, ch.Status.Reason)
+		return nil
+	}
+
+	c.scheduledWorkQueue.Add(types.NamespacedName{Namespace: o.Namespace, Name: o.Name}, min(requeue, max(0, expires.Sub(c.clock.Now()))))
 	return nil
 }
 
