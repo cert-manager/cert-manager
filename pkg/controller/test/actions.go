@@ -17,11 +17,74 @@ limitations under the License.
 package test
 
 import (
+	"encoding/json"
+	"fmt"
+
 	"github.com/google/go-cmp/cmp"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	coretesting "k8s.io/client-go/testing"
 
 	"github.com/cert-manager/cert-manager/internal/test/testutil"
 )
+
+// NewManagedFieldsUpgradePatch returns an expected action for the JSON patch
+// that upgrades the managed fields of the given object from client-side apply
+// to server-side apply (see k8s.io/client-go/util/csaupgrade). It matches if
+// the patch is sent to the object itself and leaves no Update entry for the
+// given field manager in the patched managed fields.
+func NewManagedFieldsUpgradePatch(resource schema.GroupVersionResource, namespace, name, fieldManager string) Action {
+	return NewCustomMatch(
+		coretesting.NewPatchAction(resource, namespace, name, types.JSONPatchType, nil),
+		func(expected, actual coretesting.Action) error {
+			patch, ok := actual.(coretesting.PatchAction)
+			if !ok {
+				return fmt.Errorf("expected a patch action, got %v", actual)
+			}
+			if patch.GetVerb() != "patch" ||
+				patch.GetResource() != resource ||
+				patch.GetNamespace() != namespace ||
+				patch.GetName() != name ||
+				patch.GetSubresource() != "" ||
+				patch.GetPatchType() != types.JSONPatchType {
+				return fmt.Errorf("expected a JSON patch of %s %s/%s, got %v", resource.Resource, namespace, name, actual)
+			}
+
+			var ops []struct {
+				Path  string          `json:"path"`
+				Value json.RawMessage `json:"value"`
+			}
+			if err := json.Unmarshal(patch.GetPatch(), &ops); err != nil {
+				return fmt.Errorf("failed to decode the patch %q: %w", patch.GetPatch(), err)
+			}
+			for _, op := range ops {
+				if op.Path != "/metadata/managedFields" {
+					continue
+				}
+				var entries []metav1.ManagedFieldsEntry
+				if err := json.Unmarshal(op.Value, &entries); err != nil {
+					return fmt.Errorf("failed to decode the managed fields in the patch %q: %w", patch.GetPatch(), err)
+				}
+				hasApply := false
+				for _, entry := range entries {
+					if entry.Manager != fieldManager {
+						continue
+					}
+					if entry.Operation == metav1.ManagedFieldsOperationUpdate {
+						return fmt.Errorf("the patch still has an Update entry for %q", fieldManager)
+					}
+					hasApply = hasApply || entry.Operation == metav1.ManagedFieldsOperationApply
+				}
+				if !hasApply {
+					return fmt.Errorf("the patch has no Apply entry for %q", fieldManager)
+				}
+				return nil
+			}
+			return fmt.Errorf("the patch does not replace /metadata/managedFields: %s", patch.GetPatch())
+		},
+	)
+}
 
 // ActionMatchFn is a type of custom matcher for two Actions.
 type ActionMatchFn func(coretesting.Action, coretesting.Action) error
@@ -86,4 +149,19 @@ func (a *action) Matches(act coretesting.Action) error {
 			return p.Last().String() == ".ManagedFields"
 		}, cmp.Ignore()),
 	)
+}
+
+// CSAStatusManagedFields returns managed fields for an object whose status was
+// written by the given field manager with client-side apply, that is with the
+// Update operation. It is what an object looks like that was reconciled before
+// the ServerSideApply feature gate was enabled.
+func CSAStatusManagedFields(fieldManager string) []metav1.ManagedFieldsEntry {
+	return []metav1.ManagedFieldsEntry{{
+		Manager:     fieldManager,
+		Operation:   metav1.ManagedFieldsOperationUpdate,
+		Subresource: "status",
+		APIVersion:  "cert-manager.io/v1",
+		FieldsType:  "FieldsV1",
+		FieldsV1:    metav1.NewFieldsV1(`{"f:status":{"f:conditions":{}}}`),
+	}}
 }
