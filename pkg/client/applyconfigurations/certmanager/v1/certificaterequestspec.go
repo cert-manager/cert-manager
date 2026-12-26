@@ -56,6 +56,11 @@ type CertificateRequestSpecApplyConfiguration struct {
 	// If the CSR has a ExtKeyUsage extension, its extended key usages
 	// must match the extended key usages in the `usages` field of this
 	// CertificateRequest.
+	//
+	// Feature gates on Certificate fields (such as `NameConstraints` and
+	// `OtherNames`) do not restrict extensions encoded in this CSR. What a
+	// CertificateRequest may ask for is governed by approval (for example, using
+	// approver-policy).
 	Request []byte `json:"request,omitempty"`
 	// Requested basic constraints isCA value. Note that the issuer may choose
 	// to ignore the requested isCA value, just like any other requested attribute.

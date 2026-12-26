@@ -3254,7 +3254,7 @@ func schema_pkg_apis_certmanager_v1_CertificateRequestSpec(ref common.ReferenceC
 					},
 					"request": {
 						SchemaProps: spec.SchemaProps{
-							Description: "The PEM-encoded X.509 certificate signing request to be submitted to the issuer for signing.\n\nIf the CSR has a BasicConstraints extension, its isCA attribute must match the `isCA` value of this CertificateRequest. If the CSR has a KeyUsage extension, its key usages must match the key usages in the `usages` field of this CertificateRequest. If the CSR has a ExtKeyUsage extension, its extended key usages must match the extended key usages in the `usages` field of this CertificateRequest.",
+							Description: "The PEM-encoded X.509 certificate signing request to be submitted to the issuer for signing.\n\nIf the CSR has a BasicConstraints extension, its isCA attribute must match the `isCA` value of this CertificateRequest. If the CSR has a KeyUsage extension, its key usages must match the key usages in the `usages` field of this CertificateRequest. If the CSR has a ExtKeyUsage extension, its extended key usages must match the extended key usages in the `usages` field of this CertificateRequest.\n\nFeature gates on Certificate fields (such as `NameConstraints` and `OtherNames`) do not restrict extensions encoded in this CSR. What a CertificateRequest may ask for is governed by approval (for example, using approver-policy).",
 							Type:        []string{"string"},
 							Format:      "byte",
 						},
@@ -3564,7 +3564,7 @@ func schema_pkg_apis_certmanager_v1_CertificateSpec(ref common.ReferenceCallback
 							},
 						},
 						SchemaProps: spec.SchemaProps{
-							Description: "`otherNames` is an escape hatch for SAN that allows any type. We currently restrict the support to string like otherNames, cf RFC 5280 p 37 Any UTF8 String valued otherName can be passed with by setting the keys oid: x.x.x.x and UTF8Value: somevalue for `otherName`. Most commonly this would be UPN set with oid: 1.3.6.1.4.1.311.20.2.3 You should ensure that any OID passed is valid for the UTF8String type as we do not explicitly validate this.",
+							Description: "`otherNames` is an escape hatch for SAN that allows any type. We currently restrict the support to string like otherNames, cf RFC 5280 p 37 Any UTF8 String valued otherName can be passed with by setting the keys oid: x.x.x.x and UTF8Value: somevalue for `otherName`. Most commonly this would be UPN set with oid: 1.3.6.1.4.1.311.20.2.3 You should ensure that any OID passed is valid for the UTF8String type as we do not explicitly validate this.\n\nThis is a Beta feature enabled by default. Setting `--feature-gates=OtherNames=false` on both the controller and webhook components disables this field on Certificate resources. Feature gates do not restrict `otherName` SANs encoded directly in a CertificateRequest CSR; CSR contents are governed by CertificateRequest approval.",
 							Type:        []string{"array"},
 							Items: &spec.SchemaOrArray{
 								Schema: &spec.Schema{
@@ -3694,7 +3694,7 @@ func schema_pkg_apis_certmanager_v1_CertificateSpec(ref common.ReferenceCallback
 					},
 					"nameConstraints": {
 						SchemaProps: spec.SchemaProps{
-							Description: "x.509 certificate NameConstraint extension which MUST NOT be used in a non-CA certificate. More Info: https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.10\n\nThis is an Alpha Feature and is only enabled with the `--feature-gates=NameConstraints=true` option set on both the controller and webhook components.",
+							Description: "x.509 certificate NameConstraint extension which MUST NOT be used in a non-CA certificate. More Info: https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.10\n\nThis is a Beta feature enabled by default. Setting `--feature-gates=NameConstraints=false` on both the controller and webhook components disables this field on Certificate resources. Feature gates do not restrict NameConstraints extensions encoded directly in a CertificateRequest CSR; CSR contents are governed by CertificateRequest approval.",
 							Ref:         ref("github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1.NameConstraints"),
 						},
 					},

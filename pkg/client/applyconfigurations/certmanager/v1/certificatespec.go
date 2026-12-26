@@ -117,6 +117,12 @@ type CertificateSpecApplyConfiguration struct {
 	// Any UTF8 String valued otherName can be passed with by setting the keys oid: x.x.x.x and UTF8Value: somevalue for `otherName`.
 	// Most commonly this would be UPN set with oid: 1.3.6.1.4.1.311.20.2.3
 	// You should ensure that any OID passed is valid for the UTF8String type as we do not explicitly validate this.
+	//
+	// This is a Beta feature enabled by default. Setting
+	// `--feature-gates=OtherNames=false` on both the controller and webhook
+	// components disables this field on Certificate resources. Feature gates do
+	// not restrict `otherName` SANs encoded directly in a CertificateRequest CSR;
+	// CSR contents are governed by CertificateRequest approval.
 	OtherNames []OtherNameApplyConfiguration `json:"otherNames,omitempty"`
 	// Requested email subject alternative names.
 	EmailAddresses []string `json:"emailAddresses,omitempty"`
@@ -187,9 +193,12 @@ type CertificateSpecApplyConfiguration struct {
 	// x.509 certificate NameConstraint extension which MUST NOT be used in a non-CA certificate.
 	// More Info: https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.10
 	//
-	// This is an Alpha Feature and is only enabled with the
-	// `--feature-gates=NameConstraints=true` option set on both
-	// the controller and webhook components.
+	// This is a Beta feature enabled by default. Setting
+	// `--feature-gates=NameConstraints=false` on both the controller and webhook
+	// components disables this field on Certificate resources. Feature gates do
+	// not restrict NameConstraints extensions encoded directly in a
+	// CertificateRequest CSR; CSR contents are governed by CertificateRequest
+	// approval.
 	NameConstraints *NameConstraintsApplyConfiguration `json:"nameConstraints,omitempty"`
 }
 
