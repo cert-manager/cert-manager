@@ -2825,3 +2825,79 @@ func Test_CurrentCertificateNearingExpiry_ARIWithRenewalWindows(t *testing.T) {
 		assert.Equal(t, "Renewing certificate as renewal was scheduled at "+ariStart.String(), message)
 	})
 }
+
+func Test_SecretContainsTemporaryCertificate(t *testing.T) {
+	key := testcrypto.MustCreatePEMPrivateKey(t)
+	crt := &cmapi.Certificate{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "a"},
+		Spec: cmapi.CertificateSpec{
+			CommonName: "x2.example",
+			DNSNames:   []string{"x2.example"},
+			SecretName: "s",
+			IssuerRef:  cmmeta.IssuerReference{Name: "i", Kind: "Issuer"},
+		},
+	}
+	tmpCert, err := pki.GenerateLocallySignedTemporaryCertificate(crt, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realCert := testcrypto.MustCreateCert(t, key, crt)
+
+	tempSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "s",
+			Namespace: "a",
+			Annotations: map[string]string{
+				cmapi.CertificateNameKey:       "c",
+				cmapi.IssuerNameAnnotationKey:  "i",
+				cmapi.IssuerKindAnnotationKey:  "Issuer",
+				cmapi.IssuerGroupAnnotationKey: "cert-manager.io",
+			},
+		},
+		Data: map[string][]byte{
+			corev1.TLSPrivateKeyKey: key,
+			corev1.TLSCertKey:       tmpCert,
+		},
+	}
+	realSecret := tempSecret.DeepCopy()
+	realSecret.Data[corev1.TLSCertKey] = realCert
+
+	clock := fakeclock.NewFakeClock(time.Now())
+
+	t.Run("readiness chain rejects temporary certificate", func(t *testing.T) {
+		reason, msg, violation := NewReadinessPolicyChain(clock).Evaluate(Input{Certificate: crt, Secret: tempSecret})
+		if !violation {
+			t.Fatalf("expected policy violation for temporary certificate, got none")
+		}
+		if reason != TemporaryCertificate {
+			t.Errorf("unexpected reason: got %q, want %q", reason, TemporaryCertificate)
+		}
+		if msg != "Issuing certificate as Secret contains a temporary certificate" {
+			t.Errorf("unexpected message: got %q", msg)
+		}
+	})
+
+	t.Run("trigger chain re-triggers issuance for temporary certificate", func(t *testing.T) {
+		reason, _, reissue := NewTriggerPolicyChain(clock).Evaluate(Input{Certificate: crt, Secret: tempSecret})
+		if !reissue {
+			t.Fatalf("expected trigger chain to request issuance for temporary certificate")
+		}
+		if reason != TemporaryCertificate {
+			t.Errorf("unexpected reason: got %q, want %q", reason, TemporaryCertificate)
+		}
+	})
+
+	t.Run("temporary certificate chain still accepts existing temporary certificate", func(t *testing.T) {
+		reason, msg, invalid := NewTemporaryCertificatePolicyChain().Evaluate(Input{Certificate: crt, Secret: tempSecret})
+		if invalid {
+			t.Fatalf("expected temporary policy chain to accept valid temporary certificate, got reason=%q msg=%q", reason, msg)
+		}
+	})
+
+	t.Run("readiness chain accepts real certificate without CurrentRevisionRequest", func(t *testing.T) {
+		reason, msg, violation := NewReadinessPolicyChain(clock).Evaluate(Input{Certificate: crt, Secret: realSecret})
+		if violation {
+			t.Fatalf("expected no violation for real certificate, got reason=%q msg=%q", reason, msg)
+		}
+	})
+}
