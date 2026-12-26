@@ -47,6 +47,9 @@ func ValidateTLSConfig(tlsConfig *shared.TLSConfig, fldPath *field.Path) field.E
 			if len(tlsConfig.Dynamic.DNSNames) == 0 {
 				allErrors = append(allErrors, field.Required(dynamicPath.Child("dnsNames"), "must be specified when using dynamic TLS config"))
 			}
+			if tlsConfig.Dynamic.LeafDuration < 0 {
+				allErrors = append(allErrors, field.Invalid(dynamicPath.Child("leafDuration"), tlsConfig.Dynamic.LeafDuration, "must not be negative"))
+			}
 		}
 	}
 

@@ -18,6 +18,7 @@ package validation
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -127,6 +128,22 @@ func TestValidateTLSConfig(t *testing.T) {
 			func(cc *shared.TLSConfig) field.ErrorList {
 				return field.ErrorList{
 					field.Required(field.NewPath("dynamic.secretName"), "must be specified when using dynamic TLS config"),
+				}
+			},
+		},
+		{
+			"with dynamic tls negative leaf duration",
+			&shared.TLSConfig{
+				Dynamic: shared.DynamicServingConfig{
+					SecretNamespace: "cert-manager",
+					SecretName:      "test",
+					DNSNames:        []string{"example.com"},
+					LeafDuration:    -time.Hour,
+				},
+			},
+			func(cc *shared.TLSConfig) field.ErrorList {
+				return field.ErrorList{
+					field.Invalid(field.NewPath("dynamic.leafDuration"), cc.Dynamic.LeafDuration, "must not be negative"),
 				}
 			},
 		},
