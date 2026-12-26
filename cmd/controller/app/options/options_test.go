@@ -21,7 +21,11 @@ import (
 
 	config "github.com/cert-manager/cert-manager/internal/apis/config/controller"
 	defaults "github.com/cert-manager/cert-manager/internal/apis/config/controller/v1alpha1"
+	"github.com/cert-manager/cert-manager/internal/controller/feature"
+	listenersetcontroller "github.com/cert-manager/cert-manager/pkg/controller/certificate-shim/listenerset"
+	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
 	"k8s.io/apimachinery/pkg/util/sets"
+	featuregatetesting "k8s.io/component-base/featuregate/testing"
 )
 
 func TestEnabledControllers(t *testing.T) {
@@ -82,6 +86,71 @@ func TestEnabledControllers(t *testing.T) {
 			if !got.Equal(test.expEnabled) {
 				t.Errorf("got unexpected enabled controllers, exp=%v got=%v",
 					sets.List(test.expEnabled), sets.List(got))
+			}
+		})
+	}
+}
+
+func TestEnabledControllersListenerSetFeatureGates(t *testing.T) {
+	tests := map[string]struct {
+		gatewayAPISupport bool
+		listenerSets      bool
+		enabled           bool
+		enableListenerSet bool
+		expListenerSet    bool
+	}{
+		"all gates and flags set enables the ListenerSet controller": {
+			gatewayAPISupport: true,
+			listenerSets:      true,
+			enabled:           true,
+			enableListenerSet: true,
+			expListenerSet:    true,
+		},
+		"ExperimentalGatewayAPISupport disabled does not enable the ListenerSet controller": {
+			gatewayAPISupport: false,
+			listenerSets:      true,
+			enabled:           true,
+			enableListenerSet: true,
+			expListenerSet:    false,
+		},
+		"ListenerSets disabled does not enable the ListenerSet controller": {
+			gatewayAPISupport: true,
+			listenerSets:      false,
+			enabled:           true,
+			enableListenerSet: true,
+			expListenerSet:    false,
+		},
+		"Gateway API config disabled does not enable the ListenerSet controller": {
+			gatewayAPISupport: true,
+			listenerSets:      true,
+			enabled:           false,
+			enableListenerSet: true,
+			expListenerSet:    false,
+		},
+		"EnableListenerSet unset does not enable the ListenerSet controller": {
+			gatewayAPISupport: true,
+			listenerSets:      true,
+			enabled:           true,
+			enableListenerSet: false,
+			expListenerSet:    false,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, feature.ExperimentalGatewayAPISupport, test.gatewayAPISupport)
+			featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultFeatureGate, feature.ListenerSets, test.listenerSets)
+
+			o := config.ControllerConfiguration{
+				GatewayAPIConfig: config.GatewayAPIConfig{
+					Enabled:           test.enabled,
+					EnableListenerSet: test.enableListenerSet,
+				},
+			}
+
+			got := EnabledControllers(&o).Has(listenersetcontroller.ControllerName)
+			if got != test.expListenerSet {
+				t.Errorf("unexpected ListenerSet controller enablement, exp=%t got=%t", test.expListenerSet, got)
 			}
 		})
 	}
