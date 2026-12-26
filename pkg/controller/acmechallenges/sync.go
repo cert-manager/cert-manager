@@ -36,6 +36,7 @@ import (
 
 	"github.com/cert-manager/cert-manager/pkg/acme"
 	acmecl "github.com/cert-manager/cert-manager/pkg/acme/client"
+	acmeutil "github.com/cert-manager/cert-manager/pkg/acme/util"
 	cmacme "github.com/cert-manager/cert-manager/pkg/apis/acme/v1"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	logf "github.com/cert-manager/cert-manager/pkg/logs"
@@ -328,7 +329,7 @@ func handleError(ctx context.Context, ch *cmacme.Challenge, err error) error {
 
 	if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
 		ch.Status.State = cmacme.Errored
-		ch.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %v", err)
+		ch.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %s", acmeutil.SafeErrorMessage(err))
 		return nil
 	}
 
@@ -455,7 +456,7 @@ func (c *controller) acceptChallenge(ctx context.Context, cl acmecl.Interface, c
 	}
 	if err != nil {
 		log.Error(err, "error accepting challenge")
-		ch.Status.Reason = fmt.Sprintf("Error accepting challenge: %v", err)
+		ch.Status.Reason = fmt.Sprintf("Error accepting challenge: %s", acmeutil.SafeErrorMessage(err))
 		return handleError(ctx, ch, err)
 	}
 
