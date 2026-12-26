@@ -202,6 +202,11 @@ func (c *Controller) userCanReferenceSigner(ctx context.Context, csr *certificat
 		if resp.Status.Allowed {
 			return true, nil
 		}
+		// An evaluation error is not a completed deny. Sync records
+		// DeniedReference as terminal, so return the error and retry.
+		if resp.Status.EvaluationError != "" {
+			return false, fmt.Errorf("error evaluating SubjectAccessReview: %s", resp.Status.EvaluationError)
+		}
 	}
 
 	return false, nil
