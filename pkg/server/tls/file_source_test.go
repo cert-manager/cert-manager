@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -137,6 +138,106 @@ func TestFileSource_UpdatesFile(t *testing.T) {
 	if err := errGroup.Wait(); err != nil {
 		t.Errorf("FileCertificateSource failed: %v", err)
 	}
+}
+
+func TestFileSource_ResetsFailuresAfterSuccess(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+
+		pkBytes, certBytes := generatePrivateKeyAndCertificate(t, "serial1")
+		pkFile := writeTempFile(t, dir, "pk", pkBytes)
+		certFile := writeTempFile(t, dir, "cert", certBytes)
+
+		interval := time.Second
+		source := FileCertificateSource{
+			CertPath:       certFile,
+			KeyPath:        pkFile,
+			UpdateInterval: interval,
+			MaxFailures:    2,
+		}
+		ctx, cancel := context.WithCancel(logr.NewContext(t.Context(), testr.New(t)))
+		defer cancel()
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- source.Start(ctx)
+		}()
+
+		// Step between ticks so each tick sees the file state set before it.
+		time.Sleep(interval / 2)
+
+		hideKey := func() {
+			if err := os.Rename(pkFile, pkFile+".hidden"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		restoreKey := func() {
+			if err := os.Rename(pkFile+".hidden", pkFile); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Two failed reads with a good read between them are not
+		// consecutive, so they must not reach MaxFailures.
+		hideKey()
+		time.Sleep(interval)
+		restoreKey()
+		time.Sleep(interval)
+		hideKey()
+		time.Sleep(interval)
+		restoreKey()
+
+		select {
+		case err := <-errCh:
+			t.Fatalf("FileCertificateSource stopped after non-consecutive failures: %v", err)
+		default:
+		}
+
+		// Two consecutive failed reads reach MaxFailures and stop the source.
+		hideKey()
+		time.Sleep(2 * interval)
+
+		select {
+		case err := <-errCh:
+			if err == nil {
+				t.Fatal("FileCertificateSource stopped without an error after consecutive failures")
+			}
+		default:
+			t.Fatal("FileCertificateSource did not stop after consecutive failures reached MaxFailures")
+		}
+	})
+}
+
+func TestFileSource_CountsFailedInitialRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dir := t.TempDir()
+
+		interval := time.Second
+		source := FileCertificateSource{
+			CertPath:       filepath.Join(dir, "cert"),
+			KeyPath:        filepath.Join(dir, "pk"),
+			UpdateInterval: interval,
+			MaxFailures:    2,
+		}
+		ctx, cancel := context.WithCancel(logr.NewContext(t.Context(), testr.New(t)))
+		defer cancel()
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- source.Start(ctx)
+		}()
+
+		// The failed initial read and the failed read on the first tick are
+		// two consecutive failures.
+		time.Sleep(interval + interval/2)
+
+		select {
+		case err := <-errCh:
+			if err == nil {
+				t.Fatal("FileCertificateSource stopped without an error after consecutive failures")
+			}
+		default:
+			t.Fatal("FileCertificateSource did not count the failed initial read")
+		}
+	})
 }
 
 func generatePrivateKeyAndCertificate(t *testing.T, serial string) ([]byte, []byte) {
