@@ -158,7 +158,7 @@ type CertificateRequestSpec struct {
 	// `digital signature` and `key encipherment` is also accepted, and is
 	// issued with those usages.
 	// +optional
-	// +listType=atomic
+	// +listType=set
 	Usages []KeyUsage `json:"usages,omitempty"`
 
 	// Username contains the name of the user that created the CertificateRequest.
