@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	logsapi "k8s.io/component-base/logs/api/v1"
 
@@ -403,6 +404,42 @@ func TestValidateControllerConfiguration(t *testing.T) {
 			func(cc *config.ControllerConfiguration) field.ErrorList {
 				return field.ErrorList{
 					field.Invalid(field.NewPath("controllers").Index(0), "foo", "is not in the list of known controllers"),
+				}
+			},
+		},
+		{
+			"with valid controller class",
+			&config.ControllerConfiguration{
+				Logging: logsapi.LoggingConfiguration{
+					Format: "text",
+				},
+				IngressShimConfig: config.IngressShimConfig{
+					DefaultIssuerKind: "Issuer",
+				},
+				KubernetesAPIBurst:  1,
+				KubernetesAPIQPS:    1,
+				PEMSizeLimitsConfig: validPEMSizeLimitsConfig(),
+				ControllerClass:     "tenant-a",
+			},
+			nil,
+		},
+		{
+			"with invalid controller class",
+			&config.ControllerConfiguration{
+				Logging: logsapi.LoggingConfiguration{
+					Format: "text",
+				},
+				IngressShimConfig: config.IngressShimConfig{
+					DefaultIssuerKind: "Issuer",
+				},
+				KubernetesAPIBurst:  1,
+				KubernetesAPIQPS:    1,
+				PEMSizeLimitsConfig: validPEMSizeLimitsConfig(),
+				ControllerClass:     "Tenant_A",
+			},
+			func(cc *config.ControllerConfiguration) field.ErrorList {
+				return field.ErrorList{
+					field.Invalid(field.NewPath("controllerClass"), cc.ControllerClass, validation.IsDNS1123Label(cc.ControllerClass)[0]),
 				}
 			},
 		},
