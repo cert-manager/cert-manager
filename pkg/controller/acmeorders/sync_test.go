@@ -335,6 +335,8 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 	testAuthorizationChallengeValid.Status.State = cmacme.Valid
 	testAuthorizationChallengeInvalid := testAuthorizationChallenge.DeepCopy()
 	testAuthorizationChallengeInvalid.Status.State = cmacme.Invalid
+	testAuthorizationChallengeExpired := testAuthorizationChallenge.DeepCopy()
+	testAuthorizationChallengeExpired.Status.State = cmacme.Expired
 
 	testACMEAuthorizationPending := &acmeapi.Authorization{
 		URI:    "http://authzurl",
@@ -414,6 +416,21 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 	testOrderProcessingExpired.Status.State = cmacme.Errored
 	testOrderProcessingExpired.Status.FailureTime = &nowMetaTime
 	testOrderProcessingExpired.Status.Reason = fmt.Sprintf("ACME server did not issue the certificate before the order expired at %s", testACMEOrderProcessingExpired.Expires.Format(time.RFC3339))
+
+	testACMEOrderPendingExpired := *testACMEOrderPending
+	testACMEOrderPendingExpired.Expires = nowTime
+	testACMEOrderPendingBeforeExpiry := *testACMEOrderPending
+	testACMEOrderPendingBeforeExpiry.Expires = nowTime.Add(time.Second)
+	testACMEOrderPendingLongLived := *testACMEOrderPending
+	testACMEOrderPendingLongLived.Expires = nowTime.Add(168 * time.Hour)
+	testOrderPendingFailedChallenge := testOrderPending.DeepCopy()
+	testOrderPendingFailedChallenge.Status.State = cmacme.Errored
+	testOrderPendingFailedChallenge.Status.FailureTime = &nowMetaTime
+	testOrderPendingFailedChallenge.Status.Reason = "An ACME challenge failed while the ACME order is still pending"
+	testOrderPendingExpired := testOrderPending.DeepCopy()
+	testOrderPendingExpired.Status.State = cmacme.Errored
+	testOrderPendingExpired.Status.FailureTime = &nowMetaTime
+	testOrderPendingExpired.Status.Reason = fmt.Sprintf("ACME server kept the order pending until it expired at %s", nowTime.Format(time.RFC3339))
 
 	tests := map[string]testT{
 		"create a new order with the acme server, set the order url on the status resource and return nil to avoid cache timing issues": {
@@ -1141,11 +1158,15 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				},
 			},
 		},
-		"should leave the order state as-is if the challenge is marked invalid but the acme order is pending": {
+		"mark an Order as errored if its challenge is invalid and the ACME order is pending without expiry": {
 			order: testOrderPending,
 			builder: &testpkg.Builder{
 				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderPending, testAuthorizationChallengeInvalid},
-				ExpectedActions:    []testpkg.Action{},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"),
+						"status",
+						testOrderPendingFailedChallenge.Namespace, testOrderPendingFailedChallenge)),
+				},
 			},
 			acmeClient: &acmecl.FakeACME{
 				FakeGetOrder: func(_ context.Context, url string) (*acmeapi.Order, error) {
@@ -1154,6 +1175,51 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				FakeHTTP01ChallengeResponse: func(s string) (string, error) {
 					// TODO: assert s = "token"
 					return "key", nil
+				},
+			},
+		},
+		"requeue a pending Order with a valid Challenge at its ACME expiry": {
+			order: testOrderPending,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderPending, testAuthorizationChallengeValid},
+			},
+			acmeClient: &acmecl.FakeACME{
+				FakeGetOrder: func(_ context.Context, _ string) (*acmeapi.Order, error) {
+					return &testACMEOrderPendingBeforeExpiry, nil
+				},
+			},
+			shouldSchedule: true,
+			scheduleDelay:  time.Second,
+		},
+		"mark an Order as errored if its challenge expired and the ACME order is still pending with a week left": {
+			order: testOrderPending,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderPending, testAuthorizationChallengeExpired},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"),
+						"status",
+						testOrderPendingFailedChallenge.Namespace, testOrderPendingFailedChallenge)),
+				},
+			},
+			acmeClient: &acmecl.FakeACME{
+				FakeGetOrder: func(_ context.Context, _ string) (*acmeapi.Order, error) {
+					return &testACMEOrderPendingLongLived, nil
+				},
+			},
+		},
+		"mark an Order as errored if its challenge is valid and the ACME order is still pending at expiry": {
+			order: testOrderPending,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderPending, testAuthorizationChallengeValid},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"),
+						"status",
+						testOrderPendingExpired.Namespace, testOrderPendingExpired)),
+				},
+			},
+			acmeClient: &acmecl.FakeACME{
+				FakeGetOrder: func(_ context.Context, _ string) (*acmeapi.Order, error) {
+					return &testACMEOrderPendingExpired, nil
 				},
 			},
 		},
