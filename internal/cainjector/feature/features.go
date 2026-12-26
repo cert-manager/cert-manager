@@ -22,6 +22,7 @@ package feature
 
 import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/component-base/featuregate"
 
 	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
@@ -33,8 +34,6 @@ const (
 	// Copy & paste the following template when you add a new feature gate:
 	// ========================== START TEMPLATE ==========================
 	// Owner: @username
-	// Alpha: vX.Y
-	// Beta: ...
 	//
 	// FeatureName will enable XYZ feature.
 	// Fill this section out with additional details about the feature.
@@ -42,7 +41,6 @@ const (
 	// =========================== END TEMPLATE ===========================
 
 	// Owner: @inteon
-	// Alpha: v1.12
 	// Flag deprecated: v1.21
 	//
 	// ServerSideApply is deprecated and has no effect in cainjector.
@@ -51,9 +49,6 @@ const (
 	ServerSideApply featuregate.Feature = "ServerSideApply"
 
 	// Owner: @ThatsMrTalbot
-	// Alpha: v1.17
-	// Beta: v1.19
-	// GA: v1.21
 	//
 	// CAInjectorMerging changes the ca-injector to merge new certs in instead
 	// of replacing them outright.
@@ -61,7 +56,7 @@ const (
 )
 
 func init() {
-	utilruntime.Must(utilfeature.DefaultMutableFeatureGate.Add(cainjectorFeatureGates))
+	utilruntime.Must(utilfeature.DefaultMutableFeatureGate.AddVersioned(cainjectorFeatureGates))
 }
 
 // cainjectorFeatureGates defines all feature gates for the cainjector component.
@@ -71,19 +66,28 @@ func init() {
 //	utilfeature.DefaultFeatureGate.Enabled(feature.FeatureName)
 //
 // Where utilfeature is github.com/cert-manager/cert-manager/pkg/util/feature.
-var cainjectorFeatureGates = map[featuregate.Feature]featuregate.FeatureSpec{
-	CAInjectorMerging: {Default: true, PreRelease: featuregate.GA},
+//
+// Each gate lists all its stages, oldest first, with the minor release that
+// introduced each stage. To promote a gate, append a stage and keep the others.
+var cainjectorFeatureGates = map[featuregate.Feature]featuregate.VersionedSpecs{
+	CAInjectorMerging: {
+		{Version: version.MustParse("1.17"), Default: false, PreRelease: featuregate.Alpha},
+		{Version: version.MustParse("1.19"), Default: true, PreRelease: featuregate.Beta},
+		{Version: version.MustParse("1.21"), Default: true, PreRelease: featuregate.GA},
+	},
 
 	// NB: Deprecated + removed feature gates are kept here.
 	// `featuregate.Deprecated` exists, but will cause the featuregate library
 	// to emit its own warning when the gate is set:
 	// > W...] Setting deprecated feature gate ServerSideApply=false. It will be removed in a future release.
 	// So we have to set to Alpha to avoid that. `PreAlpha` also exists, but
-	// adds versioning logic we don't want to deal with.
+	// setting a PreAlpha gate is an error.
 
 	// If we simply remove the gate from here, then anyone still setting it will
 	// see an error and the cainjector will enter CrashLoopBackOff:
 	// > E...] "error executing command" err="failed to set feature gates from initial flags-based config: unrecognized feature gate: ServerSideApply" logger="cert-manager"
 	// So we leave it here, set to alpha.
-	ServerSideApply: {Default: false, PreRelease: featuregate.Alpha},
+	ServerSideApply: {
+		{Version: version.MustParse("1.12"), Default: false, PreRelease: featuregate.Alpha},
+	},
 }

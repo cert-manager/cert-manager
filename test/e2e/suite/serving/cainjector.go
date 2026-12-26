@@ -21,10 +21,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/cert-manager/cert-manager/internal/cainjector/feature"
 	cmapiv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
-	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
 	"github.com/cert-manager/cert-manager/test/unit/gen"
 	admissionreg "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -193,16 +191,9 @@ var _ = framework.CertManagerDescribe("CA Injector", func() {
 				By("verifying that the hooks have the new data")
 				expectedLen := len(test.getCAs(injectable))
 				expectedCAs := make([][]byte, expectedLen)
-				if utilfeature.DefaultFeatureGate.Enabled(feature.CAInjectorMerging) {
-					caData := append(oldSecret.Data["ca.crt"], newSecret.Data["ca.crt"]...)
-					for i := range expectedCAs {
-						expectedCAs[i] = caData
-					}
-				} else {
-					caData := newSecret.Data["ca.crt"]
-					for i := range expectedCAs {
-						expectedCAs[i] = caData
-					}
+				caData := append(oldSecret.Data["ca.crt"], newSecret.Data["ca.crt"]...)
+				for i := range expectedCAs {
+					expectedCAs[i] = caData
 				}
 
 				Eventually(func() ([][]byte, error) {

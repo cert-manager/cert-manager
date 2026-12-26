@@ -22,6 +22,7 @@ package feature
 
 import (
 	"k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/component-base/featuregate"
 
 	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
@@ -33,8 +34,6 @@ const (
 	// Copy & paste the following template when you add a new feature gate:
 	// ========================== START TEMPLATE ==========================
 	// Owner: @username
-	// Alpha: vX.Y
-	// Beta: ...
 	//
 	// FeatureName will enable XYZ feature.
 	// Fill this section out with additional details about the feature.
@@ -42,37 +41,28 @@ const (
 	// =========================== END TEMPLATE ===========================
 
 	// Owner: N/A
-	// Alpha: v1.4
 	//
 	// ExperimentalCertificateSigningRequestControllers enables all CertificateSigningRequest
 	// controllers that sign Kubernetes CertificateSigningRequest resources
 	ExperimentalCertificateSigningRequestControllers featuregate.Feature = "ExperimentalCertificateSigningRequestControllers"
 
 	// Owner: N/A
-	// Alpha: v1.5
-	// Beta: v1.15
 	//
 	// ExperimentalGatewayAPISupport enables the gateway-shim controller and adds support for
 	// the Gateway API to the HTTP-01 challenge solver.
 	ExperimentalGatewayAPISupport featuregate.Feature = "ExperimentalGatewayAPISupport"
 
 	// Owner: @joshvanl
-	// Alpha: v1.7
-	// Beta: v1.15
-	// GA: v1.18
 	//
 	// AdditionalCertificateOutputFormats enable output additional format
 	AdditionalCertificateOutputFormats featuregate.Feature = "AdditionalCertificateOutputFormats"
 
 	// Owner: @joshvanl
-	// Alpha: v1.8
 	//
 	// ServerSideApply enables the use of ServerSideApply in all API calls.
 	ServerSideApply featuregate.Feature = "ServerSideApply"
 
 	// Owner: @spockz , @irbekrm
-	// Alpha: v1.9
-	// Beta: v1.15
 	//
 	// LiteralCertificateSubject will enable providing a subject in the Certificate that will be used literally in the CertificateSigningRequest. The subject can be provided via `LiteralSubject` field on `Certificate`'s spec.
 	// This feature gate must be used together with LiteralCertificateSubject webhook feature gate.
@@ -80,8 +70,6 @@ const (
 	LiteralCertificateSubject featuregate.Feature = "LiteralCertificateSubject"
 
 	// Owner: @inteon
-	// Alpha: v1.10
-	// Beta: v1.13
 	//
 	// StableCertificateRequestName will enable generation of CertificateRequest resources with a fixed name. The name of the CertificateRequest will be a function of Certificate resource name and its revision
 	// This feature gate will disable auto-generated CertificateRequest name
@@ -89,7 +77,6 @@ const (
 	StableCertificateRequestName featuregate.Feature = "StableCertificateRequestName"
 
 	// Owner: @SgtCoDFish
-	// Alpha: v1.11
 	//
 	// UseCertificateRequestBasicConstraints will add Basic Constraints section in the Extension Request of the Certificate Signing Request
 	// This feature will add BasicConstraints section with CA field defaulting to false; CA field will be set true if the Certificate resource spec has isCA as true
@@ -97,8 +84,6 @@ const (
 	UseCertificateRequestBasicConstraints featuregate.Feature = "UseCertificateRequestBasicConstraints"
 
 	// Owner: @irbekrm
-	// Alpha v1.12
-	// Beta: v1.13
 	//
 	// SecretsFilteredCaching reduces controller's memory consumption by
 	// filtering which Secrets are cached in full using
@@ -110,8 +95,6 @@ const (
 	SecretsFilteredCaching featuregate.Feature = "SecretsFilteredCaching"
 
 	// Owner: @inteon
-	// Beta: v1.13
-	// GA: v1.15
 	//
 	// DisallowInsecureCSRUsageDefinition will prevent the webhook from allowing
 	// CertificateRequest's usages to be only defined in the CSR, while leaving
@@ -119,8 +102,6 @@ const (
 	DisallowInsecureCSRUsageDefinition featuregate.Feature = "DisallowInsecureCSRUsageDefinition"
 
 	// Owner: @tanujd11
-	// Alpha: v1.14
-	// Beta: v1.17
 	//
 	// NameConstraints adds support for Name Constraints in Certificate resources
 	// with IsCA=true.
@@ -128,8 +109,6 @@ const (
 	NameConstraints featuregate.Feature = "NameConstraints"
 
 	// Owner: @SpectralHiss, @wallrj-cyberark
-	// Alpha: v1.14
-	// Beta: v1.20
 	//
 	// OtherNames adds support for OtherName Subject Alternative Name values in
 	// Certificate resources.
@@ -137,9 +116,6 @@ const (
 	OtherNames featuregate.Feature = "OtherNames"
 
 	// Owner: @jsoref
-	// Alpha: v1.16
-	// Beta: v1.17
-	// GA: v1.18
 	//
 	// UseDomainQualifiedFinalizer changes the finalizer added to cert-manager created
 	// resources to acme.cert-manager.io/finalizer instead of finalizer.acme.cert-manager.io.
@@ -147,7 +123,6 @@ const (
 	UseDomainQualifiedFinalizer featuregate.Feature = "UseDomainQualifiedFinalizer"
 
 	// Owner: N/A
-	// Alpha: v0.7.2
 	// Flag deprecated: v1.17
 	// Flag removed: v1.18
 	//
@@ -160,9 +135,6 @@ const (
 	ValidateCAA featuregate.Feature = "ValidateCAA"
 
 	// Owner: @wallrj
-	// Alpha: v1.18.0
-	// Beta: v1.18.0
-	// GA: v1.20.0
 	//
 	// DefaultPrivateKeyRotationPolicyAlways change the default value of
 	// `Certificate.Spec.PrivateKey.RotationPolicy` to `Always`.
@@ -177,8 +149,6 @@ const (
 	DefaultPrivateKeyRotationPolicyAlways featuregate.Feature = "DefaultPrivateKeyRotationPolicyAlways"
 
 	// Owner: @sspreitzer, @wallrj
-	// Alpha: v1.18.1
-	// Beta: v1.18.1
 	//
 	// ACMEHTTP01IngressPathTypeExact will use Ingress pathType `Exact`.
 	// `ACMEHTTP01IngressPathTypeExact` changes the default `pathType` for ACME
@@ -193,7 +163,6 @@ const (
 	ACMEHTTP01IngressPathTypeExact featuregate.Feature = "ACMEHTTP01IngressPathTypeExact"
 
 	// Owner: @hjoshi123
-	// Alpha: v1.20.1
 
 	// ListenerSet enables listenerset controller which will allow support for
 	// self-service TLS configuration through the use of ListenerSet resources supported
@@ -201,7 +170,6 @@ const (
 	ListenerSets featuregate.Feature = "ListenerSets"
 
 	// Owner: @hjoshi123
-	// Alpha: v1.21.0
 
 	// ACMEUseARI enables cert-manager to fetch renewal information as specified in RFC 9773.
 	// If the CA server doesn't support ARI or doesn't return renewalInfo in the response, this
@@ -210,7 +178,6 @@ const (
 	ACMEUseARI featuregate.Feature = "ACMEUseARI"
 
 	// Owner: @SgtCoDFish, @FelixPhipps
-	// Alpha: v1.22
 	//
 	// MLDSAPrivateKeys adds support for ML-DSA (FIPS 204) post-quantum private
 	// keys, using the `MLDSA` private key algorithm on Certificate resources.
@@ -221,42 +188,93 @@ const (
 )
 
 func init() {
-	runtime.Must(utilfeature.DefaultMutableFeatureGate.Add(defaultCertManagerFeatureGates))
+	runtime.Must(utilfeature.DefaultMutableFeatureGate.AddVersioned(defaultCertManagerFeatureGates))
 }
 
 // defaultCertManagerFeatureGates consists of all known cert-manager feature keys.
 // To add a new feature, define a key for it above and add it here. The features will be
 // available on the cert-manager controller binary.
-var defaultCertManagerFeatureGates = map[featuregate.Feature]featuregate.FeatureSpec{
-	DisallowInsecureCSRUsageDefinition: {Default: true, PreRelease: featuregate.GA},
-	StableCertificateRequestName:       {Default: true, PreRelease: featuregate.Beta},
-	SecretsFilteredCaching:             {Default: true, PreRelease: featuregate.Beta},
+//
+// Each gate lists all its stages, oldest first, with the minor release that
+// introduced each stage. To promote a gate, append a stage and keep the others.
+var defaultCertManagerFeatureGates = map[featuregate.Feature]featuregate.VersionedSpecs{
+	DisallowInsecureCSRUsageDefinition: {
+		{Version: version.MustParse("1.13"), Default: true, PreRelease: featuregate.Beta},
+		{Version: version.MustParse("1.15"), Default: true, PreRelease: featuregate.GA},
+	},
+	StableCertificateRequestName: {
+		{Version: version.MustParse("1.10"), Default: false, PreRelease: featuregate.Alpha},
+		{Version: version.MustParse("1.13"), Default: true, PreRelease: featuregate.Beta},
+	},
+	SecretsFilteredCaching: {
+		{Version: version.MustParse("1.12"), Default: false, PreRelease: featuregate.Alpha},
+		{Version: version.MustParse("1.13"), Default: true, PreRelease: featuregate.Beta},
+	},
 
-	ExperimentalCertificateSigningRequestControllers: {Default: false, PreRelease: featuregate.Alpha},
-	ExperimentalGatewayAPISupport:                    {Default: true, PreRelease: featuregate.Beta},
-	ListenerSets:                                     {Default: false, PreRelease: featuregate.Alpha},
-	AdditionalCertificateOutputFormats:               {Default: true, PreRelease: featuregate.GA},
-	ServerSideApply:                                  {Default: false, PreRelease: featuregate.Alpha},
-	LiteralCertificateSubject:                        {Default: true, PreRelease: featuregate.Beta},
-	UseCertificateRequestBasicConstraints:            {Default: false, PreRelease: featuregate.Alpha},
-	NameConstraints:                                  {Default: true, PreRelease: featuregate.Beta},
-	OtherNames:                                       {Default: true, PreRelease: featuregate.Beta},
-	UseDomainQualifiedFinalizer:                      {Default: true, PreRelease: featuregate.GA},
-	DefaultPrivateKeyRotationPolicyAlways:            {Default: true, PreRelease: featuregate.GA},
-	ACMEHTTP01IngressPathTypeExact:                   {Default: true, PreRelease: featuregate.Beta},
-	ACMEUseARI:                                       {Default: false, PreRelease: featuregate.Alpha},
-	MLDSAPrivateKeys:                                 {Default: false, PreRelease: featuregate.Alpha},
+	ExperimentalCertificateSigningRequestControllers: {
+		{Version: version.MustParse("1.4"), Default: false, PreRelease: featuregate.Alpha},
+	},
+	ExperimentalGatewayAPISupport: {
+		{Version: version.MustParse("1.5"), Default: false, PreRelease: featuregate.Alpha},
+		{Version: version.MustParse("1.15"), Default: true, PreRelease: featuregate.Beta},
+	},
+	ListenerSets: {
+		{Version: version.MustParse("1.20"), Default: false, PreRelease: featuregate.Alpha},
+	},
+	AdditionalCertificateOutputFormats: {
+		{Version: version.MustParse("1.7"), Default: false, PreRelease: featuregate.Alpha},
+		{Version: version.MustParse("1.15"), Default: true, PreRelease: featuregate.Beta},
+		{Version: version.MustParse("1.18"), Default: true, PreRelease: featuregate.GA},
+	},
+	ServerSideApply: {
+		{Version: version.MustParse("1.8"), Default: false, PreRelease: featuregate.Alpha},
+	},
+	LiteralCertificateSubject: {
+		{Version: version.MustParse("1.9"), Default: false, PreRelease: featuregate.Alpha},
+		{Version: version.MustParse("1.15"), Default: true, PreRelease: featuregate.Beta},
+	},
+	UseCertificateRequestBasicConstraints: {
+		{Version: version.MustParse("1.11"), Default: false, PreRelease: featuregate.Alpha},
+	},
+	NameConstraints: {
+		{Version: version.MustParse("1.14"), Default: false, PreRelease: featuregate.Alpha},
+		{Version: version.MustParse("1.17"), Default: true, PreRelease: featuregate.Beta},
+	},
+	OtherNames: {
+		{Version: version.MustParse("1.14"), Default: false, PreRelease: featuregate.Alpha},
+		{Version: version.MustParse("1.20"), Default: true, PreRelease: featuregate.Beta},
+	},
+	UseDomainQualifiedFinalizer: {
+		{Version: version.MustParse("1.16"), Default: false, PreRelease: featuregate.Alpha},
+		{Version: version.MustParse("1.17"), Default: true, PreRelease: featuregate.Beta},
+		{Version: version.MustParse("1.18"), Default: true, PreRelease: featuregate.GA},
+	},
+	DefaultPrivateKeyRotationPolicyAlways: {
+		{Version: version.MustParse("1.18"), Default: true, PreRelease: featuregate.Beta},
+		{Version: version.MustParse("1.20"), Default: true, PreRelease: featuregate.GA},
+	},
+	ACMEHTTP01IngressPathTypeExact: {
+		{Version: version.MustParse("1.18"), Default: true, PreRelease: featuregate.Beta},
+	},
+	ACMEUseARI: {
+		{Version: version.MustParse("1.21"), Default: false, PreRelease: featuregate.Alpha},
+	},
+	MLDSAPrivateKeys: {
+		{Version: version.MustParse("1.22"), Default: false, PreRelease: featuregate.Alpha},
+	},
 
 	// NB: Deprecated + removed feature gates are kept here.
 	// `featuregate.Deprecated` exists, but will cause the featuregate library
 	// to emit its own warning when the gate is set:
 	// > W...] Setting deprecated feature gate ValidateCAA=true. It will be removed in a future release.
 	// So we have to set to Alpha to avoid that. `PreAlpha` also exists, but
-	// adds versioning logic we don't want to deal with.
+	// setting a PreAlpha gate is an error.
 
 	// If we simply remove the gate from here, then anyone still setting it will
 	// see an error and the controller will enter CrashLoopBackOff:
 	// > E...] "error executing command" err="failed to set feature gates from initial flags-based config: unrecognized feature gate: ValidateCAA" logger="cert-manager"
 	// So we leave it here, set to alpha.
-	ValidateCAA: {Default: false, PreRelease: featuregate.Alpha},
+	ValidateCAA: {
+		{Version: version.MustParse("0.7"), Default: false, PreRelease: featuregate.Alpha},
+	},
 }

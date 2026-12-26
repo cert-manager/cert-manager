@@ -22,6 +22,7 @@ package feature
 
 import (
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/component-base/featuregate"
 
 	utilfeature "github.com/cert-manager/cert-manager/pkg/util/feature"
@@ -33,8 +34,6 @@ const (
 	// Copy & paste the following template when you add a new feature gate:
 	// ========================== START TEMPLATE ==========================
 	// Owner: @username
-	// Alpha: vX.Y
-	// Beta: ...
 	//
 	// FeatureName will enable XYZ feature.
 	// Fill this section out with additional details about the feature.
@@ -42,16 +41,11 @@ const (
 	// =========================== END TEMPLATE ===========================
 
 	// Owner: @joshvanl
-	// Alpha: v1.7.1
-	// Beta: v1.15
-	// GA: v1.18
 	//
 	// AdditionalCertificateOutputFormats enable output additional format
 	AdditionalCertificateOutputFormats featuregate.Feature = "AdditionalCertificateOutputFormats"
 
 	// Owner: @spockz, @irbekrm
-	// Alpha: v1.9
-	// Beta: v1.15
 	//
 	// LiteralCertificateSubject will enable providing a subject in the Certificate that will be used literally in the CertificateSigningRequest. The subject can be provided via `LiteralSubject` field on `Certificate`'s spec.
 	// This feature gate must be used together with LiteralCertificateSubject webhook feature gate.
@@ -59,8 +53,6 @@ const (
 	LiteralCertificateSubject featuregate.Feature = "LiteralCertificateSubject"
 
 	// Owner: @inteon
-	// Beta: v1.13
-	// GA: v1.15
 	//
 	// DisallowInsecureCSRUsageDefinition will prevent the webhook from allowing
 	// CertificateRequest's usages to be only defined in the CSR, while leaving
@@ -68,8 +60,6 @@ const (
 	DisallowInsecureCSRUsageDefinition featuregate.Feature = "DisallowInsecureCSRUsageDefinition"
 
 	// Owner: @tanujd11
-	// Alpha: v1.14
-	// Beta: v1.17
 	//
 	// NameConstraints adds support for Name Constraints in Certificate resources
 	// with IsCA=true.
@@ -77,8 +67,6 @@ const (
 	NameConstraints featuregate.Feature = "NameConstraints"
 
 	// Owner: @SpectralHiss, @wallrj-cyberark
-	// Alpha: v1.14
-	// Beta: v1.20
 	//
 	// OtherNames adds support for OtherName Subject Alternative Name values in
 	// Certificate resources.
@@ -86,7 +74,6 @@ const (
 	OtherNames featuregate.Feature = "OtherNames"
 
 	// Owner: @SgtCoDFish, @FelixPhipps
-	// Alpha: v1.22
 	//
 	// MLDSAPrivateKeys adds support for ML-DSA (FIPS 204) post-quantum private
 	// keys, using the `MLDSA` private key algorithm on Certificate resources.
@@ -97,7 +84,7 @@ const (
 )
 
 func init() {
-	utilruntime.Must(utilfeature.DefaultMutableFeatureGate.Add(webhookFeatureGates))
+	utilruntime.Must(utilfeature.DefaultMutableFeatureGate.AddVersioned(webhookFeatureGates))
 }
 
 // webhookFeatureGates defines all feature gates for the webhook component.
@@ -107,12 +94,33 @@ func init() {
 //	utilfeature.DefaultFeatureGate.Enabled(feature.FeatureName)
 //
 // Where utilfeature is github.com/cert-manager/cert-manager/pkg/util/feature.
-var webhookFeatureGates = map[featuregate.Feature]featuregate.FeatureSpec{
-	DisallowInsecureCSRUsageDefinition: {Default: true, PreRelease: featuregate.GA},
+//
+// Each gate lists all its stages, oldest first, with the minor release that
+// introduced each stage. To promote a gate, append a stage and keep the others.
+var webhookFeatureGates = map[featuregate.Feature]featuregate.VersionedSpecs{
+	DisallowInsecureCSRUsageDefinition: {
+		{Version: version.MustParse("1.13"), Default: true, PreRelease: featuregate.Beta},
+		{Version: version.MustParse("1.15"), Default: true, PreRelease: featuregate.GA},
+	},
 
-	AdditionalCertificateOutputFormats: {Default: true, PreRelease: featuregate.GA},
-	LiteralCertificateSubject:          {Default: true, PreRelease: featuregate.Beta},
-	NameConstraints:                    {Default: true, PreRelease: featuregate.Beta},
-	OtherNames:                         {Default: true, PreRelease: featuregate.Beta},
-	MLDSAPrivateKeys:                   {Default: false, PreRelease: featuregate.Alpha},
+	AdditionalCertificateOutputFormats: {
+		{Version: version.MustParse("1.7"), Default: false, PreRelease: featuregate.Alpha},
+		{Version: version.MustParse("1.15"), Default: true, PreRelease: featuregate.Beta},
+		{Version: version.MustParse("1.18"), Default: true, PreRelease: featuregate.GA},
+	},
+	LiteralCertificateSubject: {
+		{Version: version.MustParse("1.9"), Default: false, PreRelease: featuregate.Alpha},
+		{Version: version.MustParse("1.15"), Default: true, PreRelease: featuregate.Beta},
+	},
+	NameConstraints: {
+		{Version: version.MustParse("1.14"), Default: false, PreRelease: featuregate.Alpha},
+		{Version: version.MustParse("1.17"), Default: true, PreRelease: featuregate.Beta},
+	},
+	OtherNames: {
+		{Version: version.MustParse("1.14"), Default: false, PreRelease: featuregate.Alpha},
+		{Version: version.MustParse("1.20"), Default: true, PreRelease: featuregate.Beta},
+	},
+	MLDSAPrivateKeys: {
+		{Version: version.MustParse("1.22"), Default: false, PreRelease: featuregate.Alpha},
+	},
 }
