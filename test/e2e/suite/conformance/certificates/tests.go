@@ -881,7 +881,7 @@ cKK5t8N1YDX5CV+01X3vvxpM3ciYuCY9y+lSegrIEI+izRyD7P9KaZlwMaYmsBZq
 			_, err := f.GWClientSet.GatewayV1().Gateways(f.Namespace.Name).Create(ctx, gw, metav1.CreateOptions{})
 			Expect(err).NotTo(HaveOccurred())
 
-			xls := e2eutil.NewListenerSet(name, f.Namespace.Name, secretName, map[string]string{
+			ls := e2eutil.NewListenerSet(name, f.Namespace.Name, secretName, map[string]string{
 				"cert-manager.io/issuer":       ir.Name,
 				"cert-manager.io/issuer-kind":  ir.Kind,
 				"cert-manager.io/issuer-group": ir.Group,
@@ -889,12 +889,12 @@ cKK5t8N1YDX5CV+01X3vvxpM3ciYuCY9y+lSegrIEI+izRyD7P9KaZlwMaYmsBZq
 				"cert-manager.io/duration":     duration.String(),
 				"cert-manager.io/renew-before": renewBefore.String(),
 			}, domain)
-			xls, err = f.GWClientSet.GatewayV1().ListenerSets(f.Namespace.Name).Create(ctx, xls, metav1.CreateOptions{})
+			ls, err = f.GWClientSet.GatewayV1().ListenerSets(f.Namespace.Name).Create(ctx, ls, metav1.CreateOptions{})
 			Expect(err).NotTo(HaveOccurred())
 
 			// The CertificateRef Name comes from the secretName (for example,
 			// "testcert-gateway-tls"), and is used as the Certificate name.
-			certName := string(xls.Spec.Listeners[0].TLS.CertificateRefs[0].Name)
+			certName := string(ls.Spec.Listeners[0].TLS.CertificateRefs[0].Name)
 
 			By("Waiting for the Certificate to exist...")
 			cert, err := f.Helper().WaitForCertificateToExist(ctx, f.Namespace.Name, certName, time.Minute)

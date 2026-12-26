@@ -195,9 +195,10 @@ const (
 	// Owner: @hjoshi123
 	// Alpha: v1.20.1
 
-	// ListenerSet enables listenerset controller which will allow support for
-	// self-service TLS configuration through the use of ListenerSet resources supported
-	// by GatewayAPI. This featuregate also requires GatewayAPI feature gate to be enabled.
+	// ListenerSets enables the ListenerSet controller, which allows
+	// self-service TLS configuration through the use of Gateway API ListenerSet
+	// resources. This feature gate also requires the
+	// ExperimentalGatewayAPISupport feature gate to be enabled.
 	ListenerSets featuregate.Feature = "ListenerSets"
 
 	// Owner: @hjoshi123
