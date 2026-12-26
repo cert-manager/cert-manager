@@ -183,8 +183,8 @@ func AddConfigFlags(fs *pflag.FlagSet, c *config.ControllerConfiguration) {
 		"This should be a valid duration string, for example 180s or 1h")
 
 	fs.BoolVar(&c.EnableCertificateOwnerRef, "enable-certificate-owner-ref", c.EnableCertificateOwnerRef, ""+
-		"Whether to set the certificate resource as an owner of secret where the tls certificate is stored. "+
-		"When this flag is enabled, the secret will be automatically removed when the certificate resource is deleted.")
+		"Whether to make each Certificate an owner of its TLS Secret by default, so the Secret is deleted with the Certificate. "+
+		"When the CertificateDeletionPolicy feature gate is enabled, spec.deletionPolicy overrides this default.")
 	fs.BoolVar(&c.GatewayAPIConfig.Enabled, "enable-gateway-api", c.GatewayAPIConfig.Enabled, ""+
 		"Whether gateway API integration is enabled within cert-manager. The ExperimentalGatewayAPISupport "+
 		"feature gate must also be enabled (default as of 1.15).")

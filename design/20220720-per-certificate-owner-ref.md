@@ -33,7 +33,9 @@ The existing flag `--enable-certificate-owner-ref` allows you to configure cert-
 
 We propose to introduce a new field, `deletionPolicy`, on the Certificate resource so that users can decide whether or not the Secret resource should be removed.
 
-And since the semantics of `--enable-certificate-owner-ref` are different from the semantics of `deletionPolicy`, we propose to deprecate `--enable-certificate-owner-ref` and introduce a new flag, `--default-secret-deletion-policy`, that will set the default value of `deletionPolicy` when it is not set.
+The field is guarded by the `CertificateDeletionPolicy` feature gate. When the
+field is unset, the existing `--enable-certificate-owner-ref` flag continues to
+set the default. The proposal to rename that flag is deferred.
 
 ## Stories
 
@@ -43,9 +45,21 @@ And since the semantics of `--enable-certificate-owner-ref` are different from t
 
 On the "dev" cluster, customers are given long-lived namespaces in which they install and uninstall their applications over and over with random names, including Certificate resources. With hundreds of customers deploying approximately ten times a day to the "dev" cluster, the Secret resources that are left over by cert-manager accumulate (around 10,000 Secret resources after a few months), and the Kubernetes API becomes slow, with people having to wait for 10 seconds to list the secrets in a given namespace.
 
-To solve this problem, Flant aims at using `deletionPolicy: Orphan` on the certificates used for their managed components and use `--default-secret-deletion-policy=Delete` for the rest of the Certificates. Users won't have to change their Certificate resources.
+On the "dev" cluster, Flant could enable `--enable-certificate-owner-ref` and
+set `deletionPolicy: Orphan` on Certificates used by its managed components.
+On the "prod" cluster, Flant could leave the flag disabled.
 
-On the "prod" cluster, Flant recommends customers to keep the Secret resource on removal to lower the risk of outages. Flant aims to use `--default-secret-deletion-policy=Orphan` for the "prod" cluster and also aims to document the reason for this difference between "prod" and "dev".
+**Story 2: short-lived Certificates in a shared namespace**
+
+A developer runs short-lived test environments in a namespace that outlives
+each test run. The cluster keeps Secrets by default, and the developer cannot
+change the controller flags. Each run creates a Certificate with a dedicated
+Secret name. By setting `spec.deletionPolicy: Delete` on that Certificate,
+the developer can remove the Certificate at the end of the run and let
+Kubernetes clean up its Secret. Long-lived Certificates in the same namespace
+continue to use the cluster default.
+
+See [#7041](https://github.com/cert-manager/cert-manager/issues/7041).
 
 ## Questions
 
@@ -53,9 +67,11 @@ On the "prod" cluster, Flant recommends customers to keep the Secret resource on
 
 I think that the user of the Certificate resource should be deciding on the fate of the Secret resource, not the person operating the cert-manager installation.
 
-**Why is there a new "duplicate" flag `--default-secret-deletion-policy` that does the same thing as `--enable-certificate-owner-ref`?**
+**Does this require a new controller flag?**
 
-The existing flag `--enable-certificate-owner-ref` does not match the new API (`Delete` and `Orphan`), that is why we decided to add a new flag to reflect the new API.
+No. The original proposal included `--default-secret-deletion-policy`.
+The existing flag already supplies both defaults. Renaming it would require
+users to migrate their configuration without changing the behavior.
 
 **Do we intend to add more to `Delete` and `Orphan`?**
 
@@ -63,7 +79,7 @@ No, I don't think there will be another value. The intent of these two values (a
 
 **Will `--enable-certificate-owner-ref` be removed?**
 
-We intend to remove `--enable-certificate-owner-ref` within 3 to 6 releases. Or maybe never since the maintenance burden won't be high. We will strongly recommend users to switch to `--default-secret-deletion-policy`.
+This proposal keeps the existing flag.
 
 **Why did we choose `deletionPolicy` over `cleanupPolicy`?**
 
@@ -110,7 +126,7 @@ metadata:
   namespace: ns-1
   ownerReferences:
     - controller: true
-      blockOwnerDeletion: false
+      blockOwnerDeletion: true
       uid: 1e0adf8
       name: cert-1
       kind: Certificate
@@ -133,9 +149,9 @@ spec:
 
 The new field `deletionPolicy` has three possible values:
 
-1. When not set, the value set by `--default-secret-deletion-policy` is inherited.
-2. When `Delete`, the owner reference is always created on the Secret resource.
-3. When `Orphan`, the owner reference is never created on the Secret resource.
+1. When unset, the policy is `Delete` if `--enable-certificate-owner-ref=true` and `Orphan` otherwise.
+2. With `Delete`, cert-manager requests an owner reference on the Secret, subject to the annotation check below.
+3. With `Orphan`, cert-manager omits its owner reference.
 
 > At first, the proposed field was named `certificateOwnerRef` and was a
 > nullable boolean. James Munnelly reminded us that the Kubernetes API
@@ -143,80 +159,52 @@ The new field `deletionPolicy` has three possible values:
 > "meaningful values". On top of being more readable, it also makes the
 > field extensible.
 
-When changing the value of the field `deletionPolicy` from `Delete` to `Orphan`,
-the associated Secret resource immediately loses its owner reference. The user
-doesn't need to wait until the certificate is renewed.
-Along with this new field, we propose to deprecate the flag `--enable-certificate-owner-ref`
-and introduce the new flag `--default-secret-deletion-policy`. Its values are as follows:
-
-- When `--default-secret-deletion-policy` is set to `Orphan`, the Certificate resources
-  that don't have the `deletionPolicy` field set will have their associated Secret
-  resources updated (i.e., the owner reference gets removed) on the next issuance of
-  the Certificate.
-- When `--default-secret-deletion-policy` is set to `Delete`, the Certificate resources
-  that don't have the `deletionPolicy` field set will have their associated Secret
-  resources updated (i.e., the owner reference gets added) on the next issuance of
-  the Certificate.
-  
-The effect of changing `--default-secret-deletion-policy` from `Orphan` to `Delete`
-or from `Delete` to `Orphan` is not immediate: the change requires a re-issuance
-of the Certificate resources.
-
-The default value for `--default-secret-deletion-policy` is `Orphan`.
-
-When changing the flag from `Orphan` to `Delete`, the existing Certificate
-resources that don't have `deletionPolicy` set are immediately affected, meaning
-that their associated Secrets will gain a new owner reference. When changing the
-flag from `Delete` to `Orphan`, the Secrets associated to Certificates that
-have no `deletionPolicy` set will see their owner reference immediately removed.
-
-The reason we decided to deprecate `--enable-certificate-owner-ref` is because
-this flag behaves differently from how the new `deletionPolicy` behaves:
-
-- When `--enable-certificate-owner-ref` is not passed (or is set to false), the
-  existing Secret resources that have an owner reference are not changed even
-  after a re-issuance. With `--default-secret-deletion-policy` and given that
-  `deletionPolicy` is not set, the behavior is slightly different: unlike with
-  the old flag, the existing Secret resources will have their owner references
-  removed.
-- When `--enable-certificate-owner-ref` is set to true, the behavior is the same
-  as when `--default-secret-deletion-policy` is set to `Delete` and
-  `deletionPolicy` is not set.
-
-The deprecated flag `--enable-certificate-owner-ref` keeps precedence over the new flag
-in order to keep backwards compatibility.
-
-When upgrading to the new flag, users can refer to the following table:
-
-| If... | then they should replace it with... |
-| ----- | ----------------------------------- |
-| `--enable-certificate-owner-ref` not passed to the controller | No change needed |
-| `--enable-certificate-owner-ref=false` | Replace with `--default-secret-deletion-policy=Orphan` |
-| `--enable-certificate-owner-ref=true` | Replace with `--default-secret-deletion-policy=Delete` |
+Changes to the field take effect when the Certificate is next reconciled,
+without waiting for renewal. Changing the controller flag has the same
+effect on Certificates that inherit the default. Since cert-manager 1.8
+([#4888](https://github.com/cert-manager/cert-manager/pull/4888)), Server-Side
+Apply removes owner references previously managed by cert-manager when the
+policy changes to `Orphan`. References managed by others are left alone.
 
 ## Design Details
 
 cert-manager would have to change in a few places.
 
-**Mutating webhook**
+**Feature gate and admission**
 
-We propose to have no "value defaulting" for `deletionPolicy` because the
-"empty" value has a meaning for us: when `deletionPolicy` is empty, the presence
-or not of the flag `--enable-certificate-owner-ref` takes over. To give more
-context, some other resources, such as the Pod resource, will mutate the object
-when the value is "empty", for example the `imagePullPolicy` value will default
-to `IfNotPresent`.
+The `CertificateDeletionPolicy` gate is Beta and enabled by default on the
+webhook and controller. The webhook leaves an unset field empty so the
+controller can apply the current cluster default. With the gate disabled,
+the webhook rejects new or changed non-empty policies. Existing policies
+can be cleared or left unchanged so that status updates can still proceed.
+The controller ignores stored policies and uses the cluster default.
+Configure both components consistently.
 
 **PostIssuancePolicyChain**
 
-In ([policies.go#L95](https://github.com/cert-manager/cert-manager/blob/b78af1ef867f8776715cae3dd6a8b83049c4d9b2/internal/controller/certificates/policies/policies.go#L95-L104)), cert-manager does a few sanity checks right after the issuer (either an
-internal or an external issuer) has filled the CertificateRequest's status
-with the signed certificate.
+In [policies.go](https://github.com/cert-manager/cert-manager/blob/master/internal/controller/certificates/policies/policies.go),
+cert-manager runs a few sanity checks on the Secret metadata whenever a
+Certificate is reconciled outside of an issuance. Two of them,
+`SecretOwnerReferenceMismatch` and `SecretOwnerReferenceManagedFieldMismatch`,
+check that the owner reference on the Secret resource matches what the
+Certificate expects: present when the effective deletion policy is `Delete`,
+absent otherwise. A mismatch makes the controller re-apply the Secret metadata
+without re-issuing the certificate, which is what makes changes to
+`deletionPolicy` and to the default flag take effect immediately.
 
-One of the checks is called
-[`SecretOwnerReferenceValueMismatch`](https://github.com/cert-manager/cert-manager/blob/b78af1ef867f8776715cae3dd6a8b83049c4d9b2/internal/controller/certificates/policies/checks.go#L511)
-and checks that the owner reference on the Secret resource matches the one
-on the Certificate resource.
+**Permissions and existing Secrets**
+
+With `Delete`, a Certificate author can cause the deletion of an existing
+Secret in the same namespace even if their role does not grant permission to
+delete Secrets. Kubernetes garbage collection removes the entire Secret,
+including data written by other tools.
+
+The owner reference check skips a Secret if its current
+`cert-manager.io/certificate-name` annotation names a different Certificate.
+An unannotated Secret passes this check, and issuance can overwrite the
+annotation. This check cannot enforce isolation between tenants. Use a
+dedicated Secret for each Certificate. Operators relying on restricted
+Secret deletion permissions should review the feature gate before upgrading.
 
 ### Test Plan
 
@@ -225,26 +213,21 @@ on the Certificate resource.
 
 ### Graduation Criteria
 
-We propose to release this feature in GA immediately and skip the "beta"
-phase that consists of gathering user feedback, since this feature has a
-low user-facing surface. We think that we will be able to take a good
-decision (e.g., the name of the new field, whether it is a boolean or a
-string, and which values the field can take) while developing the feature
-in the PR.
-
-We don't think this feature needs to be [feature gated][feature gate].
-
-[feature gate]: https://cert-manager.io/docs/installation/featureflags/#list-of-current-feature-gates
+Before graduating the field to GA, gather feedback from multi-tenant
+installations on the permission implications of `Delete`. Verify that
+toggling the gate and changing the policy on existing Certificates preserve
+the documented ownership behavior.
 
 ### Upgrade / Downgrade Strategy
 
-Upgrading from a version without this feature to a version with this
-feature won't require intervention.
+Existing Certificates without the field keep the controller-wide default.
+To prevent per-Certificate overrides during an upgrade, disable
+`CertificateDeletionPolicy` on both the controller and webhook.
 
-Downgrading requires manual intervention: removing the new flag
-`--default-secret-deletion-policy` from the Deployment, adding the corresponding
-`--enable-certificate-owner-ref` and emptying the `deletionPolicy` field from
-every Certificate in the cluster.
+Before disabling the gate or downgrading, review the cluster default,
+clear explicit policies and check the resulting Secret owner references.
+A Certificate that used `Orphan` can inherit `Delete` if the controller
+runs with `--enable-certificate-owner-ref=true`.
 
 ### Supported Versions
 
