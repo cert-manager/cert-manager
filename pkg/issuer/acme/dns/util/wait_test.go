@@ -320,6 +320,51 @@ func Test_followCNAMEs(t *testing.T) {
 				}},
 			},
 		},
+		{
+			// DNS names are case-insensitive, and a server may return
+			// the owner name in a different case than the query.
+			name: "Resolve CNAME with differently cased owner name",
+			args: args{
+				fqdn: "test1.example.com.",
+			},
+			want:    "test2.example.com.",
+			wantErr: false,
+			mock: []interaction{
+				{"CNAME test1.example.com.", &dns.Msg{
+					Rcode: dns.RcodeSuccess,
+					Answer: []dns.RR{
+						&dns.CNAME{Hdr: dns.RR_Header{Name: "TEST1.EXAMPLE.COM.", Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 300}, Target: "test2.example.com."},
+					},
+				}},
+				{"CNAME test2.example.com.", &dns.Msg{
+					Rcode:  dns.RcodeSuccess,
+					Answer: []dns.RR{},
+				}},
+			},
+		},
+		{
+			// The loop check must also fold case, otherwise a chain
+			// that changes case on the way back is followed forever.
+			name: "Error on recursive CNAME with different case",
+			args: args{
+				fqdn: "recursive.example.com.",
+			},
+			wantErr: true,
+			mock: []interaction{
+				{"CNAME recursive.example.com.", &dns.Msg{
+					Rcode: dns.RcodeSuccess,
+					Answer: []dns.RR{
+						&dns.CNAME{Hdr: dns.RR_Header{Name: "recursive.example.com.", Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 300}, Target: "Recursive1.example.com."},
+					},
+				}},
+				{"CNAME Recursive1.example.com.", &dns.Msg{
+					Rcode: dns.RcodeSuccess,
+					Answer: []dns.RR{
+						&dns.CNAME{Hdr: dns.RR_Header{Name: "Recursive1.example.com.", Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 300}, Target: "RECURSIVE.example.com."},
+					},
+				}},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
