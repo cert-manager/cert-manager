@@ -2485,6 +2485,12 @@ func schema_pkg_apis_acme_v1_OrderStatus(ref common.ReferenceCallback) common.Op
 							Ref:         ref(metav1.Time{}.OpenAPIModelName()),
 						},
 					},
+					"retryAfter": {
+						SchemaProps: spec.SchemaProps{
+							Description: "RetryAfter is the earliest time at which the ACME server permits another attempt to create this Order following a rate limit response.",
+							Ref:         ref(metav1.Time{}.OpenAPIModelName()),
+						},
+					},
 				},
 			},
 		},

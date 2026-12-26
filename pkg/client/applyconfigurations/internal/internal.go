@@ -1111,6 +1111,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: reason
       type:
         scalar: string
+    - name: retryAfter
+      type:
+        namedType: Time.v1.meta.apis.pkg.apimachinery.k8s.io
     - name: state
       type:
         scalar: string

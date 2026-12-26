@@ -19,6 +19,7 @@ package acmeorders
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/go-logr/logr"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
@@ -70,6 +71,11 @@ type controller struct {
 
 	// scheduledWorkQueue holds items to be re-queued after a period of time.
 	scheduledWorkQueue scheduler.ScheduledWorkQueue[types.NamespacedName]
+
+	// Keep a new deadline until it is visible in the informer. A stale Order
+	// or failed status write must not cause another request before the deadline.
+	newOrderRetriesMu sync.Mutex
+	newOrderRetries   map[types.NamespacedName]newOrderRetry
 }
 
 // NewController constructs an orders controller using the provided options.
@@ -145,6 +151,7 @@ func NewController(
 		clock:               ctx.Clock,
 		queue:               queue,
 		scheduledWorkQueue:  scheduledWorkQueue,
+		newOrderRetries:     make(map[types.NamespacedName]newOrderRetry),
 		orderLister:         orderLister,
 		issuerLister:        issuerLister,
 		challengeLister:     challengeLister,
@@ -170,6 +177,10 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 	if order == nil || order.DeletionTimestamp != nil {
 		// If the Order object was/ is being deleted, we don't want to update its status or
 		// create new Challenges.
+		c.newOrderRetriesMu.Lock()
+		delete(c.newOrderRetries, key)
+		c.newOrderRetriesMu.Unlock()
+		c.scheduledWorkQueue.Forget(key)
 		return nil
 	}
 
