@@ -1,0 +1,119 @@
+suite: Cloud DNS and Workload Identity permissions
+release:
+  name: dns-infra
+  namespace: config-connector-resources
+set:
+  projectId: dns-example-project
+  zones: [example-public, example-secondary]
+  googleServiceAccount.id: cert-manager-dns01
+tests:
+  - it: should grant access to exactly the configured zones
+    template: templates/iampolicymember-zone.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: spec.resourceRef.kind
+          value: DNSManagedZone
+      - equal:
+          path: spec.resourceRef.external
+          value: projects/dns-example-project/managedZones/example-public
+        documentIndex: 0
+      - equal:
+          path: spec.resourceRef.external
+          value: projects/dns-example-project/managedZones/example-secondary
+        documentIndex: 1
+      - equal:
+          path: spec.role
+          value: projects/dns-example-project/roles/cert_manager_dns01_dns01
+      - equal:
+          path: spec.member
+          value: serviceAccount:cert-manager-dns01@dns-example-project.iam.gserviceaccount.com
+      - notExists:
+          path: metadata.annotations["helm.sh/resource-policy"]
+
+  - it: should grant only DNS solver permissions through the custom role
+    template: templates/iamcustomrole.yaml
+    asserts:
+      - equal:
+          path: spec.resourceID
+          value: cert_manager_dns01_dns01
+      - equal:
+          path: spec.permissions
+          value:
+            - dns.changes.create
+            - dns.changes.get
+            - dns.managedZones.get
+            - dns.resourceRecordSets.create
+            - dns.resourceRecordSets.delete
+            - dns.resourceRecordSets.list
+            - dns.resourceRecordSets.update
+      - equal:
+          path: metadata.annotations["cnrm.cloud.google.com/project-id"]
+          value: dns-example-project
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+
+  - it: should allow only the controller service account to impersonate the solver
+    template: templates/iampolicymember-workloadidentity.yaml
+    asserts:
+      - equal:
+          path: spec.member
+          value: serviceAccount:dns-example-project.svc.id.goog[cert-manager/cert-manager]
+      - equal:
+          path: spec.role
+          value: roles/iam.workloadIdentityUser
+      - equal:
+          path: spec.resourceRef
+          value:
+            apiVersion: iam.cnrm.cloud.google.com/v1beta1
+            kind: IAMServiceAccount
+            external: projects/dns-example-project/serviceAccounts/cert-manager-dns01@dns-example-project.iam.gserviceaccount.com
+      - notExists:
+          path: metadata.annotations["helm.sh/resource-policy"]
+
+  - it: should accept a controller in a different GKE pool and namespace
+    template: templates/iampolicymember-workloadidentity.yaml
+    set:
+      workloadIdentity.projectId: gke-example-project
+      workloadIdentity.namespace: cert-ops
+      workloadIdentity.serviceAccountName: issuer-controller
+    asserts:
+      - equal:
+          path: spec.member
+          value: serviceAccount:gke-example-project.svc.id.goog[cert-ops/issuer-controller]
+
+  - it: should keep the generated Google identity during binding cleanup
+    template: templates/iamserviceaccount.yaml
+    set:
+      googleServiceAccount.id: ""
+    asserts:
+      - matchRegex:
+          path: spec.resourceID
+          pattern: '^cm-dns01-[a-f0-9]{16}$'
+      - equal:
+          path: metadata.annotations["cnrm.cloud.google.com/project-id"]
+          value: dns-example-project
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+      - equal:
+          path: metadata.namespace
+          value: config-connector-resources
+
+  - it: should reuse the configured existing Google identity
+    set:
+      googleServiceAccount.create: false
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: templates/iamserviceaccount.yaml
+      - equal:
+          path: spec.member
+          value: serviceAccount:cert-manager-dns01@dns-example-project.iam.gserviceaccount.com
+        template: templates/iampolicymember-zone.yaml
+      - equal:
+          path: spec.resourceRef.external
+          value: projects/dns-example-project/serviceAccounts/cert-manager-dns01@dns-example-project.iam.gserviceaccount.com
+        template: templates/iampolicymember-workloadidentity.yaml
