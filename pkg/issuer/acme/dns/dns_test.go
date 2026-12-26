@@ -482,7 +482,7 @@ func TestRoute53SecretAccessKey(t *testing.T) {
 		Builder: &test.Builder{
 			KubeObjects: []runtime.Object{
 				newSecret("route53", map[string][]byte{
-					"accessKeyID":     []byte("AWSACCESSKEYID"),
+					"accessKeyID":     []byte("AWSACCESSKEYID \n"),
 					"secretAccessKey": []byte("AKIENDINNEWLINE \n"),
 				}, fakeIssuerNamespace),
 			},
