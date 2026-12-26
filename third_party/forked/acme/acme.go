@@ -108,6 +108,8 @@ type Client struct {
 	//
 	// Requests which result in a 4xx client error are not retried,
 	// except for 400 Bad Request due to "bad nonce" errors and 429 Too Many Requests.
+	// With an explicit RetryBackoff, HTTP 405 responses without an ACME problem
+	// are also eligible for retry on POST-as-GET requests.
 	//
 	// If RetryBackoff is nil, a truncated exponential backoff algorithm
 	// with the ceiling of 10 seconds is used, where each subsequent retry n
