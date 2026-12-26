@@ -17,6 +17,7 @@ limitations under the License.
 package webhook
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -45,11 +46,14 @@ import (
 
 // NewCertManagerWebhookServer creates a new webhook server configured with all cert-manager
 // resource types, validation, defaulting and conversion functions.
-func NewCertManagerWebhookServer(log logr.Logger, opts config.WebhookConfiguration, optionFunctions ...func(*server.Server)) (*server.Server, error) {
+func NewCertManagerWebhookServer(ctx context.Context, log logr.Logger, opts config.WebhookConfiguration, optionFunctions ...func(*server.Server)) (*server.Server, error) {
 	//nolint:staticcheck // For backwards compatibility.
 	restcfg, err := kube.BuildClientConfig(opts.APIServerHost, opts.KubeConfig)
 	if err != nil {
 		return nil, err
+	}
+	if err := kube.ConfigureRateLimits(ctx, restcfg, opts.KubernetesAPIQPS, opts.KubernetesAPIBurst); err != nil {
+		return nil, fmt.Errorf("error configuring Kubernetes API rate limits: %w", err)
 	}
 
 	cl, err := kubernetes.NewForConfig(restcfg)

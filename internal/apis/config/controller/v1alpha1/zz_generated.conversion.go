@@ -193,12 +193,8 @@ func Convert_controller_ACMEHTTP01Config_To_v1alpha1_ACMEHTTP01Config(in *contro
 func autoConvert_v1alpha1_ControllerConfiguration_To_controller_ControllerConfiguration(in *controllerv1alpha1.ControllerConfiguration, out *controller.ControllerConfiguration, s conversion.Scope) error {
 	out.KubeConfig = in.KubeConfig
 	out.APIServerHost = in.APIServerHost
-	if err := sharedv1alpha1.Convert_Pointer_float32_To_float32(&in.KubernetesAPIQPS, &out.KubernetesAPIQPS, s); err != nil {
-		return err
-	}
-	if err := sharedv1alpha1.Convert_Pointer_int32_To_int(&in.KubernetesAPIBurst, &out.KubernetesAPIBurst, s); err != nil {
-		return err
-	}
+	out.KubernetesAPIQPS = (*float32)(unsafe.Pointer(in.KubernetesAPIQPS))
+	out.KubernetesAPIBurst = (*int32)(unsafe.Pointer(in.KubernetesAPIBurst))
 	out.Namespace = in.Namespace
 	out.ClusterResourceNamespace = in.ClusterResourceNamespace
 	if err := Convert_v1alpha1_LeaderElectionConfig_To_controller_LeaderElectionConfig(&in.LeaderElectionConfig, &out.LeaderElectionConfig, s); err != nil {
@@ -270,12 +266,8 @@ func Convert_v1alpha1_ControllerConfiguration_To_controller_ControllerConfigurat
 func autoConvert_controller_ControllerConfiguration_To_v1alpha1_ControllerConfiguration(in *controller.ControllerConfiguration, out *controllerv1alpha1.ControllerConfiguration, s conversion.Scope) error {
 	out.APIServerHost = in.APIServerHost
 	out.KubeConfig = in.KubeConfig
-	if err := sharedv1alpha1.Convert_float32_To_Pointer_float32(&in.KubernetesAPIQPS, &out.KubernetesAPIQPS, s); err != nil {
-		return err
-	}
-	if err := sharedv1alpha1.Convert_int_To_Pointer_int32(&in.KubernetesAPIBurst, &out.KubernetesAPIBurst, s); err != nil {
-		return err
-	}
+	out.KubernetesAPIQPS = (*float32)(unsafe.Pointer(in.KubernetesAPIQPS))
+	out.KubernetesAPIBurst = (*int32)(unsafe.Pointer(in.KubernetesAPIBurst))
 	out.Namespace = in.Namespace
 	out.ClusterResourceNamespace = in.ClusterResourceNamespace
 	if err := Convert_controller_LeaderElectionConfig_To_v1alpha1_LeaderElectionConfig(&in.LeaderElectionConfig, &out.LeaderElectionConfig, s); err != nil {

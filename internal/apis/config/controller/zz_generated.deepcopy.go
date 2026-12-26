@@ -78,6 +78,16 @@ func (in *ACMEHTTP01Config) DeepCopy() *ACMEHTTP01Config {
 func (in *ControllerConfiguration) DeepCopyInto(out *ControllerConfiguration) {
 	*out = *in
 	out.TypeMeta = in.TypeMeta
+	if in.KubernetesAPIQPS != nil {
+		in, out := &in.KubernetesAPIQPS, &out.KubernetesAPIQPS
+		*out = new(float32)
+		**out = **in
+	}
+	if in.KubernetesAPIBurst != nil {
+		in, out := &in.KubernetesAPIBurst, &out.KubernetesAPIBurst
+		*out = new(int32)
+		**out = **in
+	}
 	out.LeaderElectionConfig = in.LeaderElectionConfig
 	if in.Controllers != nil {
 		in, out := &in.Controllers, &out.Controllers
