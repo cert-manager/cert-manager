@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"slices"
 	"testing"
+	"time"
 )
 
 type testT struct {
@@ -314,5 +315,58 @@ func TestSplitWithEscapeCSVKeepsACarriageReturnItCanReadBack(t *testing.T) {
 
 	if want := []string{in}; !slices.Equal(out, want) {
 		t.Errorf("SplitWithEscapeCSV(%q) = %+v, want %+v", in, out, want)
+	}
+}
+
+func TestCronParseInvalid(t *testing.T) {
+	tests := []struct {
+		desc     string
+		spec     string
+		timeZone string
+	}{
+		{desc: "schedule injection", spec: "", timeZone: "UTC 0 0 * * *"},
+		{desc: "descriptor injection", spec: "", timeZone: "UTC @daily"},
+		{desc: "whitespace only", spec: "0 0 * * *", timeZone: " "},
+		{desc: "trailing space", spec: "0 0 * * *", timeZone: "UTC "},
+		{desc: "leading space", spec: "0 0 * * *", timeZone: " UTC"},
+		{desc: "trailing tab", spec: "0 0 * * *", timeZone: "UTC\t"},
+		{desc: "invalid time zone", spec: "0 0 * * *", timeZone: "Invalid/Timezone"},
+		{desc: "empty schedule", spec: "", timeZone: "UTC"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.desc, func(t *testing.T) {
+			if _, err := CronParse(test.spec, test.timeZone); err == nil {
+				t.Errorf("CronParse(%q, %q) returned no error", test.spec, test.timeZone)
+			}
+		})
+	}
+}
+
+func TestCronParseNext(t *testing.T) {
+	loc := time.FixedZone("UTC+2", 2*60*60)
+	start := time.Date(2025, time.January, 1, 0, 0, 0, 0, loc)
+	tests := []struct {
+		desc     string
+		spec     string
+		timeZone string
+		want     time.Time
+	}{
+		{desc: "input time zone", spec: "0 10 * * *", want: time.Date(2025, time.January, 1, 10, 0, 0, 0, loc)},
+		{desc: "daily descriptor", spec: "@daily", want: time.Date(2025, time.January, 2, 0, 0, 0, 0, loc)},
+		{desc: "UTC", spec: "0 10 * * *", timeZone: "UTC", want: time.Date(2025, time.January, 1, 10, 0, 0, 0, time.UTC)},
+		{desc: "Denver", spec: "0 10 * * *", timeZone: "America/Denver", want: time.Date(2025, time.January, 1, 17, 0, 0, 0, time.UTC)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.desc, func(t *testing.T) {
+			sched, err := CronParse(test.spec, test.timeZone)
+			if err != nil {
+				t.Fatalf("CronParse(%q, %q) returned unexpected error: %v", test.spec, test.timeZone, err)
+			}
+			if got := sched.Next(start); !got.Equal(test.want) {
+				t.Errorf("Next(%v) = %v, want %v", start, got, test.want)
+			}
+		})
 	}
 }

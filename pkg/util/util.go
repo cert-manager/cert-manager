@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/cert-manager/cert-manager/internal/cron"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
@@ -182,6 +183,13 @@ func SplitWithEscapeCSV(in string) ([]string, error) {
 func CronParse(origCronString, timeZone string) (CronSchedule, error) {
 	cronString := origCronString
 	if timeZone != "" {
+		// The cron parser splits the CRON_TZ prefix from the schedule at the first space.
+		if strings.IndexFunc(timeZone, unicode.IsSpace) != -1 {
+			return nil, fmt.Errorf("failed to parse cron spec '%s': time zone %q must not contain whitespace", origCronString, timeZone)
+		}
+		if _, err := time.LoadLocation(timeZone); err != nil {
+			return nil, fmt.Errorf("failed to parse cron spec '%s': provided bad location %s: %w", origCronString, timeZone, err)
+		}
 		cronString = fmt.Sprintf("CRON_TZ=%s %s", timeZone, origCronString)
 	}
 	s, err := cron.
