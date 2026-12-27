@@ -17,10 +17,13 @@ limitations under the License.
 package util
 
 import (
+	"net/http"
 	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"k8s.io/client-go/rest"
 )
 
@@ -85,4 +88,53 @@ func Test_PrefixFromUserAgent(t *testing.T) {
 			assert.Equal(t, test.expPrefix, PrefixFromUserAgent(test.userAgent), test.userAgent)
 		})
 	}
+}
+
+type echoRoundTripper struct{}
+
+func (echoRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Request: req}, nil
+}
+
+func Test_UserAgentRoundTripper(t *testing.T) {
+	rt := UserAgentRoundTripper(echoRoundTripper{}, "cert-manager")
+	tests := map[string]http.Header{
+		"without User-Agent": {"X-Custom": {"value"}},
+		"with User-Agent":    {"X-Custom": {"value"}, "User-Agent": {"caller"}},
+		"nil header":         nil,
+	}
+
+	for name, header := range tests {
+		t.Run(name, func(t *testing.T) {
+			req := &http.Request{Header: header.Clone()}
+			assert.NotPanics(t, func() {
+				resp, err := rt.RoundTrip(req)
+				require.NoError(t, err)
+				defer resp.Body.Close()
+
+				assert.NotSame(t, req, resp.Request)
+				assert.Equal(t, "cert-manager", resp.Request.UserAgent())
+				assert.Equal(t, header.Values("X-Custom"), resp.Request.Header.Values("X-Custom"))
+			})
+			assert.Equal(t, header, req.Header)
+		})
+	}
+}
+
+func Test_UserAgentRoundTripper_Concurrent(t *testing.T) {
+	rt := UserAgentRoundTripper(echoRoundTripper{}, "cert-manager")
+	header := http.Header{"X-Custom": {"value"}, "User-Agent": {"caller"}}
+	req := &http.Request{Header: header.Clone()}
+
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() {
+			resp, err := rt.RoundTrip(req)
+			if assert.NoError(t, err) {
+				resp.Body.Close()
+			}
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, header, req.Header)
 }

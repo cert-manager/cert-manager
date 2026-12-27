@@ -78,6 +78,10 @@ func UserAgentRoundTripper(inner http.RoundTripper, userAgent string) http.Round
 
 // RoundTrip implements http.RoundTripper
 func (u userAgentRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	if req.Header == nil {
+		req.Header = make(http.Header, 1)
+	}
 	req.Header.Set("User-Agent", u.userAgent)
 	return u.inner.RoundTrip(req)
 }
