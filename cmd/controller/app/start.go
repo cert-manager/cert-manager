@@ -24,6 +24,7 @@ import (
 
 	config "github.com/cert-manager/cert-manager/internal/apis/config/controller"
 	"github.com/cert-manager/cert-manager/internal/apis/config/controller/validation"
+	cmdutil "github.com/cert-manager/cert-manager/internal/cmd/util"
 	controllerconfigfile "github.com/cert-manager/cert-manager/pkg/controller/configfile"
 	logf "github.com/cert-manager/cert-manager/pkg/logs"
 	"github.com/cert-manager/cert-manager/pkg/util/configfile"
@@ -168,6 +169,10 @@ func loadConfigFromFile(
 		_, args, err := cmd.Root().Find(allArgs)
 		if err != nil {
 			return fmt.Errorf("failed to re-parse flags: %w", err)
+		}
+
+		if err := cmdutil.ResetSliceFlags(cmd.Flags()); err != nil {
+			return fmt.Errorf("failed to reset slice flags: %w", err)
 		}
 
 		if err := cmd.ParseFlags(args); err != nil {

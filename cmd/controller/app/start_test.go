@@ -190,6 +190,27 @@ ingressShimConfig: {}
 				cc.IngressShimConfig.ExtraCertificateAnnotations = []string{"venafi.cert-manager.io/custom-fields"}
 			}),
 		},
+		{
+			yaml: `
+apiVersion: controller.config.cert-manager.io/v1alpha1
+kind: ControllerConfiguration
+copiedAnnotationPrefixes: ["file.example.com/"]
+acmeHTTP01Config:
+    solverNameservers: ["8.8.8.8:53"]
+ingressShimConfig:
+    extraCertificateAnnotations: ["file.example.com/annotation"]
+`,
+			args: func(tempFilePath string) []string {
+				return []string{"--config=" + tempFilePath, "--controllers=issuers", "--controllers=clusterissuers", "--copied-annotation-prefixes=flag.example.com/", "--auto-certificate-annotations="}
+			},
+			expConfig: configFromDefaults(func(tempDir string, cc *config.ControllerConfiguration) {
+				cc.Controllers = []string{"issuers", "clusterissuers"}
+				cc.CopiedAnnotationPrefixes = []string{"flag.example.com/"}
+				cc.IngressShimConfig.DefaultAutoCertificateAnnotations = []string{}
+				cc.IngressShimConfig.ExtraCertificateAnnotations = []string{"file.example.com/annotation"}
+				cc.ACMEHTTP01Config.SolverNameservers = []string{"8.8.8.8:53"}
+			}),
+		},
 	}
 
 	for i, tc := range tests {

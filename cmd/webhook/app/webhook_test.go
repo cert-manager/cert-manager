@@ -179,6 +179,20 @@ logging:
 				cc.Logging.Format = "text"
 			}),
 		},
+		{
+			yaml: `
+apiVersion: webhook.config.cert-manager.io/v1alpha1
+kind: WebhookConfiguration
+tlsConfig:
+    cipherSuites: ["TLS_AES_128_GCM_SHA256"]
+`,
+			args: func(tempFilePath string) []string {
+				return []string{"--config=" + tempFilePath, "--tls-cipher-suites=TLS_AES_256_GCM_SHA384"}
+			},
+			expConfig: configFromDefaults(func(tempDir string, cc *config.WebhookConfiguration) {
+				cc.TLSConfig.CipherSuites = []string{"TLS_AES_256_GCM_SHA384"}
+			}),
+		},
 	}
 
 	for i, tc := range tests {

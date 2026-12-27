@@ -177,6 +177,19 @@ logging:
 				cc.Logging.Format = "text"
 			}),
 		},
+		{
+			yaml: `
+apiVersion: cainjector.config.cert-manager.io/v1alpha1
+kind: CAInjectorConfiguration
+ignoreNamespaces: ["file"]
+`,
+			args: func(tempFilePath string) []string {
+				return []string{"--config=" + tempFilePath, "--ignore-namespaces=flag"}
+			},
+			expConfig: configFromDefaults(func(tempDir string, cc *config.CAInjectorConfiguration) {
+				cc.IgnoreNamespaces = []string{"flag"}
+			}),
+		},
 	}
 
 	for i, tc := range tests {
