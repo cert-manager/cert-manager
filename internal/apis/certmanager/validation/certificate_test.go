@@ -397,6 +397,40 @@ func TestValidateCertificate(t *testing.T) {
 				field.NotSupported(fldPath.Child("privateKey", "size"), 100, []string{"256", "384", "521"}),
 			},
 		},
+		"certificate with rsa keyAlgorithm specified and negative keysize": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					CommonName: "testcn",
+					SecretName: "abc",
+					IssuerRef:  validIssuerRef,
+					PrivateKey: &internalcmapi.CertificatePrivateKey{
+						Algorithm: internalcmapi.RSAKeyAlgorithm,
+						Size:      -2048,
+					},
+				},
+			},
+			a: someAdmissionRequest,
+			errs: []*field.Error{
+				field.Invalid(fldPath.Child("privateKey", "size"), -2048, "must be between 2048 and 8192 for rsa keyAlgorithm"),
+			},
+		},
+		"certificate with ecdsa keyAlgorithm specified and negative keysize": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					CommonName: "testcn",
+					SecretName: "abc",
+					IssuerRef:  validIssuerRef,
+					PrivateKey: &internalcmapi.CertificatePrivateKey{
+						Size:      -256,
+						Algorithm: internalcmapi.ECDSAKeyAlgorithm,
+					},
+				},
+			},
+			a: someAdmissionRequest,
+			errs: []*field.Error{
+				field.NotSupported(fldPath.Child("privateKey", "size"), -256, []string{"256", "384", "521"}),
+			},
+		},
 		"certificate with invalid keyAlgorithm": {
 			cfg: &internalcmapi.Certificate{
 				Spec: internalcmapi.CertificateSpec{
