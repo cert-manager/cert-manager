@@ -177,6 +177,31 @@ func TestEqualIPsUnsorted_RawIPs(t *testing.T) {
 			},
 			expEqual: true,
 		},
+		"distinct malformed addresses": {
+			s1:       []net.IP{net.IP([]byte{0x1, 0x2, 0x3})},
+			s2:       []net.IP{net.IP([]byte{0x4, 0x5, 0x6})},
+			expEqual: false,
+		},
+		"malformed address and nil": {
+			s1:       []net.IP{net.IP([]byte{0x1, 0x2, 0x3})},
+			s2:       []net.IP{nil},
+			expEqual: false,
+		},
+		"identical malformed addresses": {
+			s1:       []net.IP{net.IP([]byte{0x1, 0x2, 0x3})},
+			s2:       []net.IP{net.IP([]byte{0x1, 0x2, 0x3})},
+			expEqual: true,
+		},
+		"two nil addresses": {
+			s1:       []net.IP{nil},
+			s2:       []net.IP{nil},
+			expEqual: true,
+		},
+		"malformed address alongside a valid address in different order": {
+			s1:       []net.IP{net.IP([]byte{0x1, 0x2, 0x3}), net.IP([]byte{0x1, 0x1, 0x1, 0x1})},
+			s2:       []net.IP{net.IP([]byte{0x1, 0x1, 0x1, 0x1}), net.IP([]byte{0x1, 0x2, 0x3})},
+			expEqual: true,
+		},
 	}
 
 	for name, spec := range specs {

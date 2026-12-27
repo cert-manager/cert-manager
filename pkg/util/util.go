@@ -91,7 +91,21 @@ func EqualIPsUnsorted(s1, s2 []net.IP) bool {
 
 	// To avoid ambiguity, we ensure that only the 16-byte form is used for all addresses we work with.
 	return genericEqualUnsorted(s1, s2, func(a, b net.IP) int {
-		return bytes.Compare(a.To16(), b.To16())
+		// To16 returns nil for slices whose length is neither 4 nor 16 bytes
+		// (for example a malformed net.IP{1, 2, 3}). Comparing those nil
+		// results would make distinct malformed addresses compare equal, so
+		// sort malformed addresses by their raw bytes after all valid ones.
+		a16, b16 := a.To16(), b.To16()
+		switch {
+		case a16 != nil && b16 != nil:
+			return bytes.Compare(a16, b16)
+		case a16 != nil:
+			return -1
+		case b16 != nil:
+			return 1
+		default:
+			return bytes.Compare(a, b)
+		}
 	})
 }
 
