@@ -115,6 +115,8 @@ func (f *FileCertificateSource) GetCertificate(*tls.ClientHelloInfo) (*tls.Certi
 }
 
 func (f *FileCertificateSource) Healthy() bool {
+	f.lock.Lock()
+	defer f.lock.Unlock()
 	return f.cachedCertificate != nil
 }
 

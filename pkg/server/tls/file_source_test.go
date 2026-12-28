@@ -139,6 +139,64 @@ func TestFileSource_UpdatesFile(t *testing.T) {
 	}
 }
 
+func TestFileSource_HealthyDuringReload(t *testing.T) {
+	dir := t.TempDir()
+
+	pk1, cert1 := generatePrivateKeyAndCertificate(t, "serial1")
+	pk2, cert2 := generatePrivateKeyAndCertificate(t, "serial2")
+	pkFile := writeTempFile(t, dir, "pk", pk1)
+	certFile := writeTempFile(t, dir, "cert", cert1)
+
+	source := FileCertificateSource{
+		CertPath: certFile,
+		KeyPath:  pkFile,
+		log:      testr.New(t),
+	}
+	if err := source.updateCertificateFromDisk(); err != nil {
+		t.Fatalf("initial load failed: %v", err)
+	}
+
+	errCh := make(chan error, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 40; i++ {
+			pk, cert := pk1, cert1
+			if i%2 == 0 {
+				pk, cert = pk2, cert2
+			}
+			if err := os.WriteFile(pkFile, pk, 0o644); err != nil {
+				errCh <- err
+				return
+			}
+			if err := os.WriteFile(certFile, cert, 0o644); err != nil {
+				errCh <- err
+				return
+			}
+			if err := source.updateCertificateFromDisk(); err != nil {
+				errCh <- err
+				return
+			}
+		}
+	}()
+
+	for {
+		select {
+		case err := <-errCh:
+			t.Fatalf("reload failed: %v", err)
+		case <-done:
+			if !source.Healthy() {
+				t.Fatal("expected the source to stay healthy after reloads")
+			}
+			return
+		default:
+			if !source.Healthy() {
+				t.Fatal("Healthy returned false while a certificate was loaded")
+			}
+		}
+	}
+}
+
 func generatePrivateKeyAndCertificate(t *testing.T, serial string) ([]byte, []byte) {
 	pk, err := pki.GenerateRSAPrivateKey(2048)
 	if err != nil {
