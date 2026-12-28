@@ -1160,6 +1160,7 @@ func autoConvert_v1_ACMEIssuerDNS01ProviderCloudflare_To_acme_ACMEIssuerDNS01Pro
 	} else {
 		out.APIToken = nil
 	}
+	out.Environment = acme.CloudflareEnvironment(in.Environment)
 	return nil
 }
 
@@ -1188,6 +1189,7 @@ func autoConvert_acme_ACMEIssuerDNS01ProviderCloudflare_To_v1_ACMEIssuerDNS01Pro
 	} else {
 		out.APIToken = nil
 	}
+	out.Environment = acmev1.CloudflareEnvironment(in.Environment)
 	return nil
 }
 

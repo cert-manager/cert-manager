@@ -1684,6 +1684,13 @@ func schema_pkg_apis_acme_v1_ACMEIssuerDNS01ProviderCloudflare(ref common.Refere
 							Ref:         ref("github.com/cert-manager/cert-manager/pkg/apis/meta/v1.SecretKeySelector"),
 						},
 					},
+					"environment": {
+						SchemaProps: spec.SchemaProps{
+							Description: "Environment selects the Cloudflare environment whose API is used to manage DNS01 challenge records. Use `FedRAMPHigh` for zones hosted on Cloudflare for Government (FedRAMP High). If unset, `Commercial` is used.",
+							Type:        []string{"string"},
+							Format:      "",
+						},
+					},
 				},
 			},
 		},

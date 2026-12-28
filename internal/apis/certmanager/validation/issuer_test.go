@@ -1401,6 +1401,34 @@ func TestValidateACMEIssuerDNS01Config(t *testing.T) {
 				field.Required(fldPath.Child("cloudflare", "email"), ""),
 			},
 		},
+		"cloudflare environment Commercial is valid": {
+			cfg: &cmacme.ACMEChallengeSolverDNS01{
+				Cloudflare: &cmacme.ACMEIssuerDNS01ProviderCloudflare{
+					APIToken:    &validSecretKeyRef,
+					Environment: cmacme.CloudflareEnvironmentCommercial,
+				},
+			},
+		},
+		"cloudflare environment FedRAMPHigh is valid": {
+			cfg: &cmacme.ACMEChallengeSolverDNS01{
+				Cloudflare: &cmacme.ACMEIssuerDNS01ProviderCloudflare{
+					APIToken:    &validSecretKeyRef,
+					Environment: cmacme.CloudflareEnvironmentFedRAMPHigh,
+				},
+			},
+		},
+		"invalid cloudflare environment": {
+			cfg: &cmacme.ACMEChallengeSolverDNS01{
+				Cloudflare: &cmacme.ACMEIssuerDNS01ProviderCloudflare{
+					APIToken:    &validSecretKeyRef,
+					Environment: "an env",
+				},
+			},
+			errs: []*field.Error{
+				field.Invalid(fldPath.Child("cloudflare", "environment"), cmacme.CloudflareEnvironment("an env"),
+					"must be either empty or one of Commercial or FedRAMPHigh"),
+			},
+		},
 		"empty route53 field should be valid because ambient credentials and region may be used instead": {
 			cfg: &cmacme.ACMEChallengeSolverDNS01{
 				Route53: &cmacme.ACMEIssuerDNS01ProviderRoute53{},

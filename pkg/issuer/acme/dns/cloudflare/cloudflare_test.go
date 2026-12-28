@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -284,4 +286,64 @@ func TestNewDNSProviderFromOptions(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestNewDNSProviderFromOptionsEnvironment(t *testing.T) {
+	tests := []struct {
+		name        string
+		environment string
+		wantURL     string
+		wantErr     string
+	}{
+		{
+			name:    "defaults to commercial",
+			wantURL: "https://api.cloudflare.com/client/v4",
+		},
+		{
+			name:        "commercial",
+			environment: "Commercial",
+			wantURL:     "https://api.cloudflare.com/client/v4",
+		},
+		{
+			name:        "FedRAMP High",
+			environment: "FedRAMPHigh",
+			wantURL:     "https://api.fed.cloudflare.com/client/v4",
+		},
+		{
+			name:        "unknown environment does not fall back to commercial",
+			environment: "fedramphigh",
+			wantErr:     `unknown Cloudflare environment "fedramphigh"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			provider, err := NewDNSProviderFromOptions(t.Context(), APIToken("123"), Environment(tt.environment))
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantURL, provider.apiURL)
+		})
+	}
+}
+
+func TestMakeRequestUsesConfiguredAPIURL(t *testing.T) {
+	var gotPath, gotAuth string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotAuth = r.Header.Get("Authorization")
+		_, _ = io.WriteString(w, `{"success":true,"result":[]}`)
+	}))
+	defer server.Close()
+
+	provider, err := NewDNSProviderFromOptions(t.Context(), APIToken("123"))
+	require.NoError(t, err)
+	provider.apiURL = server.URL + "/client/v4"
+
+	_, err = provider.makeRequest(t.Context(), http.MethodGet, "/zones", nil)
+	require.NoError(t, err)
+	assert.Equal(t, "/client/v4/zones", gotPath)
+	assert.Equal(t, "Bearer 123", gotAuth)
 }

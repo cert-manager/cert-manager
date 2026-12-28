@@ -23,12 +23,18 @@ import (
 	"time"
 
 	utiloptions "github.com/cert-manager/cert-manager/internal/options"
+	cmacme "github.com/cert-manager/cert-manager/pkg/apis/acme/v1"
 	"github.com/cert-manager/cert-manager/pkg/issuer/acme/dns/util"
 )
 
-// CloudFlareAPIURL represents the API endpoint to call.
+// CloudFlareAPIURL represents the API endpoint to call for the commercial
+// Cloudflare environment.
 // TODO: Unexport?
 const CloudFlareAPIURL = "https://api.cloudflare.com/client/v4"
+
+// cloudFlareFedRAMPHighAPIURL is the API endpoint to call for the Cloudflare for
+// Government (FedRAMP High) environment.
+const cloudFlareFedRAMPHighAPIURL = "https://api.fed.cloudflare.com/client/v4"
 
 // cloudFlareMaxBodySize is the max size of a received response body. The value is arbitrary
 // and is chosen to be large enough that any reasonable response would fit.
@@ -46,6 +52,7 @@ type DNSProvider struct {
 	authToken string
 
 	userAgent string
+	apiURL    string
 }
 
 // DNSZone is the Zone-Record returned from Cloudflare (we'll ignore everything we don't need)
@@ -64,7 +71,10 @@ func NewDNSProviderFromOptions(_ context.Context, options ...DNSProviderOption) 
 		o.ApplyToDNSProviderOptions(&opts)
 	}
 
+	apiURL, envErr := apiURLForEnvironment(opts.Environment)
+
 	err := errors.Join(
+		envErr,
 		utiloptions.First(
 			utiloptions.False(
 				opts.APIKey != "" && opts.APIToken != "",
@@ -91,7 +101,23 @@ func NewDNSProviderFromOptions(_ context.Context, options ...DNSProviderOption) 
 		authKey:   opts.APIKey,
 		authToken: opts.APIToken,
 		userAgent: opts.UserAgent,
+		apiURL:    apiURL,
 	}, nil
+}
+
+// apiURLForEnvironment returns the API endpoint for the named Cloudflare
+// environment. Unknown names are an error rather than falling back to the
+// commercial endpoint, so that credentials are never sent to the wrong
+// environment.
+func apiURLForEnvironment(environment string) (string, error) {
+	switch cmacme.CloudflareEnvironment(environment) {
+	case "", cmacme.CloudflareEnvironmentCommercial:
+		return CloudFlareAPIURL, nil
+	case cmacme.CloudflareEnvironmentFedRAMPHigh:
+		return cloudFlareFedRAMPHighAPIURL, nil
+	default:
+		return "", fmt.Errorf("unknown Cloudflare environment %q", environment)
+	}
 }
 
 // NewDNSProvider returns a DNSProvider instance configured for cloudflare.
@@ -283,7 +309,7 @@ func (c *DNSProvider) makeRequest(ctx context.Context, method, uri string, body 
 		Result  json.RawMessage `json:"result"`
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("%s%s", CloudFlareAPIURL, uri), body)
+	req, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("%s%s", c.apiURL, uri), body)
 	if err != nil {
 		return nil, err
 	}

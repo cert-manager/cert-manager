@@ -306,7 +306,8 @@ func (s *Solver) solverForChallenge(ctx context.Context, ch *cmacme.Challenge) (
 			cloudflare.Email(email),
 			cloudflare.APIKey(apiKey),
 			cloudflare.APIToken(apiToken),
-			cloudflare.UserAgent(s.RESTConfig.UserAgent))
+			cloudflare.UserAgent(s.RESTConfig.UserAgent),
+			cloudflare.Environment(providerConfig.Cloudflare.Environment))
 		if err != nil {
 			return nil, nil, fmt.Errorf("error instantiating cloudflare challenge solver: %w", err)
 		}

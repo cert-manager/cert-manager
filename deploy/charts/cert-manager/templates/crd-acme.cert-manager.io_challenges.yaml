@@ -379,6 +379,16 @@ spec:
                             email:
                               description: Email of the account, only required when using API key based authentication.
                               type: string
+                            environment:
+                              description: |-
+                                Environment selects the Cloudflare environment whose API is used to manage
+                                DNS01 challenge records. Use `FedRAMPHigh` for zones hosted on
+                                Cloudflare for Government (FedRAMP High).
+                                If unset, `Commercial` is used.
+                              enum:
+                                - Commercial
+                                - FedRAMPHigh
+                              type: string
                           type: object
                         cnameStrategy:
                           description: |-
