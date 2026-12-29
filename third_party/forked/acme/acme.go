@@ -108,8 +108,6 @@ type Client struct {
 	//
 	// Requests which result in a 4xx client error are not retried,
 	// except for 400 Bad Request due to "bad nonce" errors and 429 Too Many Requests.
-	// With an explicit RetryBackoff, HTTP 405 responses without an ACME problem
-	// are also eligible for retry on POST-as-GET requests.
 	//
 	// If RetryBackoff is nil, a truncated exponential backoff algorithm
 	// with the ceiling of 10 seconds is used, where each subsequent retry n
@@ -117,6 +115,12 @@ type Client struct {
 	// preferring the former if "Retry-After" header is found in the resp.
 	// The jitter is a random value up to 1 second.
 	RetryBackoff func(n int, r *http.Request, resp *http.Response) time.Duration
+
+	// RetryPostAsGet405 computes the backoff for a POST-as-GET that received
+	// HTTP 405 without an ACME problem. A nil callback disables these retries.
+	// The arguments and return value have the same meaning as in RetryBackoff.
+	// Attempts are counted across both policies for a single request.
+	RetryPostAsGet405 func(n int, r *http.Request, resp *http.Response) time.Duration
 
 	// UserAgent is prepended to the User-Agent header sent to the ACME server,
 	// which by default is this package's name and version.

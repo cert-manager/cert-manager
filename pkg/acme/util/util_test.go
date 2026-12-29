@@ -45,15 +45,8 @@ func TestRetryBackoff(t *testing.T) {
 			},
 		},
 		{
-			name: "Retry an unexpected 405 response within the retry budget",
-			args: args{n: 1, r: &http.Request{}, resp: &http.Response{StatusCode: http.StatusMethodNotAllowed}},
-			validateOutput: func(duration time.Duration) bool {
-				return duration > 0 && duration <= maxDelay
-			},
-		},
-		{
-			name:           "Do not retry a 405 after the retry budget is exhausted",
-			args:           args{n: maxRetries + 1, r: &http.Request{}, resp: &http.Response{StatusCode: http.StatusMethodNotAllowed}},
+			name:           "The ordinary retry policy rejects HTTP 405",
+			args:           args{n: 1, r: &http.Request{}, resp: &http.Response{StatusCode: http.StatusMethodNotAllowed}},
 			validateOutput: func(duration time.Duration) bool { return duration == -1 },
 		},
 		{

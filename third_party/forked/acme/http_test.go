@@ -300,8 +300,13 @@ func TestUnexpectedMethodNotAllowedRetry(t *testing.T) {
 			defer ts.Close()
 
 			client := &Client{Key: testKey, KID: "test-account", dir: &Directory{NonceURL: ts.URL}}
+			// Configure the ordinary policy independently of the 405 opt-in.
+			client.RetryBackoff = func(int, *http.Request, *http.Response) time.Duration {
+				t.Error("unexpected call to ordinary retry policy")
+				return 0
+			}
 			if tc.customPolicy {
-				client.RetryBackoff = func(n int, _ *http.Request, _ *http.Response) time.Duration {
+				client.RetryPostAsGet405 = func(n int, _ *http.Request, _ *http.Response) time.Duration {
 					if n > 1 {
 						return 0
 					}

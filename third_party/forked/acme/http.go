@@ -171,8 +171,7 @@ func (c *Client) postAsGet(ctx context.Context, url string, ok resOkay) (*http.R
 // until the context is done or a non-retriable error is received.
 // It uses postNoRetry to make individual requests.
 func (c *Client) post(ctx context.Context, key crypto.Signer, url string, body interface{}, ok resOkay) (*http.Response, error) {
-	retry := c.retryTimer()
-	for {
+	for n := 1; ; n++ {
 		res, req, err := c.postNoRetry(ctx, key, url, body)
 		if err != nil {
 			return nil, err
@@ -182,16 +181,19 @@ func (c *Client) post(ctx context.Context, key crypto.Signer, url string, body i
 		}
 		resErr := responseError(res)
 		res.Body.Close()
+		retry := c.retryTimer()
+		retry.n = n
 		switch {
 		// Check for bad nonce before isRetriable because it may have been returned
 		// with an unretriable response code such as 400 Bad Request.
 		case isBadNonce(resErr):
 			// Consider any previously stored nonce values to be invalid.
 			c.clearNonces()
-		case !isRetriable(res.StatusCode) && !(body == noPayload && c.retryUnexpectedMethodNotAllowed(res, resErr)):
+		case body == noPayload && c.RetryPostAsGet405 != nil && isUnexpectedMethodNotAllowed(res, resErr):
+			retry.backoffFn = c.RetryPostAsGet405
+		case !isRetriable(res.StatusCode):
 			return nil, resErr
 		}
-		retry.inc()
 		// Ignore the error value from retry.backoff
 		// and return the one from last retry, as received from the CA.
 		if err := retry.backoff(ctx, req, res); err != nil {
@@ -323,12 +325,9 @@ func isRetriable(code int) bool {
 	return code <= 399 || code >= 500 || code == http.StatusTooManyRequests
 }
 
-// retryUnexpectedMethodNotAllowed allows a caller with an explicit retry policy
-// to retry a non-ACME 405 response. Intermediaries can emit these responses even
-// for a valid ACME method. The default backoff would retry indefinitely, so keep
-// default behavior and genuine ACME problem responses unchanged.
-func (c *Client) retryUnexpectedMethodNotAllowed(resp *http.Response, err error) bool {
-	if c.RetryBackoff == nil || resp.StatusCode != http.StatusMethodNotAllowed {
+// isUnexpectedMethodNotAllowed recognizes a 405 without an ACME problem.
+func isUnexpectedMethodNotAllowed(resp *http.Response, err error) bool {
+	if resp.StatusCode != http.StatusMethodNotAllowed {
 		return false
 	}
 	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
