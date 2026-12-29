@@ -36,9 +36,11 @@ type Interface interface { //nolint:interfacebloat
 	ListCertAlternates(ctx context.Context, url string) ([]string, error)
 	WaitOrder(ctx context.Context, url string) (*acme.Order, error)
 	// Deprecated: CreateOrderCert relies on the finalize response's Location
-	// header, which RFC 8555 does not require. Use CreateCertFromOrder.
+	// header, which RFC 8555 does not require. Use FinalizeOrder.
 	CreateOrderCert(ctx context.Context, finalizeURL string, csr []byte, bundle bool) (der [][]byte, certURL string, err error)
-	CreateCertFromOrder(ctx context.Context, order *acme.Order, csr []byte, bundle bool) (der [][]byte, certURL string, err error)
+	// FinalizeOrder sends the finalize request and returns the order from the
+	// ACME server's response. It does not wait for the certificate.
+	FinalizeOrder(ctx context.Context, order *acme.Order, csr []byte) (*acme.Order, error)
 	// Accept will (in success cases) be called once per a Challenge once it
 	// has passed self-check and is ready to be verified by the ACME server.
 	Accept(ctx context.Context, chal *acme.Challenge) (*acme.Challenge, error)

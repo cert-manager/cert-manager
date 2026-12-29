@@ -65,16 +65,6 @@ var RequeuePeriod = time.Second * 5
 // It can be overridden in tests.
 var ProcessingRequeuePeriod = time.Second * 30
 
-// FinalizeTimeout bounds how long a single sync waits for the ACME server to
-// issue the certificate after the order is finalized. If the order is still
-// 'processing' after this, the Order is re-queued instead of holding a worker.
-// It can be overridden in tests.
-//
-// It is longer than the 90 second HTTP timeout of the ACME client, so the
-// finalize request itself is bounded by the client and this deadline only
-// bounds the wait for the order to leave 'processing'.
-var FinalizeTimeout = 2 * time.Minute
-
 // ProcessingTimeout is how long after the Order was created an ACME order may
 // stay 'processing' when the ACME server did not report an expiry time. RFC 8555
 // only requires 'expires' for 'pending' and 'valid' orders.
@@ -633,18 +623,13 @@ func (c *controller) finalizeOrder(ctx context.Context, cl acmecl.Interface, o *
 		derBytes = block.Bytes
 	}
 
-	// Call to CreateCertFromOrder finalizes the ACME order. This call can only be made once.
+	// Call to FinalizeOrder finalizes the ACME order. This call can only be made once.
+	// It returns the ACME order from the response and does not wait for the
+	// ACME server to issue the certificate, so this worker can sync other
+	// Orders in the meantime.
 	// The order URL is passed in because RFC 8555 does not require the finalize
 	// response to carry a Location header, and Pebble omits it.
-	// It then waits for the ACME server to issue the certificate, which is
-	// bounded so that an order the server never completes cannot hold this
-	// worker, and with it the Order's work queue key, indefinitely.
-	finalizeCtx, cancel := context.WithTimeout(ctx, FinalizeTimeout)
-	defer cancel()
-	certSlice, certURL, err := cl.CreateCertFromOrder(finalizeCtx, &acmeapi.Order{URI: o.Status.URL, FinalizeURL: o.Status.FinalizeURL}, derBytes, true)
-
-	// The wait timed out, but not because the controller is shutting down.
-	timedOut := errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
+	acmeOrder, err := cl.FinalizeOrder(ctx, &acmeapi.Order{URI: o.Status.URL, FinalizeURL: o.Status.FinalizeURL}, derBytes)
 
 	acmeErr, ok := err.(*acmeapi.Error)
 
@@ -692,55 +677,41 @@ func (c *controller) finalizeOrder(ctx context.Context, cl acmecl.Interface, o *
 		log.Error(acmeErr, "acme server fatal error", "errorCode", acmeErr.StatusCode, "dnsNames", o.Spec.DNSNames, "ipAddresses", o.Spec.IPAddresses, "responseHeaders", acmeErr.Header)
 	}
 
-	// Before checking whether the call to CreateCertFromOrder returned a
-	// non-4xx error, ensure the order status is up-to-date.
-	acmeOrder, errUpdate := c.updateOrderStatus(ctx, cl, o)
-	if acmeErr, ok := errUpdate.(*acmeapi.Error); ok {
-		if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
-			log.Error(err, "failed to update Order status due to a 4xx error, marking Order as failed")
-			c.setOrderState(&o.Status, string(cmacme.Errored))
-			o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %v", errUpdate)
-			return nil
-		}
-		if acmeErr.StatusCode >= 500 {
-			log.Error(acmeErr, "acme server fatal error", "errorCode", acmeErr.StatusCode, "dnsNames", o.Spec.DNSNames, "ipAddresses", o.Spec.IPAddresses, "responseHeaders", acmeErr.Header)
-		}
-	}
-
-	if errUpdate != nil {
-		return fmt.Errorf("error syncing order status: %v", errUpdate)
-	}
-	if timedOut {
-		log.V(logf.InfoLevel).Info("ACME server has not issued the certificate yet", "timeout", FinalizeTimeout)
-		if acmeOrder.Status == acmeapi.StatusProcessing {
-			c.processingOrder(ctx, o, acmeOrder)
-			return nil
-		}
-		// The order left 'processing' between the timeout and the status
-		// refresh, or the finalize request did not complete: look again soon.
-		c.scheduledWorkQueue.Add(types.NamespacedName{Name: o.Name, Namespace: o.Namespace}, RequeuePeriod)
-		return nil
-	}
-	// Check for non-4xx errors from CreateCertFromOrder
 	if err != nil {
+		// Ensure the order status is up-to-date before returning the error.
+		_, errUpdate := c.updateOrderStatus(ctx, cl, o)
+		if acmeErr, ok := errUpdate.(*acmeapi.Error); ok {
+			if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
+				log.Error(err, "failed to update Order status due to a 4xx error, marking Order as failed")
+				c.setOrderState(&o.Status, string(cmacme.Errored))
+				o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %v", errUpdate)
+				return nil
+			}
+			if acmeErr.StatusCode >= 500 {
+				log.Error(acmeErr, "acme server fatal error", "errorCode", acmeErr.StatusCode, "dnsNames", o.Spec.DNSNames, "ipAddresses", o.Spec.IPAddresses, "responseHeaders", acmeErr.Header)
+			}
+		}
+		if errUpdate != nil {
+			return fmt.Errorf("error syncing order status: %v", errUpdate)
+		}
 		return fmt.Errorf("error finalizing order: %v", err)
 	}
 
-	if issuer.GetSpec().ACME != nil && issuer.GetSpec().ACME.PreferredChain != "" {
-		preferredChainName := issuer.GetSpec().ACME.PreferredChain
-		found, preferredCertChain, err := getPreferredCertChain(ctx, cl, certURL, certSlice, preferredChainName)
-		if err != nil {
-			return fmt.Errorf("error retrieving preferred chain: %w", err)
-		}
-		if found {
-			return c.storeCertificateOnStatus(ctx, o, preferredCertChain)
-		}
-		// if no match is found we return to the actual cert
-		// it is a *preferred* chain after all
-		log.V(logf.DebugLevel).Info(fmt.Sprintf("Preferred chain %s not found, fall back to the default cert", preferredChainName))
+	switch acmeOrder.Status {
+	case acmeapi.StatusValid:
+		c.setOrderState(&o.Status, string(cmacme.Valid))
+		return c.syncCertificateDataWithOrder(ctx, cl, *acmeOrder, o, issuer)
+	case acmeapi.StatusProcessing:
+		// The ACME server is still issuing the certificate. Poll it from the work queue.
+		c.processingOrder(ctx, o, acmeOrder)
+		return nil
+	case acmeapi.StatusInvalid:
+		log.V(logf.InfoLevel).Info("ACME server marked the order as invalid after it was finalized", "error", acmeOrder.Error)
+		c.setOrderState(&o.Status, string(cmacme.Invalid))
+		return nil
+	default:
+		return fmt.Errorf("error finalizing order: unexpected ACME order status %q", acmeOrder.Status)
 	}
-
-	return c.storeCertificateOnStatus(ctx, o, certSlice)
 }
 
 // processingOrder records that the ACME server is still processing a finalized

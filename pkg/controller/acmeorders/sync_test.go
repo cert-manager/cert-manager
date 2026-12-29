@@ -52,9 +52,6 @@ import (
 )
 
 func TestSync(t *testing.T) {
-	defer func(d time.Duration) { FinalizeTimeout = d }(FinalizeTimeout)
-	FinalizeTimeout = 100 * time.Millisecond
-
 	nowTime := time.Now()
 	nowMetaTime := metav1.NewTime(nowTime)
 	fixedClock := fakeclock.NewFakeClock(nowTime)
@@ -742,12 +739,21 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				FakeGetOrder: func(_ context.Context, url string) (*acmeapi.Order, error) {
 					return testACMEOrderValid, nil
 				},
-				FakeCreateCertFromOrder: func(_ context.Context, order *acmeapi.Order, csr []byte, bundle bool) ([][]byte, string, error) {
+				FakeFinalizeOrder: func(_ context.Context, order *acmeapi.Order, csr []byte) (*acmeapi.Order, error) {
 					if order.URI != testOrderReady.Status.URL || order.FinalizeURL != testOrderReady.Status.FinalizeURL {
-						return nil, "", fmt.Errorf("Invalid order: expected URI %q and FinalizeURL %q, got %q and %q",
+						return nil, fmt.Errorf("Invalid order: expected URI %q and FinalizeURL %q, got %q and %q",
 							testOrderReady.Status.URL, testOrderReady.Status.FinalizeURL, order.URI, order.FinalizeURL)
 					}
-					return rawTestCert, testACMEOrderValid.CertURL, nil
+					return testACMEOrderValid, nil
+				},
+				FakeFetchCert: func(_ context.Context, url string, bundle bool) ([][]byte, error) {
+					if url != testACMEOrderValid.CertURL {
+						return nil, errors.New("Cert URL is incorrect")
+					}
+					if !bundle {
+						return nil, errors.New("Expecting to be called with bundle=true")
+					}
+					return rawTestCert, nil
 				},
 				FakeHTTP01ChallengeResponse: func(s string) (string, error) {
 					// TODO: assert s = "token"
@@ -769,8 +775,8 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				FakeGetOrder: func(_ context.Context, url string) (*acmeapi.Order, error) {
 					return testACMEOrderReady, nil
 				},
-				FakeCreateCertFromOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte, bundle bool) ([][]byte, string, error) {
-					return nil, "", &acmeError429
+				FakeFinalizeOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte) (*acmeapi.Order, error) {
+					return nil, &acmeError429
 				},
 				FakeHTTP01ChallengeResponse: func(s string) (string, error) {
 					// TODO: assert s = "token"
@@ -788,8 +794,8 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				FakeGetOrder: func(_ context.Context, url string) (*acmeapi.Order, error) {
 					return testACMEOrderReady, nil
 				},
-				FakeCreateCertFromOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte, bundle bool) ([][]byte, string, error) {
-					return nil, "", errors.New("some error")
+				FakeFinalizeOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte) (*acmeapi.Order, error) {
+					return nil, errors.New("some error")
 				},
 				FakeHTTP01ChallengeResponse: func(s string) (string, error) {
 					// TODO: assert s = "token"
@@ -798,7 +804,7 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 			},
 			expectErr: true,
 		},
-		"call FinalizeOrder, re-queue the Order as 'processing' if the ACME server has not issued the certificate before the finalize timeout": {
+		"call FinalizeOrder, re-queue the Order as 'processing' if the ACME server has not issued the certificate yet": {
 			order: testOrderReady,
 			builder: &testpkg.Builder{
 				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderReady, testAuthorizationChallengeValid},
@@ -809,17 +815,41 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				},
 			},
 			acmeClient: &acmecl.FakeACME{
-				FakeGetOrder: func(_ context.Context, url string) (*acmeapi.Order, error) {
+				FakeFinalizeOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte) (*acmeapi.Order, error) {
 					return testACMEOrderProcessing, nil
-				},
-				FakeCreateCertFromOrder: func(ctx context.Context, _ *acmeapi.Order, csr []byte, bundle bool) ([][]byte, string, error) {
-					// An ACME server that never finishes processing the order.
-					<-ctx.Done()
-					return nil, "", ctx.Err()
 				},
 			},
 			shouldSchedule: true,
 			scheduleDelay:  ProcessingRequeuePeriod,
+		},
+		"call FinalizeOrder, mark the Order as 'invalid' if the ACME server rejects the order after it is finalized": {
+			order: testOrderReady,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderReady, testAuthorizationChallengeValid},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(coretesting.NewUpdateSubresourceAction(cmacme.SchemeGroupVersion.WithResource("orders"),
+						"status",
+						testOrderInvalid.Namespace, testOrderInvalid)),
+				},
+			},
+			acmeClient: &acmecl.FakeACME{
+				FakeFinalizeOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte) (*acmeapi.Order, error) {
+					return testACMEOrderInvalid, nil
+				},
+			},
+		},
+		"call FinalizeOrder, return an error if the ACME server returns the order with an unexpected status": {
+			order: testOrderReady,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderReady, testAuthorizationChallengeValid},
+				ExpectedActions:    []testpkg.Action{},
+			},
+			acmeClient: &acmecl.FakeACME{
+				FakeFinalizeOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte) (*acmeapi.Order, error) {
+					return testACMEOrderReady, nil
+				},
+			},
+			expectErr: true,
 		},
 		"re-queue a 'processing' Order while the ACME server is still processing it": {
 			order: testOrderProcessing,
@@ -909,41 +939,6 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				},
 			},
 		},
-		"call FinalizeOrder, re-queue the Order soon if the order is no longer 'processing' after the finalize timeout": {
-			order: testOrderReady,
-			builder: &testpkg.Builder{
-				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderReady, testAuthorizationChallengeValid},
-				ExpectedActions:    []testpkg.Action{},
-			},
-			acmeClient: &acmecl.FakeACME{
-				FakeGetOrder: func(_ context.Context, url string) (*acmeapi.Order, error) {
-					return testACMEOrderReady, nil
-				},
-				FakeCreateCertFromOrder: func(ctx context.Context, _ *acmeapi.Order, csr []byte, bundle bool) ([][]byte, string, error) {
-					<-ctx.Done()
-					return nil, "", ctx.Err()
-				},
-			},
-			shouldSchedule: true,
-			scheduleDelay:  RequeuePeriod,
-		},
-		"call FinalizeOrder, return an error and do not re-queue if the status refresh after the finalize timeout fails": {
-			order: testOrderReady,
-			builder: &testpkg.Builder{
-				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderReady, testAuthorizationChallengeValid},
-				ExpectedActions:    []testpkg.Action{},
-			},
-			acmeClient: &acmecl.FakeACME{
-				FakeGetOrder: func(_ context.Context, url string) (*acmeapi.Order, error) {
-					return nil, errors.New("connection reset")
-				},
-				FakeCreateCertFromOrder: func(ctx context.Context, _ *acmeapi.Order, csr []byte, bundle bool) ([][]byte, string, error) {
-					<-ctx.Done()
-					return nil, "", ctx.Err()
-				},
-			},
-			expectErr: true,
-		},
 		"call FinalizeOrder, re-queue the Order if finalize fails because the order is already 'processing'": {
 			order: testOrderReady,
 			builder: &testpkg.Builder{
@@ -958,8 +953,8 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				FakeGetOrder: func(_ context.Context, url string) (*acmeapi.Order, error) {
 					return testACMEOrderProcessing, nil
 				},
-				FakeCreateCertFromOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte, bundle bool) ([][]byte, string, error) {
-					return nil, "", &acmeError403
+				FakeFinalizeOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte) (*acmeapi.Order, error) {
+					return nil, &acmeError403
 				},
 			},
 			shouldSchedule: true,
@@ -982,8 +977,8 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				FakeGetOrder: func(_ context.Context, url string) (*acmeapi.Order, error) {
 					return testACMEOrderValid, nil
 				},
-				FakeCreateCertFromOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte, bundle bool) ([][]byte, string, error) {
-					return nil, "", &acmeError403
+				FakeFinalizeOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte) (*acmeapi.Order, error) {
+					return nil, &acmeError403
 				},
 				FakeHTTP01ChallengeResponse: func(s string) (string, error) {
 					// TODO: assert s = "token"
@@ -1018,8 +1013,8 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				FakeGetOrder: func(_ context.Context, url string) (*acmeapi.Order, error) {
 					return testACMEOrderValid, nil
 				},
-				FakeCreateCertFromOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte, bundle bool) ([][]byte, string, error) {
-					return nil, "", &acmeError403
+				FakeFinalizeOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte) (*acmeapi.Order, error) {
+					return nil, &acmeError403
 				},
 				FakeHTTP01ChallengeResponse: func(s string) (string, error) {
 					// TODO: assert s = "token"
@@ -1063,8 +1058,8 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				FakeGetOrder: func(_ context.Context, url string) (*acmeapi.Order, error) {
 					return testACMEOrderValid, nil
 				},
-				FakeCreateCertFromOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte, bundle bool) ([][]byte, string, error) {
-					return rawTestCert, testACMEOrderValid.CertURL, nil
+				FakeFinalizeOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte) (*acmeapi.Order, error) {
+					return testACMEOrderValid, nil
 				},
 				FakeListCertAlternates: func(_ context.Context, url string) ([]string, error) {
 					if url != testACMEOrderValid.CertURL {
@@ -1073,13 +1068,16 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 					return []string{"http://alturl"}, nil
 				},
 				FakeFetchCert: func(_ context.Context, url string, bundle bool) ([][]byte, error) {
-					if url != "http://alturl" {
-						return nil, errors.New("Cert URL is incorrect: expected http://alturl got " + url)
-					}
 					if !bundle {
 						return nil, errors.New("Expecting to be called with bundle=true")
 					}
-					return rawTestAltCert, nil
+					switch url {
+					case testACMEOrderValid.CertURL:
+						return rawTestCert, nil
+					case "http://alturl":
+						return rawTestAltCert, nil
+					}
+					return nil, errors.New("Cert URL is incorrect: " + url)
 				},
 				FakeHTTP01ChallengeResponse: func(s string) (string, error) {
 					// TODO: assert s = "token"
@@ -1107,14 +1105,20 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				FakeGetOrder: func(_ context.Context, url string) (*acmeapi.Order, error) {
 					return testACMEOrderValid, nil
 				},
-				FakeCreateCertFromOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte, bundle bool) ([][]byte, string, error) {
-					return rawTestCert, testACMEOrderValid.CertURL, nil
+				FakeFinalizeOrder: func(_ context.Context, _ *acmeapi.Order, csr []byte) (*acmeapi.Order, error) {
+					return testACMEOrderValid, nil
 				},
 				FakeListCertAlternates: func(_ context.Context, url string) ([]string, error) {
 					return nil, errors.New("should not be called")
 				},
 				FakeFetchCert: func(_ context.Context, url string, bundle bool) ([][]byte, error) {
-					return nil, errors.New("should not be called")
+					if url != testACMEOrderValid.CertURL {
+						return nil, errors.New("Cert URL is incorrect")
+					}
+					if !bundle {
+						return nil, errors.New("Expecting to be called with bundle=true")
+					}
+					return rawTestCert, nil
 				},
 				FakeHTTP01ChallengeResponse: func(s string) (string, error) {
 					// TODO: assert s = "token"
@@ -1514,11 +1518,8 @@ func TestFinalizeOrder(t *testing.T) {
 	}{
 		"CreateOrderRequest - Succeed, UpdateOrderStatus - Succeed": {
 			cl: &acmecl.FakeACME{
-				FakeCreateCertFromOrder: func(ctx context.Context, order *acmeapi.Order, csr []byte, bundle bool) (der [][]byte, certURL string, err error) {
-					return nil, "", nil
-				},
-				FakeGetOrder: func(ctx context.Context, url string) (*acmeapi.Order, error) {
-					return nil, nil
+				FakeFinalizeOrder: func(ctx context.Context, order *acmeapi.Order, csr []byte) (*acmeapi.Order, error) {
+					return &acmeapi.Order{Status: acmeapi.StatusReady}, nil
 				},
 			},
 			o: &cmacme.Order{
@@ -1535,8 +1536,8 @@ func TestFinalizeOrder(t *testing.T) {
 		},
 		"CreateOrderRequest - Fail, UpdateOrderStatus - Succeed": {
 			cl: &acmecl.FakeACME{
-				FakeCreateCertFromOrder: func(ctx context.Context, order *acmeapi.Order, csr []byte, bundle bool) (der [][]byte, certURL string, err error) {
-					return nil, "", &acmeapi.Error{
+				FakeFinalizeOrder: func(ctx context.Context, order *acmeapi.Order, csr []byte) (*acmeapi.Order, error) {
+					return nil, &acmeapi.Error{
 						StatusCode: 500,
 						Header: http.Header{
 							"header1": []string{"header2"},
@@ -1559,8 +1560,8 @@ func TestFinalizeOrder(t *testing.T) {
 		},
 		"CreateOrderRequest - Fail, UpdateOrderStatus - Fail": {
 			cl: &acmecl.FakeACME{
-				FakeCreateCertFromOrder: func(ctx context.Context, order *acmeapi.Order, csr []byte, bundle bool) (der [][]byte, certURL string, err error) {
-					return nil, "", &acmeapi.Error{
+				FakeFinalizeOrder: func(ctx context.Context, order *acmeapi.Order, csr []byte) (*acmeapi.Order, error) {
+					return nil, &acmeapi.Error{
 						StatusCode: 501,
 						Header: http.Header{
 							"header1": []string{"header2"},
