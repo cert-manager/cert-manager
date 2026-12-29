@@ -40,19 +40,19 @@ type ListenerOption func(*ListenerConfig) error
 // Listen will listen on a given network and port, with additional options available
 // for enabling TLS and obtaining certificates.
 func Listen(ctx context.Context, network, addr string, options ...ListenerOption) (net.Listener, error) {
-	// Create the base listener on the configured network and address
-	lc := net.ListenConfig{}
-	listener, err := lc.Listen(ctx, network, addr)
-	if err != nil {
-		return nil, err
-	}
-
-	// Apply the options, these configure the TLS options
+	// Apply options before opening a socket so an option error cannot leak the listener.
 	config := ListenerConfig{}
 	for _, option := range options {
 		if err := option(&config); err != nil {
 			return nil, err
 		}
+	}
+
+	// Create the base listener on the configured network and address
+	lc := net.ListenConfig{}
+	listener, err := lc.Listen(ctx, network, addr)
+	if err != nil {
+		return nil, err
 	}
 
 	// If the options have enabled TLS we wrap the original listener with
