@@ -87,6 +87,46 @@ func TestValidNameserver(t *testing.T) {
 			nameserver: "",
 			wantErr:    true,
 		},
+		{
+			name:       "Non-numeric port should error",
+			nameserver: "8.8.8.8:abc",
+			wantErr:    true,
+		},
+		{
+			name:       "Port above 65535 should error",
+			nameserver: "8.8.8.8:99999",
+			wantErr:    true,
+		},
+		{
+			name:       "Port zero should error",
+			nameserver: "8.8.8.8:0",
+			wantErr:    true,
+		},
+		{
+			name:       "Negative port should error",
+			nameserver: "nameserver.com:-1",
+			wantErr:    true,
+		},
+		{
+			name:       "Enclosed hostname should error",
+			nameserver: "[nameserver.com]",
+			wantErr:    true,
+		},
+		{
+			name:       "Double enclosed IPv6 should error",
+			nameserver: "[[2001:db8::1]]",
+			wantErr:    true,
+		},
+		{
+			name:       "Host with a space should error",
+			nameserver: "name server.com:53",
+			wantErr:    true,
+		},
+		{
+			name:       "Empty enclosed host should error",
+			nameserver: "[]",
+			wantErr:    true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -97,6 +137,34 @@ func TestValidNameserver(t *testing.T) {
 			}
 			if got != tt.want {
 				t.Errorf("ValidNameserver() got = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidDNS01Nameserver(t *testing.T) {
+	tests := []struct {
+		name       string
+		nameserver string
+		wantErr    bool
+	}{
+		{name: "IPv4 with port", nameserver: "8.8.8.8:53"},
+		{name: "IPv6 with port", nameserver: "[2001:db8::1]:53"},
+		{name: "hostname with port", nameserver: "ns.example.com:53"},
+		{name: "DoH URL", nameserver: "https://cloudflare-dns.com/dns-query"},
+		{name: "DoH URL with port", nameserver: "https://1.1.1.1:8443/dns-query"},
+		{name: "missing port should error", nameserver: "8.8.8.8", wantErr: true},
+		{name: "empty port should error", nameserver: "8.8.8.8:", wantErr: true},
+		{name: "non-numeric port should error", nameserver: "8.8.8.8:abc", wantErr: true},
+		{name: "port above 65535 should error", nameserver: "8.8.8.8:99999", wantErr: true},
+		{name: "port only should error", nameserver: ":53", wantErr: true},
+		{name: "DoH URL with port above 65535 should error", nameserver: "https://1.1.1.1:99999/dns-query", wantErr: true},
+		{name: "DoH URL without host should error", nameserver: "https://", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := ValidDNS01Nameserver(tt.nameserver); (err != nil) != tt.wantErr {
+				t.Errorf("ValidDNS01Nameserver(%q) error = %v, wantErr %v", tt.nameserver, err, tt.wantErr)
 			}
 		})
 	}
