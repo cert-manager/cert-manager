@@ -28,11 +28,9 @@ import (
 	cmclient "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned"
 )
 
-// ApplyStatus will make an Apply API call with the given client to the order's
-// status sub-resource endpoint. All data in the given Order object is dropped;
-// expect for the name, namespace, and status object. The given fieldManager is
-// will be used as the FieldManager in the Apply call.
-// Always sets Force Apply to true.
+// ApplyStatus force-applies the Order status using the given field manager.
+// A retry deadline is conditional on the observed resource version so it
+// cannot delay another Order that has since been created with the same name.
 func ApplyStatus(ctx context.Context, cl cmclient.Interface, fieldManager string, order *cmacme.Order) error {
 	orderData, err := serializeApplyStatus(order)
 	if err != nil {
@@ -47,20 +45,18 @@ func ApplyStatus(ctx context.Context, cl cmclient.Interface, fieldManager string
 	return err
 }
 
-// serializeApplyStatus converts the given Order object in JSON. Only the name,
-// namespace, and status field values will be copied and encoded into the
-// serialized slice. All other fields will be left at their zero value.
-// TypeMeta will be populated with the Kind "Order" and API Version
-// "acme.cert-manager.io/v1" respectively.
 func serializeApplyStatus(order *cmacme.Order) ([]byte, error) {
-	order = &cmacme.Order{
+	patch := &cmacme.Order{
 		Kind:       cmacme.OrderKind,
 		APIVersion: cmacme.SchemeGroupVersion.Identifier(),
 		Namespace:  order.Namespace,
 		Name:       order.Name,
 		Status:     order.Status,
 	}
-	orderData, err := json.Marshal(order)
+	if order.Status.RetryAfter != nil {
+		patch.ResourceVersion = order.ResourceVersion
+	}
+	orderData, err := json.Marshal(patch)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal order object: %w", err)
 	}

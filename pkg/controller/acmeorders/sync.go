@@ -1062,11 +1062,7 @@ func getPreferredCertChain(
 // get applied using the relevant Patch API call.
 func (c *controller) updateOrApplyStatus(ctx context.Context, order *cmacme.Order) error {
 	if utilfeature.DefaultFeatureGate.Enabled(feature.ServerSideApply) {
-		return internalorders.ApplyStatus(ctx, c.cmClient, c.fieldManager, &cmacme.Order{
-			Namespace: order.Namespace,
-			Name:      order.Name,
-			Status:    *order.Status.DeepCopy(),
-		})
+		return internalorders.ApplyStatus(ctx, c.cmClient, c.fieldManager, order)
 	} else {
 		_, err := c.cmClient.AcmeV1().Orders(order.Namespace).UpdateStatus(ctx, order, metav1.UpdateOptions{})
 		return err

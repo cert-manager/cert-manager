@@ -30,7 +30,7 @@ import (
 
 func Test_serializeApplyStatus(t *testing.T) {
 	const (
-		expReg   = `^{"kind":"Order","apiVersion":"acme.cert-manager.io/v1","metadata":{"name":"foo","namespace":"bar"},"spec":{"request":null,"issuerRef":{"name":""}},"status":{.*}$`
+		expReg   = `^{"kind":"Order","apiVersion":"acme.cert-manager.io/v1","metadata":{"name":"foo","namespace":"bar"(,"resourceVersion":"123")?},"spec":{"request":null,"issuerRef":{"name":""}},"status":{.*}$`
 		expEmpty = `{"kind":"Order","apiVersion":"acme.cert-manager.io/v1","metadata":{"name":"foo","namespace":"bar"},"spec":{"request":null,"issuerRef":{"name":""}},"status":{}}`
 		numJobs  = 10000
 	)
@@ -47,6 +47,7 @@ func Test_serializeApplyStatus(t *testing.T) {
 					randfill.New().NilChance(0.5).Fill(&order)
 					order.Name = "foo"
 					order.Namespace = "bar"
+					order.ResourceVersion = "123"
 
 					// Test regex with non-empty status.
 					orderData, err := serializeApplyStatus(&order)
@@ -57,6 +58,11 @@ func Test_serializeApplyStatus(t *testing.T) {
 					var rtOrder cmacme.Order
 					assert.NoError(t, json.Unmarshal(orderData, &rtOrder))
 					assert.Equal(t, order.Status, rtOrder.Status)
+					if order.Status.RetryAfter != nil {
+						assert.Equal(t, order.ResourceVersion, rtOrder.ResourceVersion)
+					} else {
+						assert.Empty(t, rtOrder.ResourceVersion)
+					}
 
 					// String match on empty status.
 					order.Status = cmacme.OrderStatus{}
