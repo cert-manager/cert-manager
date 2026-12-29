@@ -72,9 +72,15 @@ type filteredSecretsFactory struct {
 	client                  kubernetes.Interface
 	namespace               string
 	ctx                     context.Context
+	// csrTweakListOptions is applied to the CertificateSigningRequest
+	// informer only, see CertificateSigningRequests
+	csrTweakListOptions internalinterfaces.TweakListOptionsFunc
 }
 
-func NewFilteredSecretsKubeInformerFactory(ctx context.Context, typedClient kubernetes.Interface, metadataClient metadata.Interface, resync time.Duration, namespace string) KubeInformerFactory {
+// NewFilteredSecretsKubeInformerFactory returns a KubeInformerFactory that
+// uses a filtered informer for Secrets. csrTweakListOptions is applied to the
+// CertificateSigningRequest informer only, and may be nil.
+func NewFilteredSecretsKubeInformerFactory(ctx context.Context, typedClient kubernetes.Interface, metadataClient metadata.Interface, resync time.Duration, namespace string, csrTweakListOptions internalinterfaces.TweakListOptionsFunc) KubeInformerFactory {
 	return &filteredSecretsFactory{
 		typedInformerFactory: kubeinformers.NewSharedInformerFactoryWithOptions(typedClient, resync, kubeinformers.WithNamespace(namespace)),
 		metadataInformerFactory: metadatainformer.NewFilteredSharedInformerFactory(metadataClient, resync, namespace, func(listOptions *metav1.ListOptions) {
@@ -89,7 +95,8 @@ func NewFilteredSecretsKubeInformerFactory(ctx context.Context, typedClient kube
 		// Go recommends to not store context in
 		// structs, but here we have no other way as we need to use root context inside
 		// Get whose signature is defined upstream and does not accept context
-		ctx: ctx,
+		ctx:                 ctx,
+		csrTweakListOptions: csrTweakListOptions,
 	}
 }
 
@@ -125,7 +132,9 @@ func (bf *filteredSecretsFactory) Ingresses() networkingv1informers.IngressInfor
 }
 
 func (bf *filteredSecretsFactory) CertificateSigningRequests() certificatesv1.CertificateSigningRequestInformer {
-	return bf.typedInformerFactory.Certificates().V1().CertificateSigningRequests()
+	// CertificateSigningRequests are cluster scoped, so the namespace is
+	// ignored.
+	return certificatesv1.New(bf.typedInformerFactory, "", bf.csrTweakListOptions).CertificateSigningRequests()
 }
 
 func (bf *filteredSecretsFactory) Secrets() SecretInformer {

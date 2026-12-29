@@ -9,7 +9,11 @@ metadata:
 rules:
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
+    {{- if .Values.config.controllerClass }}
+    resourceNames: ["cert-manager-controller-{{ .Values.config.controllerClass }}"]
+    {{- else }}
     resourceNames: ["cert-manager-controller"]
+    {{- end }}
     verbs: ["get", "update", "patch"]
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]

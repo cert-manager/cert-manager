@@ -75,9 +75,17 @@ func buildPartialChallenge(ctx context.Context, issuer cmapi.GenericIssuer, o *c
 		return nil, err
 	}
 
+	// Copy the controller class label, so that the Challenge is reconciled
+	// by the same cert-manager controller as the Order.
+	var chLabels map[string]string
+	if class, ok := o.Labels[cmapi.ControllerClassLabelKey]; ok {
+		chLabels = map[string]string{cmapi.ControllerClassLabelKey: class}
+	}
+
 	return &cmacme.Challenge{
 		Name:      chName,
 		Namespace: o.Namespace,
+		Labels:    chLabels,
 		OwnerReferences: []metav1.OwnerReference{
 			*metav1.NewControllerRef(o, orderGvk),
 		},

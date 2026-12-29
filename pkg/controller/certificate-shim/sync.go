@@ -42,6 +42,7 @@ import (
 	gwapi "sigs.k8s.io/gateway-api/apis/v1"
 
 	internalcertificates "github.com/cert-manager/cert-manager/internal/controller/certificates"
+	"github.com/cert-manager/cert-manager/internal/controller/controllerclass"
 	"github.com/cert-manager/cert-manager/internal/controller/feature"
 	cmacme "github.com/cert-manager/cert-manager/pkg/apis/acme/v1"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
@@ -88,12 +89,17 @@ type SyncFn func(context.Context, metav1.Object) error
 // common. Reconciling an Ingress-like object means looking at its annotations
 // and creating a Certificate with matching DNS names and secretNames from the
 // TLS configuration of the Ingress-like object.
+//
+// Ingress-like objects that do not belong to the given controller class are
+// ignored. The Certificates are created with the labels of the Ingress-like
+// object, so they belong to the same controller class.
 func SyncFnFor(
 	rec record.EventRecorder,
 	log logr.Logger,
 	cmClient clientset.Interface,
 	cmLister cmlisters.CertificateLister,
 	defaults controller.IngressShimOptions,
+	controllerClass string,
 	fieldManager string,
 ) SyncFn {
 	return func(ctx context.Context, ingLike metav1.Object) error {
@@ -104,6 +110,15 @@ func SyncFnFor(
 		ingLikeObj, ok := ingLike.(runtime.Object)
 		if !ok {
 			return fmt.Errorf("programmer mistake: %T was expected to be a runtime.Object", ingLike)
+		}
+
+		// Ingress-like objects are watched without the controller class label
+		// selector, because the same informers are also used for the ACME
+		// HTTP-01 solver resources. So we have to check the label here.
+		if !controllerclass.Matches(ingLike, controllerClass) {
+			log.V(logf.DebugLevel).Info("not syncing ingress resource",
+				"reason", fmt.Sprintf("its %q label does not match the controller class %q of this controller", cmapi.ControllerClassLabelKey, controllerClass))
+			return nil
 		}
 
 		// The flag --auto-certificate-annotations as well as the default

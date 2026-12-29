@@ -23,6 +23,7 @@ import (
 	kubeinformers "k8s.io/client-go/informers"
 	certificatesv1 "k8s.io/client-go/informers/certificates/v1"
 	corev1informers "k8s.io/client-go/informers/core/v1"
+	"k8s.io/client-go/informers/internalinterfaces"
 	networkingv1informers "k8s.io/client-go/informers/networking/v1"
 	"k8s.io/client-go/kubernetes"
 	corev1listers "k8s.io/client-go/listers/core/v1"
@@ -39,15 +40,22 @@ type baseFactory struct {
 	// namespace is set if cert-manager controller is scoped to a single
 	// namespace
 	namespace string
+	// csrTweakListOptions is applied to the CertificateSigningRequest
+	// informer only, see CertificateSigningRequests
+	csrTweakListOptions internalinterfaces.TweakListOptionsFunc
 }
 
-func NewBaseKubeInformerFactory(client kubernetes.Interface, resync time.Duration, namespace string) KubeInformerFactory {
+// NewBaseKubeInformerFactory returns a KubeInformerFactory that uses the
+// upstream informers. csrTweakListOptions is applied to the
+// CertificateSigningRequest informer only, and may be nil.
+func NewBaseKubeInformerFactory(client kubernetes.Interface, resync time.Duration, namespace string, csrTweakListOptions internalinterfaces.TweakListOptionsFunc) KubeInformerFactory {
 	return &baseFactory{
 		f: kubeinformers.NewSharedInformerFactoryWithOptions(client, resync, kubeinformers.WithNamespace(namespace)),
 		// namespace is set to a non-empty value if cert-manager
 		// controller is scoped to a single namespace via --namespace
 		// flag
-		namespace: namespace,
+		namespace:           namespace,
+		csrTweakListOptions: csrTweakListOptions,
 	}
 }
 
@@ -80,7 +88,9 @@ func (bf *baseFactory) Secrets() SecretInformer {
 }
 
 func (bf *baseFactory) CertificateSigningRequests() certificatesv1.CertificateSigningRequestInformer {
-	return bf.f.Certificates().V1().CertificateSigningRequests()
+	// CertificateSigningRequests are cluster scoped, so the namespace is
+	// ignored.
+	return certificatesv1.New(bf.f, "", bf.csrTweakListOptions).CertificateSigningRequests()
 }
 
 var _ SecretInformer = &baseSecretInformer{}
