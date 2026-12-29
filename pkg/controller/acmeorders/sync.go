@@ -633,6 +633,16 @@ func (c *controller) finalizeOrder(ctx context.Context, cl acmecl.Interface, o *
 		derBytes = block.Bytes
 	}
 
+	// ACME servers may return the same ACME order for two Orders with the same
+	// identifiers. Let's Encrypt marks the ACME order as invalid if two finalize
+	// requests race, so only finalize it from one worker at a time.
+	if _, inFlight := c.finalizing.LoadOrStore(o.Status.URL, struct{}{}); inFlight {
+		log.V(logf.DebugLevel).Info("Another Order is finalizing the same ACME order, re-queuing", "url", o.Status.URL)
+		c.scheduledWorkQueue.Add(types.NamespacedName{Name: o.Name, Namespace: o.Namespace}, RequeuePeriod)
+		return nil
+	}
+	defer c.finalizing.Delete(o.Status.URL)
+
 	// Call to CreateCertFromOrder finalizes the ACME order. This call can only be made once.
 	// The order URL is passed in because RFC 8555 does not require the finalize
 	// response to carry a Location header, and Pebble omits it.

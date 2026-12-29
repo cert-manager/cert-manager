@@ -27,6 +27,8 @@ import (
 	"time"
 
 	"github.com/go-logr/logr"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -1603,7 +1605,7 @@ func TestFinalizeOrder(t *testing.T) {
 			ctx = logf.NewContext(ctx, logger)
 
 			i := &v1.Issuer{}
-			cw := &controllerWrapper{}
+			cw := &controllerWrapper{controller: &controller{}}
 
 			_ = cw.finalizeOrder(ctx, test.cl, test.o, i)
 			if len(s.errMessages) != test.logCount {
@@ -1658,4 +1660,64 @@ func (l *fakeLogSink) String() string {
 		out[i] = "\t-" + l.messages[i]
 	}
 	return strings.Join(out, "\n")
+}
+
+// TestFinalizeOrder_SharedACMEOrder checks that two Orders which share an ACME
+// order do not finalize it at the same time. The fake ACME server behaves like
+// Let's Encrypt, which marks the ACME order as invalid if that happens.
+func TestFinalizeOrder_SharedACMEOrder(t *testing.T) {
+	const orderURL = "https://acme.example.com/order/1"
+	newOrder := func(name string) *cmacme.Order {
+		return gen.Order(name, gen.SetOrderStatus(cmacme.OrderStatus{
+			State:       cmacme.Ready,
+			URL:         orderURL,
+			FinalizeURL: orderURL + "/finalize",
+		}))
+	}
+	first, second := newOrder("first"), newOrder("second")
+
+	scheduled := 0
+	c := &controller{
+		clock:    fakeclock.NewFakeClock(time.Now()),
+		recorder: new(testpkg.FakeRecorder),
+		scheduledWorkQueue: &schedulertest.FakeScheduler{
+			AddFunc: func(types.NamespacedName, time.Duration) { scheduled++ },
+		},
+	}
+
+	acmeStatus := acmeapi.StatusReady
+	cl := &acmecl.FakeACME{}
+	cl.FakeGetOrder = func(context.Context, string) (*acmeapi.Order, error) {
+		return &acmeapi.Order{URI: orderURL, Status: acmeStatus}, nil
+	}
+	cl.FakeFetchCert = func(context.Context, string, bool) ([][]byte, error) {
+		return [][]byte{[]byte("cert")}, nil
+	}
+	cl.FakeCreateCertFromOrder = func(ctx context.Context, _ *acmeapi.Order, _ []byte, _ bool) ([][]byte, string, error) {
+		if acmeStatus != acmeapi.StatusReady {
+			if acmeStatus == acmeapi.StatusProcessing {
+				acmeStatus = acmeapi.StatusInvalid
+			}
+			return nil, "", &acmeapi.Error{StatusCode: http.StatusForbidden}
+		}
+		acmeStatus = acmeapi.StatusProcessing
+		// The second Order is synced while the first is being finalized.
+		require.NoError(t, c.finalizeOrder(ctx, cl, second, &v1.Issuer{}))
+		if acmeStatus == acmeapi.StatusInvalid {
+			return nil, "", &acmeapi.OrderError{OrderURL: orderURL, Status: acmeStatus}
+		}
+		acmeStatus = acmeapi.StatusValid
+		return [][]byte{[]byte("cert")}, "", nil
+	}
+
+	require.NoError(t, c.finalizeOrder(t.Context(), cl, first, &v1.Issuer{}))
+	assert.Equal(t, cmacme.Valid, first.Status.State)
+	assert.Equal(t, cmacme.Ready, second.Status.State)
+	assert.Equal(t, 1, scheduled, "the second Order should be re-queued")
+
+	// When the second Order is synced again, it gets the certificate of the
+	// first. The CertificateRequest controller deletes it if the key is wrong.
+	require.NoError(t, c.finalizeOrder(t.Context(), cl, second, &v1.Issuer{}))
+	assert.Equal(t, cmacme.Valid, second.Status.State)
+	assert.Equal(t, first.Status.Certificate, second.Status.Certificate)
 }
