@@ -1163,7 +1163,7 @@ func TestValidateUpdateCertificateRejectsChangedRenewBeforePercentageBelowMinimu
 	fldPath := field.NewPath("spec")
 	oldCert := &internalcmapi.Certificate{
 		Spec: internalcmapi.CertificateSpec{
-			Duration:              &metav1.Duration{Duration: time.Hour},
+			Duration:              &metav1.Duration{Duration: 10 * time.Minute},
 			RenewBeforePercentage: new(int32(5)),
 			CommonName:            "testcn",
 			SecretName:            "abc",
@@ -1172,7 +1172,7 @@ func TestValidateUpdateCertificateRejectsChangedRenewBeforePercentageBelowMinimu
 	}
 	newCert := &internalcmapi.Certificate{
 		Spec: internalcmapi.CertificateSpec{
-			Duration:              &metav1.Duration{Duration: time.Hour},
+			Duration:              &metav1.Duration{Duration: 10 * time.Minute},
 			RenewBeforePercentage: new(int32(6)),
 			CommonName:            "testcn",
 			SecretName:            "abc",
@@ -1183,7 +1183,7 @@ func TestValidateUpdateCertificateRejectsChangedRenewBeforePercentageBelowMinimu
 	errs, warnings := ValidateUpdateCertificate(someAdmissionRequest, oldCert, newCert)
 
 	assert.ElementsMatch(t, []*field.Error{
-		field.Invalid(fldPath.Child("renewBeforePercentage"), int32(6), fmt.Sprintf("certificate renewBeforePercentage must result in a renewBefore of at least %s; 6%% of %s is %s", cmapi.MinimumRenewBefore, time.Hour, time.Minute*3+time.Second*36)),
+		field.Invalid(fldPath.Child("renewBeforePercentage"), int32(6), fmt.Sprintf("certificate renewBeforePercentage must result in a renewBefore of at least %s; 6%% of %s is %s", cmapi.MinimumRenewBefore, 10*time.Minute, 36*time.Second)),
 	}, errs)
 	assert.Empty(t, warnings)
 }
@@ -1430,6 +1430,7 @@ func TestValidateUpdateCertificateRejectsChangedRenewalWithZeroWindowDuration(t 
 func TestValidateDuration(t *testing.T) {
 	usefulDurations := map[string]*metav1.Duration{
 		"one second":  {Duration: time.Second},
+		"one minute":  {Duration: time.Minute},
 		"ten minutes": {Duration: time.Minute * 10},
 		"half hour":   {Duration: time.Minute * 30},
 		"one hour":    {Duration: time.Hour},
@@ -1601,7 +1602,7 @@ func TestValidateDuration(t *testing.T) {
 		"renewBeforePercentage resulting in exactly the minimum renewBefore is accepted": {
 			cfg: &internalcmapi.Certificate{
 				Spec: internalcmapi.CertificateSpec{
-					Duration:              &metav1.Duration{Duration: time.Hour*8 + time.Minute*20},
+					Duration:              &metav1.Duration{Duration: 100 * time.Minute},
 					RenewBeforePercentage: new(int32(1)),
 					CommonName:            "testcn",
 					SecretName:            "abc",
@@ -1610,19 +1611,19 @@ func TestValidateDuration(t *testing.T) {
 			},
 		},
 		// The effective renewBefore is duration * percentage / 100. A small
-		// percentage that results in a renewBefore below the 5 minute minimum
-		// must be rejected: 1h * 5% = 3m < 5m.
+		// percentage that results in a renewBefore below the 1 minute minimum
+		// must be rejected: 1h * 1% = 36s < 1m.
 		"small renewBeforePercentage resulting in a renewBefore below the minimum is rejected": {
 			cfg: &internalcmapi.Certificate{
 				Spec: internalcmapi.CertificateSpec{
 					Duration:              &metav1.Duration{Duration: time.Hour},
-					RenewBeforePercentage: new(int32(5)),
+					RenewBeforePercentage: new(int32(1)),
 					CommonName:            "testcn",
 					SecretName:            "abc",
 					IssuerRef:             validIssuerRef,
 				},
 			},
-			errs: []*field.Error{field.Invalid(fldPath.Child("renewBeforePercentage"), int32(5), fmt.Sprintf("certificate renewBeforePercentage must result in a renewBefore of at least %s; 5%% of %s is %s", cmapi.MinimumRenewBefore, time.Hour, time.Minute*3))},
+			errs: []*field.Error{field.Invalid(fldPath.Child("renewBeforePercentage"), int32(1), fmt.Sprintf("certificate renewBeforePercentage must result in a renewBefore of at least %s; 1%% of %s is %s", cmapi.MinimumRenewBefore, time.Hour, 36*time.Second))},
 		},
 		// A large percentage yields a large, valid renewBefore and must be
 		// accepted: 1h * 95% = 57m, which is above the minimum and below the
@@ -1641,14 +1642,28 @@ func TestValidateDuration(t *testing.T) {
 		"duration is less than the minimum permitted value": {
 			cfg: &internalcmapi.Certificate{
 				Spec: internalcmapi.CertificateSpec{
-					Duration:    usefulDurations["half hour"],
-					RenewBefore: usefulDurations["ten minutes"],
+					Duration:    usefulDurations["one minute"],
+					RenewBefore: usefulDurations["one second"],
 					CommonName:  "testcn",
 					SecretName:  "abc",
 					IssuerRef:   validIssuerRef,
 				},
 			},
-			errs: []*field.Error{field.Invalid(fldPath.Child("duration"), usefulDurations["half hour"].Duration, fmt.Sprintf("certificate duration must be greater than %s", cmapi.MinimumCertificateDuration))},
+			errs: []*field.Error{
+				field.Invalid(fldPath.Child("duration"), usefulDurations["one minute"].Duration, fmt.Sprintf("certificate duration must be greater than %s", cmapi.MinimumCertificateDuration)),
+				field.Invalid(fldPath.Child("renewBefore"), usefulDurations["one second"].Duration, fmt.Sprintf("certificate renewBefore must be greater than %s", cmapi.MinimumRenewBefore)),
+			},
+		},
+		"duration of five minutes with a shorter renewBefore is accepted": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					Duration:    &metav1.Duration{Duration: 5 * time.Minute},
+					RenewBefore: &metav1.Duration{Duration: 150 * time.Second},
+					CommonName:  "testcn",
+					SecretName:  "abc",
+					IssuerRef:   validIssuerRef,
+				},
+			},
 		},
 		"renewBeforePercentage=1 with 10-year duration is accepted": {
 			cfg: &internalcmapi.Certificate{

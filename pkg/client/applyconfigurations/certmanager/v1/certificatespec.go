@@ -68,7 +68,7 @@ type CertificateSpecApplyConfiguration struct {
 	// requested attribute.
 	//
 	// If unset, this defaults to 90 days.
-	// Minimum accepted duration is 1 hour.
+	// Minimum accepted duration is 5 minutes.
 	// Value must be in units accepted by Go time.ParseDuration https://golang.org/pkg/time/#ParseDuration.
 	Duration *metav1.Duration `json:"duration,omitempty"`
 	// How long before the currently issued certificate's expiry cert-manager should
@@ -82,7 +82,7 @@ type CertificateSpecApplyConfiguration struct {
 	// the one requested, cert-manager will use the lifetime of the issued certificate.
 	//
 	// If unset, this defaults to 1/3 of the issued certificate's lifetime.
-	// Minimum accepted value is 5 minutes.
+	// Minimum accepted value is 1 minute.
 	// Value must be in units accepted by Go time.ParseDuration https://golang.org/pkg/time/#ParseDuration.
 	// Cannot be set if the `renewBeforePercentage` field is set.
 	RenewBefore *metav1.Duration `json:"renewBefore,omitempty"`
