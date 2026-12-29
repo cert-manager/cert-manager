@@ -358,6 +358,15 @@ the list of authorizations that must be completed, back onto the Order
 resource's 'status' block, to save subsequent calls to the ACME server for this
 information.
 
+* If the ACME server returns a rate limit problem during Order creation with a future
+`Retry-After` header, the Order remains pending and stores the retry deadline in
+`status.retryAfter`. The controller waits until that time, including after a
+restart once the deadline is stored. If writing status fails, the running
+controller keeps the deadline and retries the status write. Rate limit
+problems without a usable deadline use the normal Certificate issuance backoff,
+including when a CA reports the problem with a 5xx HTTP status. The deadline
+applies to the individual Order. Other Orders can still contact the same CA.
+
 * If the order's state is 'final' (i.e. one of valid, invalid, expired, errored)
 then the controller will take no further action and return. If the Order has
 succeeded, it will delete all Challenge resources it has created for the Order.
