@@ -311,14 +311,11 @@ func (c *controller) handlePendingOrderWithFailedChallenges(ctx context.Context,
 			// Leave the Order pending and let the work queue back off.
 			return err
 		}
-		// Let the server finish an already accepted challenge. Any successful
-		// challenge for this authorization can satisfy the Order.
-		if authz.Status == acmeapi.StatusValid {
-			continue
+		canComplete, err := authorizationCanComplete(authz, ch.Spec.URL)
+		if err != nil {
+			return fmt.Errorf("checking authorization for Challenge %q: %w", ch.Name, err)
 		}
-		if authz.Status == acmeapi.StatusPending && slices.ContainsFunc(authz.Challenges, func(remote *acmeapi.Challenge) bool {
-			return remote.Status == acmeapi.StatusProcessing || remote.Status == acmeapi.StatusValid
-		}) {
+		if canComplete {
 			requeue = max(requeue, authz.RetryAfter)
 			continue
 		}
@@ -330,6 +327,41 @@ func (c *controller) handlePendingOrderWithFailedChallenges(ctx context.Context,
 
 	c.scheduledWorkQueue.Add(types.NamespacedName{Namespace: o.Namespace, Name: o.Name}, min(requeue, max(0, expires.Sub(c.clock.Now()))))
 	return nil
+}
+
+// authorizationCanComplete reports whether the CA can finish without another
+// challenge submission. Inconclusive responses must not fail a pending Order.
+func authorizationCanComplete(authz *acmeapi.Authorization, challengeURL string) (bool, error) {
+	switch authz.Status {
+	case acmeapi.StatusValid:
+		return true, nil
+	case acmeapi.StatusInvalid, acmeapi.StatusExpired, acmeapi.StatusRevoked, acmeapi.StatusDeactivated:
+		return false, nil
+	case acmeapi.StatusPending:
+		// An alternate challenge can satisfy the same authorization.
+		if slices.ContainsFunc(authz.Challenges, func(ch *acmeapi.Challenge) bool {
+			return ch.Status == acmeapi.StatusProcessing || ch.Status == acmeapi.StatusValid
+		}) {
+			return true, nil
+		}
+		found := false
+		for _, ch := range authz.Challenges {
+			switch ch.Status {
+			case acmeapi.StatusPending, acmeapi.StatusInvalid:
+				if challengeURL != "" && ch.URI == challengeURL {
+					found = true
+				}
+			default:
+				return false, fmt.Errorf("unrecognized ACME challenge status %q", ch.Status)
+			}
+		}
+		if !found {
+			return false, fmt.Errorf("pending authorization does not include challenge %q", challengeURL)
+		}
+		return false, nil
+	default:
+		return false, fmt.Errorf("unrecognized ACME authorization status %q", authz.Status)
+	}
 }
 
 var (

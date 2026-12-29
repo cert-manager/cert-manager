@@ -353,6 +353,11 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 		},
 	}
 
+	unacceptedAuthorization := &acmeapi.Authorization{
+		Status:     acmeapi.StatusPending,
+		Challenges: []*acmeapi.Challenge{{URI: testAuthorizationChallengeErrored.Spec.URL, Status: acmeapi.StatusPending}},
+	}
+
 	testACMEOrderPending := &acmeapi.Order{
 		URI: testOrderPending.Status.URL,
 		Identifiers: []acmeapi.AuthzID{
@@ -1170,7 +1175,7 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 					return testACMEOrderPending, nil
 				},
 				FakeGetAuthorization: func(_ context.Context, _ string) (*acmeapi.Authorization, error) {
-					return testACMEAuthorizationPending, nil
+					return unacceptedAuthorization, nil
 				},
 			},
 		},
@@ -1187,7 +1192,7 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 					return testACMEOrderPending, nil
 				},
 				FakeGetAuthorization: func(_ context.Context, _ string) (*acmeapi.Authorization, error) {
-					return testACMEAuthorizationPending, nil
+					return unacceptedAuthorization, nil
 				},
 			},
 		},
@@ -1506,6 +1511,32 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				},
 			},
 		},
+	}
+
+	for name, authz := range map[string]*acmeapi.Authorization{
+		"empty authorization":                      {},
+		"unrecognized authorization status":        {Status: "unknown"},
+		"pending authorization without challenges": {Status: acmeapi.StatusPending},
+		"pending authorization omitting the selected challenge": {
+			Status:     acmeapi.StatusPending,
+			Challenges: []*acmeapi.Challenge{{URI: "http://other-challenge", Status: acmeapi.StatusPending}},
+		},
+		"pending authorization with an unrecognized challenge state": {
+			Status:     acmeapi.StatusPending,
+			Challenges: []*acmeapi.Challenge{{URI: testAuthorizationChallengeErrored.Spec.URL, Status: "unknown"}},
+		},
+	} {
+		tests[name] = testT{
+			order: testOrderPending,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderPending, testAuthorizationChallengeErrored},
+			},
+			expectErr: true,
+			acmeClient: &acmecl.FakeACME{
+				FakeGetOrder:         func(context.Context, string) (*acmeapi.Order, error) { return testACMEOrderPending, nil },
+				FakeGetAuthorization: func(context.Context, string) (*acmeapi.Authorization, error) { return authz, nil },
+			},
+		}
 	}
 
 	for name, test := range tests {

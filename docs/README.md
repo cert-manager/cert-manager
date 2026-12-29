@@ -20,3 +20,7 @@ hints, with a final check at expiry.
 An authorization reported as gone (HTTP 410) also allows the Order to fail.
 An HTTP 404 during authorization lookup leaves the Order pending and uses
 controller backoff, since some ACME servers can return a temporary 404.
+An incomplete authorization or an unrecognized status leaves the Order pending
+for another lookup. For a pending authorization with no challenge in progress,
+the controller checks that the response includes the locally failed challenge
+before it terminates the Order.
