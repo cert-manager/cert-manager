@@ -198,12 +198,13 @@ The duration the clients should wait between attempting acquisition and renewal 
 > ""
 > ```
 
-A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).  
+Default RuntimeClass for the controller, webhook, cainjector, and startup API check pods. Set `acmesolver.runtimeClassName` for ACME HTTP-01 solver pods. See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.  
   
 For example:
 
 ```yaml
-runtimeClassName: gvisor
+global:
+  runtimeClassName: gvisor
 ```
 
 #### **installCRDs** ~ `bool`
@@ -823,7 +824,7 @@ affinity:
 > ""
 > ```
 
-A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).  
+RuntimeClass for the controller pods. Defaults to `global.runtimeClassName`. See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.  
   
 For example:
 
@@ -1335,12 +1336,13 @@ affinity:
 > ""
 > ```
 
-A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).  
+RuntimeClass for the webhook pods. Defaults to `global.runtimeClassName`. See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.  
   
 For example:
 
 ```yaml
-runtimeClassName: gvisor
+webhook:
+  runtimeClassName: gvisor
 ```
 
 #### **webhook.tolerations** ~ `array`
@@ -1848,12 +1850,13 @@ affinity:
 > ""
 > ```
 
-A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).  
+RuntimeClass for the cainjector pods. Defaults to `global.runtimeClassName`. See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.  
   
 For example:
 
 ```yaml
-runtimeClassName: gvisor
+cainjector:
+  runtimeClassName: gvisor
 ```
 
 #### **cainjector.tolerations** ~ `array`
@@ -2047,12 +2050,13 @@ Kubernetes imagePullPolicy on Deployment.
 > ""
 > ```
 
-A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).  
+RuntimeClass for the pods created to solve ACME HTTP-01 challenges. See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.  
   
 For example:
 
 ```yaml
-runtimeClassName: gvisor
+acmesolver:
+  runtimeClassName: gvisor
 ```
 
 ### Startup API Check
@@ -2198,12 +2202,13 @@ affinity:
 > ""
 > ```
 
-A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).  
+RuntimeClass for the startup API check pods. Defaults to `global.runtimeClassName`. See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.  
   
 For example:
 
 ```yaml
-runtimeClassName: gvisor
+startupapicheck:
+  runtimeClassName: gvisor
 ```
 
 #### **startupapicheck.tolerations** ~ `array`

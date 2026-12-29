@@ -260,7 +260,7 @@
     },
     "helm-values.acmesolver.runtimeClassName": {
       "default": "",
-      "description": "A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).\n\nFor example:\nruntimeClassName: gvisor",
+      "description": "RuntimeClass for the pods created to solve ACME HTTP-01 challenges. See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.\n\nFor example:\nacmesolver:\n  runtimeClassName: gvisor",
       "type": "string"
     },
     "helm-values.affinity": {
@@ -607,7 +607,7 @@
     },
     "helm-values.cainjector.runtimeClassName": {
       "default": "",
-      "description": "A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).\n\nFor example:\nruntimeClassName: gvisor",
+      "description": "RuntimeClass for the cainjector pods. Defaults to `global.runtimeClassName`. See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.\n\nFor example:\ncainjector:\n  runtimeClassName: gvisor",
       "type": "string"
     },
     "helm-values.cainjector.securityContext": {
@@ -983,7 +983,7 @@
     },
     "helm-values.global.runtimeClassName": {
       "default": "",
-      "description": "A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).\n\nFor example:\nruntimeClassName: gvisor",
+      "description": "Default RuntimeClass for the controller, webhook, cainjector, and startup API check pods. Set `acmesolver.runtimeClassName` for ACME HTTP-01 solver pods. See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.\n\nFor example:\nglobal:\n  runtimeClassName: gvisor",
       "type": "string"
     },
     "helm-values.hostAliases": {
@@ -1436,7 +1436,7 @@
     },
     "helm-values.runtimeClassName": {
       "default": "",
-      "description": "A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).\n\nFor example:\nruntimeClassName: gvisor",
+      "description": "RuntimeClass for the controller pods. Defaults to `global.runtimeClassName`. See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.\n\nFor example:\nruntimeClassName: gvisor",
       "type": "string"
     },
     "helm-values.securityContext": {
@@ -1736,7 +1736,7 @@
     },
     "helm-values.startupapicheck.runtimeClassName": {
       "default": "",
-      "description": "A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).\n\nFor example:\nruntimeClassName: gvisor",
+      "description": "RuntimeClass for the startup API check pods. Defaults to `global.runtimeClassName`. See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.\n\nFor example:\nstartupapicheck:\n  runtimeClassName: gvisor",
       "type": "string"
     },
     "helm-values.startupapicheck.securityContext": {
@@ -2298,7 +2298,7 @@
     },
     "helm-values.webhook.runtimeClassName": {
       "default": "",
-      "description": "A Kubernetes Runtime Class to apply to ACME HTTP01 solver pods, if required. For more information, see [Runtime Class](https://kubernetes.io/docs/concepts/containers/).\n\nFor example:\nruntimeClassName: gvisor",
+      "description": "RuntimeClass for the webhook pods. Defaults to `global.runtimeClassName`. See [RuntimeClass](https://kubernetes.io/docs/concepts/containers/runtime-class/) for details.\n\nFor example:\nwebhook:\n  runtimeClassName: gvisor",
       "type": "string"
     },
     "helm-values.webhook.securePort": {
