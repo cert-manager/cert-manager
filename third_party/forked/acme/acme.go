@@ -106,8 +106,8 @@ type Client struct {
 	// If the returned value is negative or zero, no more retries are done and an error
 	// is returned to the caller of the original method.
 	//
-	// Requests which result in a 4xx client error are not retried,
-	// except for 400 Bad Request due to "bad nonce" errors and 429 Too Many Requests.
+	// Among 4xx responses, this policy handles "bad nonce" errors and 429 Too Many Requests.
+	// For an unexpected 405 on a signed read, see RetryPostAsGet405.
 	//
 	// If RetryBackoff is nil, a truncated exponential backoff algorithm
 	// with the ceiling of 10 seconds is used, where each subsequent retry n

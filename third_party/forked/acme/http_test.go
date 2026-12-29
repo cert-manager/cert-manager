@@ -257,18 +257,20 @@ func TestAccountKidLoop(t *testing.T) {
 
 func TestUnexpectedMethodNotAllowedRetry(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		body         string
-		contentType  string
-		attempts     int32
-		customPolicy bool
-		failures     int32
-		wantErr      bool
-		write        bool
+		name          string
+		body          string
+		contentType   string
+		attempts      int32
+		customPolicy  bool
+		badNonceFirst bool
+		failures      int32
+		wantErr       bool
+		write         bool
 	}{
 		{name: "recovers", body: "<html>405 Not Allowed</html>", attempts: 2, customPolicy: true, failures: 1},
 		{name: "exhausted", body: "<html>405 Not Allowed</html>", attempts: 2, customPolicy: true, failures: 2, wantErr: true},
-		{name: "default policy", body: "<html>405 Not Allowed</html>", attempts: 1, failures: 1, wantErr: true},
+		{name: "shared budget after bad nonce", body: "<html>405 Not Allowed</html>", attempts: 2, customPolicy: true, badNonceFirst: true, failures: 2, wantErr: true},
+		{name: "405 retry disabled", body: "<html>405 Not Allowed</html>", attempts: 1, failures: 1, wantErr: true},
 		{name: "ACME problem", body: `{"type":"urn:ietf:params:acme:error:malformed"}`, attempts: 1, customPolicy: true, failures: 1, wantErr: true},
 		{name: "problem content type", contentType: "application/problem+json; charset=utf-8", attempts: 1, customPolicy: true, failures: 1, wantErr: true},
 		{name: "write operation", body: "<html>405 Not Allowed</html>", attempts: 1, customPolicy: true, failures: 1, wantErr: true, write: true},
@@ -284,6 +286,11 @@ func TestUnexpectedMethodNotAllowedRetry(t *testing.T) {
 					head, err := decodeJWSHead(r.Body)
 					if err != nil || head.Nonce != fmt.Sprintf("nonce%d", attempt-1) {
 						t.Errorf("expected fresh nonce on attempt %d, got %v, %v", attempt, head, err)
+					}
+					if tc.badNonceFirst && attempt == 1 {
+						w.WriteHeader(http.StatusBadRequest)
+						fmt.Fprint(w, `{"type":"urn:ietf:params:acme:error:badNonce"}`)
+						return
 					}
 					if attempt <= tc.failures {
 						if tc.contentType != "" {
@@ -301,7 +308,10 @@ func TestUnexpectedMethodNotAllowedRetry(t *testing.T) {
 
 			client := &Client{Key: testKey, KID: "test-account", dir: &Directory{NonceURL: ts.URL}}
 			// Configure the ordinary policy independently of the 405 opt-in.
-			client.RetryBackoff = func(int, *http.Request, *http.Response) time.Duration {
+			client.RetryBackoff = func(n int, _ *http.Request, res *http.Response) time.Duration {
+				if tc.badNonceFirst && n == 1 && res.StatusCode == http.StatusBadRequest {
+					return time.Millisecond
+				}
 				t.Error("unexpected call to ordinary retry policy")
 				return 0
 			}
