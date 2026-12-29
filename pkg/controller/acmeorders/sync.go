@@ -219,14 +219,14 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 
 	switch {
 	case anyChallengesFailed(challenges):
-		// TODO (@munnerz): instead of waiting for the ACME server to
-		// mark this Order as failed, we could just mark the Order as
-		// failed as there is no way that we will attempt and continue
-		// the order anyway. This might, however, be a breaking change
-		// in edge cases where the status of the order resource in ACME
-		// server cannot be determined from challenge resource statuses
-		// correctly. Do not change this unless there is a real need for
-		// it.
+		// cert-manager will not retry a terminal Challenge on this Order.
+		// Fail a pending Order so issuance can retry with a new one.
+		if acmeOrder.Status == acmeapi.StatusPending {
+			c.setOrderState(&o.Status, string(cmacme.Errored))
+			o.Status.Reason = "An ACME challenge failed while the ACME order is still pending"
+			return nil
+		}
+
 		log.V(logf.DebugLevel).Info("Update Order status as at least one Challenge has failed")
 		_, err := c.updateOrderStatusFromACMEOrder(o, acmeOrder)
 		if acmeErr, ok := err.(*acmeapi.Error); ok {
@@ -248,16 +248,25 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 	// https://tools.ietf.org/html/rfc8555#section-7.1.6
 	// https://github.com/cert-manager/cert-manager/issues/2868
 	case !anyChallengesFailed(challenges) && allChallengesFinal(challenges) && acmeOrder.Status == acmeapi.StatusPending:
+		delay := RequeuePeriod
+		if !acmeOrder.Expires.IsZero() {
+			remaining := acmeOrder.Expires.Sub(c.clock.Now())
+			if remaining <= 0 {
+				c.setOrderState(&o.Status, string(cmacme.Errored))
+				o.Status.Reason = fmt.Sprintf("ACME server kept the order pending until it expired at %s", acmeOrder.Expires.Format(time.RFC3339))
+				return nil
+			}
+			delay = min(delay, remaining)
+		}
+
 		log.V(logf.InfoLevel).Info("All challenges in a final state, waiting for ACME server to update the status of the order...")
 		// This is probably not needed as at this point the Order's status
 		// should already be Pending, but set it anyway to be explicit.
 		c.setOrderState(&o.Status, string(cmacme.Pending))
-
-		// Re-queue the Order to be processed again after 5 seconds.
 		c.scheduledWorkQueue.Add(types.NamespacedName{
 			Name:      o.Name,
 			Namespace: o.Namespace,
-		}, RequeuePeriod)
+		}, delay)
 
 		return nil
 
