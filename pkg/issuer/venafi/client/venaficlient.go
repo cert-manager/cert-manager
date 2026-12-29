@@ -399,6 +399,9 @@ func httpClientForVcert(options *httpClientForVcertOptions) *http.Client {
 	if options.UserAgent != nil {
 		roundTripper = util.UserAgentRoundTripper(transport, *options.UserAgent)
 	}
+	// Redact non-protocol response bodies before the vcert SDK can quote
+	// them into its errors; see errors.go.
+	roundTripper = &bodyRedactingRoundTripper{next: roundTripper}
 
 	// Copy vcert's initialization of the HTTP client, which overrides the default timeout.
 	// https://github.com/Venafi/vcert/blob/89645a7710a7b529765274cb60dc5e28066217a1/pkg/venafi/tpp/tpp.go#L481-L513
@@ -451,11 +454,12 @@ func caBundleForVcertTPP(tpp *cmapi.VenafiTPP, secretsLister internalinformers.S
 }
 
 func (v *Venafi) Ping() error {
-	return v.vcertClient.Ping()
+	return sanitizeError(v.vcertClient.Ping())
 }
 
 func (v *Venafi) ReadZoneConfiguration() (*endpoint.ZoneConfiguration, error) {
-	return v.vcertClient.ReadZoneConfiguration()
+	cfg, err := v.vcertClient.ReadZoneConfiguration()
+	return cfg, sanitizeError(err)
 }
 
 func (v *Venafi) SetClient(client endpoint.Connector) {
@@ -491,9 +495,9 @@ func (v *Venafi) VerifyCredentials() error {
 		})
 		if authErr != nil {
 			if isNetworkError(authErr) {
-				err = fmt.Errorf("ngtsClient.Authenticate: %v", authErr)
+				err = fmt.Errorf("ngtsClient.Authenticate: %v", sanitizeError(authErr))
 			} else {
-				err = AuthFailedError{Err: fmt.Errorf("ngtsClient.Authenticate: %v", authErr)}
+				err = AuthFailedError{Err: fmt.Errorf("ngtsClient.Authenticate: %v", sanitizeError(authErr))}
 			}
 		}
 	case v.cloudClient != nil:
@@ -502,9 +506,9 @@ func (v *Venafi) VerifyCredentials() error {
 		})
 		if authErr != nil {
 			if isNetworkError(authErr) {
-				err = fmt.Errorf("cloudClient.Authenticate: %v", authErr)
+				err = fmt.Errorf("cloudClient.Authenticate: %v", sanitizeError(authErr))
 			} else {
-				err = AuthFailedError{Err: fmt.Errorf("cloudClient.Authenticate: %v", authErr)}
+				err = AuthFailedError{Err: fmt.Errorf("cloudClient.Authenticate: %v", sanitizeError(authErr))}
 			}
 		}
 	case v.tppClient != nil:
@@ -517,9 +521,9 @@ func (v *Venafi) VerifyCredentials() error {
 			})
 			if authErr != nil {
 				if isNetworkError(authErr) {
-					err = fmt.Errorf("tppClient.VerifyAccessToken: %v", authErr)
+					err = fmt.Errorf("tppClient.VerifyAccessToken: %v", sanitizeError(authErr))
 				} else {
-					err = AuthFailedError{Err: fmt.Errorf("tppClient.VerifyAccessToken: %v", authErr)}
+					err = AuthFailedError{Err: fmt.Errorf("tppClient.VerifyAccessToken: %v", sanitizeError(authErr))}
 				}
 			}
 		case v.config.Credentials.User != "" && v.config.Credentials.Password != "":
@@ -535,17 +539,17 @@ func (v *Venafi) VerifyCredentials() error {
 			})
 			if authErr != nil {
 				if isNetworkError(authErr) {
-					err = fmt.Errorf("tppClient.GetRefreshToken: %v", authErr)
+					err = fmt.Errorf("tppClient.GetRefreshToken: %v", sanitizeError(authErr))
 				} else {
-					err = AuthFailedError{Err: fmt.Errorf("tppClient.GetRefreshToken: %v", authErr)}
+					err = AuthFailedError{Err: fmt.Errorf("tppClient.GetRefreshToken: %v", sanitizeError(authErr))}
 				}
 			} else {
 				// Ensure that the access_token is stored on the tppClient object.
 				if authErr = v.tppClient.Authenticate(&endpoint.Authentication{AccessToken: resp.Access_token}); authErr != nil {
 					if isNetworkError(authErr) {
-						err = fmt.Errorf("tppClient.Authenticate: %v", authErr)
+						err = fmt.Errorf("tppClient.Authenticate: %v", sanitizeError(authErr))
 					} else {
-						err = AuthFailedError{Err: fmt.Errorf("tppClient.Authenticate: %v", authErr)}
+						err = AuthFailedError{Err: fmt.Errorf("tppClient.Authenticate: %v", sanitizeError(authErr))}
 					}
 				}
 			}
