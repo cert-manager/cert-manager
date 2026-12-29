@@ -61,6 +61,9 @@ type ACMEChallengeSolverDNS01ApplyConfiguration struct {
 	// Configure an external webhook based DNS01 challenge solver to manage
 	// DNS01 challenge records.
 	Webhook *ACMEIssuerDNS01ProviderWebhookApplyConfiguration `json:"webhook,omitempty"`
+	// Do nothing for the DNS01 challenge. For an ACME server that creates and
+	// removes the TXT record itself.
+	Noop *ACMEIssuerDNS01ProviderNoopApplyConfiguration `json:"noop,omitempty"`
 }
 
 // ACMEChallengeSolverDNS01ApplyConfiguration constructs a declarative configuration of the ACMEChallengeSolverDNS01 type for use with
@@ -156,5 +159,16 @@ func (b *ACMEChallengeSolverDNS01ApplyConfiguration) WithRFC2136(value *ACMEIssu
 // If called multiple times, the Webhook field is set to the value of the last call.
 func (b *ACMEChallengeSolverDNS01ApplyConfiguration) WithWebhook(value *ACMEIssuerDNS01ProviderWebhookApplyConfiguration) *ACMEChallengeSolverDNS01ApplyConfiguration {
 	b.Webhook = value
+	return b
+}
+
+// ACMEIssuerDNS01ProviderNoopApplyConfiguration is an empty DNS01 provider.
+type ACMEIssuerDNS01ProviderNoopApplyConfiguration struct{}
+
+// WithNoop sets the Noop field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Noop field is set to the value of the last call.
+func (b *ACMEChallengeSolverDNS01ApplyConfiguration) WithNoop(value *ACMEIssuerDNS01ProviderNoopApplyConfiguration) *ACMEChallengeSolverDNS01ApplyConfiguration {
+	b.Noop = value
 	return b
 }

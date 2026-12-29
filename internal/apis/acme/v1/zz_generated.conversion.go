@@ -592,6 +592,11 @@ func autoConvert_v1_ACMEChallengeSolverDNS01_To_acme_ACMEChallengeSolverDNS01(in
 		out.RFC2136 = nil
 	}
 	out.Webhook = (*acme.ACMEIssuerDNS01ProviderWebhook)(unsafe.Pointer(in.Webhook))
+	if in.Noop != nil {
+		out.Noop = &acme.ACMEIssuerDNS01ProviderNoop{}
+	} else {
+		out.Noop = nil
+	}
 	return nil
 }
 
@@ -676,6 +681,11 @@ func autoConvert_acme_ACMEChallengeSolverDNS01_To_v1_ACMEChallengeSolverDNS01(in
 		out.RFC2136 = nil
 	}
 	out.Webhook = (*acmev1.ACMEIssuerDNS01ProviderWebhook)(unsafe.Pointer(in.Webhook))
+	if in.Noop != nil {
+		out.Noop = &acmev1.ACMEIssuerDNS01ProviderNoop{}
+	} else {
+		out.Noop = nil
+	}
 	return nil
 }
 

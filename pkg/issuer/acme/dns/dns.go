@@ -80,6 +80,9 @@ type Solver struct {
 
 // Present performs the work to configure DNS to resolve a DNS01 challenge.
 func (s *Solver) Present(ctx context.Context, _ v1.GenericIssuer, ch *cmacme.Challenge) error {
+	if cfg, err := extractChallengeSolverConfig(ch); err == nil && cfg.Noop != nil {
+		return nil
+	}
 	log := logf.WithResource(logf.FromContext(ctx, "Present"), ch).WithValues("domain", ch.Spec.DNSName)
 	ctx = logf.NewContext(ctx, log)
 
@@ -111,6 +114,9 @@ func (s *Solver) Present(ctx context.Context, _ v1.GenericIssuer, ch *cmacme.Cha
 
 // Check verifies that the DNS records for the ACME challenge have propagated.
 func (s *Solver) Check(ctx context.Context, issuer v1.GenericIssuer, ch *cmacme.Challenge) error {
+	if cfg, err := extractChallengeSolverConfig(ch); err == nil && cfg.Noop != nil {
+		return nil
+	}
 	log := logf.WithResource(logf.FromContext(ctx, "Check"), ch).WithValues("domain", ch.Spec.DNSName)
 
 	providerConfig, err := extractChallengeSolverConfig(ch)
@@ -151,6 +157,9 @@ func (s *Solver) Check(ctx context.Context, issuer v1.GenericIssuer, ch *cmacme.
 // CleanUp removes DNS records which are no longer needed after
 // certificate issuance.
 func (s *Solver) CleanUp(ctx context.Context, ch *cmacme.Challenge) error {
+	if cfg, err := extractChallengeSolverConfig(ch); err == nil && cfg.Noop != nil {
+		return nil
+	}
 	log := logf.WithResource(logf.FromContext(ctx, "CleanUp"), ch).WithValues("domain", ch.Spec.DNSName)
 	ctx = logf.NewContext(ctx, log)
 

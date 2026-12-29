@@ -808,6 +808,13 @@ func validateACMEChallengeSolverDNS01(p *cmacme.ACMEChallengeSolverDNS01, oldSol
 			}
 		}
 	}
+	if p.Noop != nil {
+		if numProviders > 0 {
+			el = append(el, field.Forbidden(fldPath.Child("noop"), "may not specify more than one provider type"))
+		} else {
+			numProviders++
+		}
+	}
 	if numProviders == 0 {
 		el = append(el, field.Required(fldPath, "no DNS01 provider configured"))
 	}

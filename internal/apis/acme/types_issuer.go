@@ -413,7 +413,14 @@ type ACMEChallengeSolverDNS01 struct {
 	// Configure an external webhook based DNS01 challenge solver to manage
 	// DNS01 challenge records.
 	Webhook *ACMEIssuerDNS01ProviderWebhook
+
+	// Do nothing for the DNS01 challenge. For an ACME server that creates and
+	// removes the TXT record itself.
+	Noop *ACMEIssuerDNS01ProviderNoop
 }
+
+// ACMEIssuerDNS01ProviderNoop is a DNS01 provider with no configuration.
+type ACMEIssuerDNS01ProviderNoop struct{}
 
 type ACMEChallengeSolverHTTP01IngressPodSecurityContext struct {
 	// The SELinux context to be applied to all containers.

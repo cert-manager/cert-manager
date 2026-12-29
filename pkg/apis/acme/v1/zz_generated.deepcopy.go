@@ -161,6 +161,11 @@ func (in *ACMEChallengeSolverDNS01) DeepCopyInto(out *ACMEChallengeSolverDNS01) 
 		*out = new(ACMEIssuerDNS01ProviderWebhook)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.Noop != nil {
+		in, out := &in.Noop, &out.Noop
+		*out = new(ACMEIssuerDNS01ProviderNoop)
+		**out = **in
+	}
 	return
 }
 

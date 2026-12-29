@@ -2438,3 +2438,19 @@ func TestValidateUpdateIssuerAcmeDNSWithAnotherProvider(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateNoopDNS01Provider(t *testing.T) {
+	fldPath := field.NewPath("spec", "acme", "solvers").Index(0).Child("dns01")
+	noop := &cmacme.ACMEChallengeSolverDNS01{Noop: &cmacme.ACMEIssuerDNS01ProviderNoop{}}
+	errs, _ := ValidateACMEChallengeSolverDNS01(noop, fldPath)
+	assert.Empty(t, errs)
+
+	both := &cmacme.ACMEChallengeSolverDNS01{
+		Noop:    &cmacme.ACMEIssuerDNS01ProviderNoop{},
+		Webhook: &cmacme.ACMEIssuerDNS01ProviderWebhook{SolverName: "example"},
+	}
+	errs, _ = ValidateACMEChallengeSolverDNS01(both, fldPath)
+	assert.ElementsMatch(t, field.ErrorList{
+		field.Forbidden(fldPath.Child("noop"), "may not specify more than one provider type"),
+	}, errs)
+}

@@ -482,7 +482,17 @@ type ACMEChallengeSolverDNS01 struct {
 	// DNS01 challenge records.
 	// +optional
 	Webhook *ACMEIssuerDNS01ProviderWebhook `json:"webhook,omitempty"`
+
+	// Do nothing for the DNS01 challenge. For an ACME server that creates and
+	// removes the TXT record itself, so cert-manager must not call a DNS
+	// provider. Present, Check and CleanUp succeed immediately.
+	// +optional
+	Noop *ACMEIssuerDNS01ProviderNoop `json:"noop,omitempty"`
 }
+
+// ACMEIssuerDNS01ProviderNoop is a DNS01 provider with no configuration.
+// It is for an ACME server that manages the TXT record itself.
+type ACMEIssuerDNS01ProviderNoop struct{}
 
 type ACMEChallengeSolverHTTP01IngressPodSecurityContext struct {
 	// The SELinux context to be applied to all containers.

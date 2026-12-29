@@ -734,6 +734,11 @@ spec:
                                       - name
                                     type: object
                                 type: object
+                              noop:
+                                description: |-
+                                  Do nothing for the DNS01 challenge. For an ACME server that creates and
+                                  removes the TXT record itself, so cert-manager must not call a DNS provider.
+                                type: object
                               webhook:
                                 description: |-
                                   Configure an external webhook based DNS01 challenge solver to manage
