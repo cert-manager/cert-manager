@@ -5,7 +5,6 @@
   ],
   baseBranchPatterns: [
     'master',
-    'release-1.20',
     'release-1.21',
     'release-1.22',
   ],
