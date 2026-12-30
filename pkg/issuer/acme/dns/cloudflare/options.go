@@ -26,6 +26,9 @@ type DNSProviderOptions struct {
 	APIToken string
 	// UserAgent is the HTTP User-Agent string sent to the Cloudflare API.
 	UserAgent string
+	// Environment is the name of the Cloudflare environment to use, either
+	// "Commercial" or "FedRAMPHigh". Defaults to "Commercial" when empty.
+	Environment string
 }
 
 // DNSProviderOption is a functional option for configuring a DNSProvider.
@@ -63,4 +66,12 @@ type UserAgent string
 // ApplyToDNSProviderOptions sets the UserAgent field.
 func (u UserAgent) ApplyToDNSProviderOptions(o *DNSProviderOptions) {
 	o.UserAgent = string(u)
+}
+
+// Environment sets the Cloudflare environment name on DNSProviderOptions.
+type Environment string
+
+// ApplyToDNSProviderOptions sets the Environment field.
+func (e Environment) ApplyToDNSProviderOptions(o *DNSProviderOptions) {
+	o.Environment = string(e)
 }

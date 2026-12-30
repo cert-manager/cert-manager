@@ -969,3 +969,56 @@ func TestRoute53AssumeRole(t *testing.T) {
 		})
 	}
 }
+
+func TestSolverForCloudflareEnvironment(t *testing.T) {
+	f := &solverFixture{
+		Builder: &test.Builder{
+			KubeObjects: []runtime.Object{
+				newSecret("cloudflare-token", map[string][]byte{
+					"api-token": []byte("a-cloudflare-api-token"),
+				}, fakeIssuerNamespace),
+			},
+		},
+		Challenge: &cmacme.Challenge{
+			Namespace: fakeIssuerNamespace,
+			Spec: cmacme.ChallengeSpec{
+				Solver: cmacme.ACMEChallengeSolver{
+					DNS01: &cmacme.ACMEChallengeSolverDNS01{
+						Cloudflare: &cmacme.ACMEIssuerDNS01ProviderCloudflare{
+							Email: "test",
+							APIToken: &cmmeta.SecretKeySelector{
+								Name: "cloudflare-token",
+								Key:  "api-token",
+							},
+							Environment: cmacme.CloudflareEnvironmentFedRAMPHigh,
+						},
+					},
+				},
+				IssuerRef: cmmeta.IssuerReference{
+					Name: "test-issuer",
+				},
+			},
+		},
+		dnsProviders: newFakeDNSProviders(),
+	}
+
+	f.Setup(t)
+	defer f.Finish(t)
+
+	_, _, err := f.Solver.solverForChallenge(t.Context(), f.Challenge)
+	if err != nil {
+		t.Fatalf("expected solverFor to not error, but got: %s", err)
+	}
+
+	assertProviderCalls(t, []fakeDNSProviderCall{
+		{
+			Name: "cloudflare",
+			Args: []any{cloudflare.DNSProviderOptions{
+				Email:       "test",
+				APIToken:    "a-cloudflare-api-token",
+				UserAgent:   f.Solver.RESTConfig.UserAgent,
+				Environment: "FedRAMPHigh",
+			}},
+		},
+	}, f.dnsProviders.calls)
+}

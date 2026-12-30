@@ -19,6 +19,7 @@ limitations under the License.
 package v1
 
 import (
+	acmev1 "github.com/cert-manager/cert-manager/pkg/apis/acme/v1"
 	metav1 "github.com/cert-manager/cert-manager/pkg/client/applyconfigurations/meta/v1"
 )
 
@@ -37,6 +38,11 @@ type ACMEIssuerDNS01ProviderCloudflareApplyConfiguration struct {
 	APIKey *metav1.SecretKeySelectorApplyConfiguration `json:"apiKeySecretRef,omitempty"`
 	// API token used to authenticate with Cloudflare.
 	APIToken *metav1.SecretKeySelectorApplyConfiguration `json:"apiTokenSecretRef,omitempty"`
+	// Environment selects the Cloudflare environment whose API is used to manage
+	// DNS01 challenge records. Use `FedRAMPHigh` for zones hosted on
+	// Cloudflare for Government (FedRAMP High).
+	// If unset, `Commercial` is used.
+	Environment *acmev1.CloudflareEnvironment `json:"environment,omitempty"`
 }
 
 // ACMEIssuerDNS01ProviderCloudflareApplyConfiguration constructs a declarative configuration of the ACMEIssuerDNS01ProviderCloudflare type for use with
@@ -66,5 +72,13 @@ func (b *ACMEIssuerDNS01ProviderCloudflareApplyConfiguration) WithAPIKey(value *
 // If called multiple times, the APIToken field is set to the value of the last call.
 func (b *ACMEIssuerDNS01ProviderCloudflareApplyConfiguration) WithAPIToken(value *metav1.SecretKeySelectorApplyConfiguration) *ACMEIssuerDNS01ProviderCloudflareApplyConfiguration {
 	b.APIToken = value
+	return b
+}
+
+// WithEnvironment sets the Environment field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Environment field is set to the value of the last call.
+func (b *ACMEIssuerDNS01ProviderCloudflareApplyConfiguration) WithEnvironment(value acmev1.CloudflareEnvironment) *ACMEIssuerDNS01ProviderCloudflareApplyConfiguration {
+	b.Environment = &value
 	return b
 }

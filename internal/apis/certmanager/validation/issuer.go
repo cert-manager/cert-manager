@@ -708,6 +708,12 @@ func validateACMEChallengeSolverDNS01(p *cmacme.ACMEChallengeSolverDNS01, oldSol
 			if len(p.Cloudflare.Email) == 0 && p.Cloudflare.APIKey != nil {
 				el = append(el, field.Required(fldPath.Child("cloudflare", "email"), ""))
 			}
+			switch p.Cloudflare.Environment {
+			case "", cmacme.CloudflareEnvironmentCommercial, cmacme.CloudflareEnvironmentFedRAMPHigh:
+			default:
+				el = append(el, field.Invalid(fldPath.Child("cloudflare", "environment"), p.Cloudflare.Environment,
+					fmt.Sprintf("must be either empty or one of %s or %s", cmacme.CloudflareEnvironmentCommercial, cmacme.CloudflareEnvironmentFedRAMPHigh)))
+			}
 		}
 	}
 	if p.Route53 != nil {

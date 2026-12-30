@@ -634,7 +634,28 @@ type ACMEIssuerDNS01ProviderCloudflare struct {
 	// API token used to authenticate with Cloudflare.
 	// +optional
 	APIToken *cmmeta.SecretKeySelector `json:"apiTokenSecretRef,omitempty"`
+
+	// Environment selects the Cloudflare environment whose API is used to manage
+	// DNS01 challenge records. Use `FedRAMPHigh` for zones hosted on
+	// Cloudflare for Government (FedRAMP High).
+	// If unset, `Commercial` is used.
+	// +optional
+	Environment CloudflareEnvironment `json:"environment,omitempty"`
 }
+
+// CloudflareEnvironment is the name of a Cloudflare environment.
+// +kubebuilder:validation:Enum=Commercial;FedRAMPHigh
+type CloudflareEnvironment string
+
+const (
+	// CloudflareEnvironmentCommercial is Cloudflare's commercial environment,
+	// served from api.cloudflare.com.
+	CloudflareEnvironmentCommercial CloudflareEnvironment = "Commercial"
+
+	// CloudflareEnvironmentFedRAMPHigh is the Cloudflare for Government
+	// (FedRAMP High) environment, served from api.fed.cloudflare.com.
+	CloudflareEnvironmentFedRAMPHigh CloudflareEnvironment = "FedRAMPHigh"
+)
 
 // ACMEIssuerDNS01ProviderDigitalOcean is a structure containing the DNS
 // configuration for DigitalOcean Domains
