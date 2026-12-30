@@ -153,7 +153,7 @@ func TestSync(t *testing.T) {
 		FailureTime: &nowMetaTime,
 		URL:         "http://testurl.com/abcde",
 		FinalizeURL: "http://testurl.com/abcde/finalize",
-		Reason:      "Failed to finalize Order: 429 : some error",
+		Reason:      "Failed to finalize Order: the ACME server returned an HTTP 429 response which is not an RFC 8555 problem document; the response body has been omitted and can be found in the cert-manager logs",
 		Authorizations: []cmacme.ACMEAuthorization{
 			{
 				URL:          "http://authzurl",
@@ -1180,6 +1180,29 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				ExpectedActions:    []testpkg.Action{},
 			},
 			acmeClient: &acmecl.FakeACME{},
+		},
+		"mark the order as errored, without the response body, if creating it fails with a 4xx response which is not an ACME problem document": {
+			order: testOrder,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrder},
+				ExpectedActions: []testpkg.Action{
+					testpkg.NewAction(
+						coretesting.NewUpdateSubresourceAction(
+							cmacme.SchemeGroupVersion.WithResource("orders"),
+							"status",
+							testOrder.Namespace,
+							gen.OrderFrom(
+								testOrderErrored,
+								gen.SetOrderReason("Failed to create Order: the ACME server returned an HTTP 403 response which is not an RFC 8555 problem document; the response body has been omitted and can be found in the cert-manager logs"),
+							),
+						)),
+				},
+			},
+			acmeClient: &acmecl.FakeACME{
+				FakeAuthorizeOrder: func(ctx context.Context, id []acmeapi.AuthzID, opt ...acmeapi.OrderOption) (*acmeapi.Order, error) {
+					return nil, &acmeapi.Error{StatusCode: 403, Detail: "<html>response body</html>"}
+				},
+			},
 		},
 		"acme-profiles:profiles-not-implemented": {
 			// Simulate an attempt to create an order with a profile on an ACME
