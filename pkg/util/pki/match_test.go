@@ -278,6 +278,122 @@ func TestCertificateRequestOtherNamesMatchSpec(t *testing.T) {
 			},
 			err: "",
 		},
+		"should report violation if the otherName(s) were removed from the Certificate": {
+			crSpec: mustBuildCertificateRequest(t, &cmapi.Certificate{Spec: cmapi.CertificateSpec{
+				CommonName: "cn",
+				OtherNames: []cmapi.OtherName{
+					{
+						OID:       "1.3.6.1.4.1.311.20.2.3",
+						UTF8Value: "upn@testdomain.local",
+					},
+				},
+			}}),
+			certSpec: cmapi.CertificateSpec{
+				CommonName: "cn",
+			},
+			violations: []string{
+				"spec.otherNames",
+			},
+		},
+		"should report violation if the otherName(s) were set to an empty list on the Certificate": {
+			crSpec: mustBuildCertificateRequest(t, &cmapi.Certificate{Spec: cmapi.CertificateSpec{
+				CommonName: "cn",
+				OtherNames: []cmapi.OtherName{
+					{
+						OID:       "1.3.6.1.4.1.311.20.2.3",
+						UTF8Value: "upn@testdomain.local",
+					},
+				},
+			}}),
+			certSpec: cmapi.CertificateSpec{
+				CommonName: "cn",
+				OtherNames: []cmapi.OtherName{},
+			},
+			violations: []string{
+				"spec.otherNames",
+			},
+		},
+		"should report violation if the otherName(s) were removed but the dnsNames were kept": {
+			crSpec: mustBuildCertificateRequest(t, &cmapi.Certificate{Spec: cmapi.CertificateSpec{
+				CommonName: "cn",
+				DNSNames:   []string{"example.com"},
+				OtherNames: []cmapi.OtherName{
+					{
+						OID:       "1.3.6.1.4.1.311.20.2.3",
+						UTF8Value: "upn@testdomain.local",
+					},
+				},
+			}}),
+			certSpec: cmapi.CertificateSpec{
+				CommonName: "cn",
+				DNSNames:   []string{"example.com"},
+			},
+			violations: []string{
+				"spec.otherNames",
+			},
+		},
+		"should report violation if one of two otherNames was removed from the Certificate": {
+			crSpec: mustBuildCertificateRequest(t, &cmapi.Certificate{Spec: cmapi.CertificateSpec{
+				CommonName: "cn",
+				OtherNames: []cmapi.OtherName{
+					{
+						OID:       "1.3.6.1.4.1.311.20.2.3",
+						UTF8Value: "upn@testdomain.local",
+					},
+					{
+						OID:       "1.3.6.1.4.1.311.20.2.3",
+						UTF8Value: "anotherupn@testdomain.local",
+					},
+				},
+			}}),
+			certSpec: cmapi.CertificateSpec{
+				CommonName: "cn",
+				OtherNames: []cmapi.OtherName{
+					{
+						OID:       "1.3.6.1.4.1.311.20.2.3",
+						UTF8Value: "upn@testdomain.local",
+					},
+				},
+			},
+			violations: []string{
+				"spec.otherNames",
+			},
+		},
+		"should report violation if otherName(s) were added to a request without a SAN extension": {
+			crSpec: mustBuildCertificateRequest(t, &cmapi.Certificate{Spec: cmapi.CertificateSpec{
+				CommonName: "cn",
+			}}),
+			certSpec: cmapi.CertificateSpec{
+				CommonName: "cn",
+				OtherNames: []cmapi.OtherName{
+					{
+						OID:       "1.3.6.1.4.1.311.20.2.3",
+						UTF8Value: "upn@testdomain.local",
+					},
+				},
+			},
+			violations: []string{
+				"spec.otherNames",
+			},
+		},
+		"should not report violation if neither the Certificate nor a request without a SAN extension have otherName(s)": {
+			crSpec: mustBuildCertificateRequest(t, &cmapi.Certificate{Spec: cmapi.CertificateSpec{
+				CommonName: "cn",
+			}}),
+			certSpec: cmapi.CertificateSpec{
+				CommonName: "cn",
+			},
+		},
+		"should not report violation if neither the Certificate nor the request have otherName(s)": {
+			crSpec: mustBuildCertificateRequest(t, &cmapi.Certificate{Spec: cmapi.CertificateSpec{
+				CommonName: "cn",
+				DNSNames:   []string{"example.com"},
+			}}),
+			certSpec: cmapi.CertificateSpec{
+				CommonName: "cn",
+				DNSNames:   []string{"example.com"},
+			},
+		},
 	}
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
