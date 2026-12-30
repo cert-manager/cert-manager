@@ -41,6 +41,7 @@ import (
 	"github.com/cert-manager/cert-manager/pkg/acme/accounts"
 	fakeregistry "github.com/cert-manager/cert-manager/pkg/acme/accounts/test"
 	acmecl "github.com/cert-manager/cert-manager/pkg/acme/client"
+	acmeutil "github.com/cert-manager/cert-manager/pkg/acme/util"
 	apiutil "github.com/cert-manager/cert-manager/pkg/api/util"
 	cmacme "github.com/cert-manager/cert-manager/pkg/apis/acme/v1"
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
@@ -86,8 +87,8 @@ func TestAcme_Setup(t *testing.T) {
 		// acmeErr450 and acmeErr500 carry no ProblemType, so they are not
 		// recognised as RFC 8555 problem documents and are reported by status
 		// code alone.
-		acmeErr450Message = fmt.Sprintf(messageTemplateNonACMEErrorResponse, 450)
-		acmeErr500Message = fmt.Sprintf(messageTemplateNonACMEErrorResponse, 500)
+		acmeErr450Message = acmeutil.SafeErrorMessage(&acmeapi.Error{StatusCode: 450})
+		acmeErr500Message = acmeutil.SafeErrorMessage(&acmeapi.Error{StatusCode: 500})
 
 		// conformantACMEErr is what a real ACME server returns. Its detail is
 		// useful to the operator and is safe to surface on the Issuer.
@@ -113,7 +114,7 @@ func TestAcme_Setup(t *testing.T) {
 			StatusCode: 502,
 			Detail:     fmt.Sprintf("{\"AccessKeyId\":%q,\"Token\":\"internal-only\"}", reflectedBodySecret),
 		}
-		reflectedBody5xxMessage = fmt.Sprintf(messageTemplateNonACMEErrorResponse, 502)
+		reflectedBody5xxMessage = acmeutil.SafeErrorMessage(&acmeapi.Error{StatusCode: 502})
 		//TODO: we should probably mock calls to net/url instead of doing this.
 		invalidURLErr = parseURLErr(invalidURL)
 
@@ -398,7 +399,7 @@ func TestAcme_Setup(t *testing.T) {
 			expectedConditions: []cmapi.IssuerCondition{
 				*gen.IssuerConditionFrom(readyFalseCondition,
 					gen.SetIssuerConditionReason(errorAccountRegistrationFailed),
-					gen.SetIssuerConditionMessage(messageAccountRegistrationFailed+fmt.Sprintf(messageTemplateNonACMEErrorResponse, 403))),
+					gen.SetIssuerConditionMessage(messageAccountRegistrationFailed+acmeutil.SafeErrorMessage(&acmeapi.Error{StatusCode: 403}))),
 			},
 		},
 		"Attempt to register ACME account returns a retryable response which is not a problem document": {
@@ -603,10 +604,10 @@ func TestAcme_Setup(t *testing.T) {
 				*gen.IssuerConditionFrom(readyTrueCondition,
 					gen.SetIssuerConditionStatus(cmmeta.ConditionFalse),
 					gen.SetIssuerConditionReason(errorAccountUpdateFailed),
-					gen.SetIssuerConditionMessage(fmt.Sprintf("%s%s", messageAccountUpdateFailed, fmt.Sprintf(messageTemplateNonACMEErrorResponse, 403)))),
+					gen.SetIssuerConditionMessage(fmt.Sprintf("%s%s", messageAccountUpdateFailed, acmeutil.SafeErrorMessage(&acmeapi.Error{StatusCode: 403})))),
 			},
 			expectedEvents: []string{
-				fmt.Sprintf("%s %s %s", corev1.EventTypeWarning, errorAccountUpdateFailed, fmt.Sprintf("%s%s", messageAccountUpdateFailed, fmt.Sprintf(messageTemplateNonACMEErrorResponse, 403)))},
+				fmt.Sprintf("%s %s %s", corev1.EventTypeWarning, errorAccountUpdateFailed, fmt.Sprintf("%s%s", messageAccountUpdateFailed, acmeutil.SafeErrorMessage(&acmeapi.Error{StatusCode: 403})))},
 		},
 		"Attempt to update ACME account returns a retryable response which is not a problem document": {
 			issuer: gen.IssuerFrom(baseIssuer,
@@ -789,121 +790,6 @@ func mustGenerateRSAKey(t *testing.T) crypto.Signer {
 		t.Fatal(err)
 	}
 	return key
-}
-
-func TestSafeErrorMessage(t *testing.T) {
-	// secret stands in for content which the ACME server is able to reflect back
-	// to us but which the reader of an Issuer must not be able to see.
-	const secret = "AKIAIOSFODNN7EXAMPLE"
-
-	tests := map[string]struct {
-		err error
-		// want is the exact message expected, and is only checked when set.
-		want string
-		// wantContains is checked when want is empty.
-		wantContains string
-	}{
-		"a locally raised error is reported unchanged": {
-			err:  fmt.Errorf("failed to build ACME client"),
-			want: "failed to build ACME client",
-		},
-		"a conformant problem document is reported in full": {
-			err: &acmeapi.Error{
-				StatusCode:  400,
-				ProblemType: "urn:ietf:params:acme:error:rateLimited",
-				Detail:      "too many registrations for this IP",
-			},
-			want: "400 urn:ietf:params:acme:error:rateLimited: too many registrations for this IP",
-		},
-		"a conformant problem document is recognised regardless of casing": {
-			err: &acmeapi.Error{
-				StatusCode:  400,
-				ProblemType: "URN:IETF:PARAMS:ACME:ERROR:badCSR",
-				Detail:      "unsupported key type",
-			},
-			wantContains: "unsupported key type",
-		},
-		"a problem document in the pre-RFC 8555 namespace is reported in full": {
-			err: &acmeapi.Error{
-				StatusCode:  400,
-				ProblemType: "urn:acme:error:badNonce",
-				Detail:      "JWS has an invalid anti-replay nonce",
-			},
-			want: "400 urn:acme:error:badNonce: JWS has an invalid anti-replay nonce",
-		},
-		"a wrapped ACME error is still sanitised": {
-			err: fmt.Errorf("registering account: %w", &acmeapi.Error{
-				StatusCode: 403,
-				Detail:     secret,
-			}),
-			want: fmt.Sprintf(messageTemplateNonACMEErrorResponse, 403),
-		},
-		"a reflected response body is omitted": {
-			err: &acmeapi.Error{
-				StatusCode: 403,
-				Detail:     fmt.Sprintf("<html><body>%s</body></html>", secret),
-			},
-			want: fmt.Sprintf(messageTemplateNonACMEErrorResponse, 403),
-		},
-		"a problem document from a service which is not an ACME server is omitted": {
-			err: &acmeapi.Error{
-				StatusCode:  500,
-				ProblemType: "https://internal.example.com/errors/database",
-				Detail:      fmt.Sprintf("connection string: %s", secret),
-			},
-			want: fmt.Sprintf(messageTemplateNonACMEErrorResponse, 500),
-		},
-		"a URN outside the ACME error namespace is omitted": {
-			err: &acmeapi.Error{
-				StatusCode:  500,
-				ProblemType: "urn:ietf:params:acme:notanerror:" + secret,
-				Detail:      secret,
-			},
-			want: fmt.Sprintf(messageTemplateNonACMEErrorResponse, 500),
-		},
-	}
-
-	for name, test := range tests {
-		t.Run(name, func(t *testing.T) {
-			got := safeErrorMessage(test.err)
-
-			if strings.Contains(got, secret) {
-				t.Errorf("message leaks server controlled content: %q", got)
-			}
-			if len(got) > maxACMEErrorMessageLength {
-				t.Errorf("message is %d bytes, want at most %d", len(got), maxACMEErrorMessageLength)
-			}
-
-			switch {
-			case test.want != "":
-				if got != test.want {
-					t.Errorf("safeErrorMessage() = %q, want %q", got, test.want)
-				}
-			case test.wantContains != "":
-				if !strings.Contains(got, test.wantContains) {
-					t.Errorf("safeErrorMessage() = %q, want it to contain %q", got, test.wantContains)
-				}
-			}
-		})
-	}
-}
-
-func TestSafeErrorMessageBoundsLength(t *testing.T) {
-	// Even a conformant ACME server must not be able to fill the Issuer status,
-	// which is persisted to the API server.
-	err := &acmeapi.Error{
-		StatusCode:  400,
-		ProblemType: "urn:ietf:params:acme:error:malformed",
-		Detail:      strings.Repeat("a", 4*maxACMEErrorMessageLength),
-	}
-
-	got := safeErrorMessage(err)
-	if !strings.HasSuffix(got, errors.TruncationMarker) {
-		t.Errorf("safeErrorMessage() = %q, want it to be marked as truncated", got)
-	}
-	if len(got) > maxACMEErrorMessageLength {
-		t.Errorf("message is %d bytes, want at most %d", len(got), maxACMEErrorMessageLength)
-	}
 }
 
 func TestValidateDNSSolvers(t *testing.T) {
