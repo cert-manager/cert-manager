@@ -382,6 +382,21 @@ tests:
           path: spec.template.spec.containers[0].args
           content: "--cluster-resource-namespace=$(POD_NAMESPACE)"
 
+  - it: should fail when only the cert-manager namespace is overridden
+    release:
+      namespace: my-certs
+    set:
+      namespace: foo
+      externalIssuers:
+        vault: true
+      vault-issuer:
+        app:
+          issuer:
+            clusterResourceNamespace: ""
+    asserts:
+      - failedTemplate:
+          errorPattern: 'is "my-certs" but cert-manager.s clusterResourceNamespace is "foo"'
+
   - it: should set DNS01 recursive nameservers
     set:
       dns01RecursiveNameservers: "8.8.8.8:53,1.1.1.1:53"
