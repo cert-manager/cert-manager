@@ -946,6 +946,52 @@ func TestValidateACMEIssuerConfig(t *testing.T) {
 	}
 }
 
+func TestValidateACMEIssuerHTTP01PodSecurityContextIDs(t *testing.T) {
+	neg := int64(-1)
+	zero := int64(0)
+	tests := []struct {
+		name string
+		sc   *cmacme.ACMEChallengeSolverHTTP01IngressPodSecurityContext
+		errs []*field.Error
+	}{
+		{
+			name: "negative runAsUser",
+			sc:   &cmacme.ACMEChallengeSolverHTTP01IngressPodSecurityContext{RunAsUser: &neg},
+			errs: []*field.Error{field.Invalid(field.NewPath("podTemplate", "spec", "securityContext", "runAsUser"), neg, "must be greater than or equal to 0")},
+		},
+		{
+			name: "negative runAsGroup",
+			sc:   &cmacme.ACMEChallengeSolverHTTP01IngressPodSecurityContext{RunAsGroup: &neg},
+			errs: []*field.Error{field.Invalid(field.NewPath("podTemplate", "spec", "securityContext", "runAsGroup"), neg, "must be greater than or equal to 0")},
+		},
+		{
+			name: "negative fsGroup",
+			sc:   &cmacme.ACMEChallengeSolverHTTP01IngressPodSecurityContext{FSGroup: &neg},
+			errs: []*field.Error{field.Invalid(field.NewPath("podTemplate", "spec", "securityContext", "fsGroup"), neg, "must be greater than or equal to 0")},
+		},
+		{
+			name: "negative supplementalGroups entry",
+			sc:   &cmacme.ACMEChallengeSolverHTTP01IngressPodSecurityContext{SupplementalGroups: []int64{1000, -1}},
+			errs: []*field.Error{field.Invalid(field.NewPath("podTemplate", "spec", "securityContext", "supplementalGroups").Index(1), int64(-1), "must be greater than or equal to 0")},
+		},
+		{
+			name: "zero ids are allowed",
+			sc:   &cmacme.ACMEChallengeSolverHTTP01IngressPodSecurityContext{RunAsUser: &zero, RunAsGroup: &zero, FSGroup: &zero, SupplementalGroups: []int64{0}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ingress := &cmacme.ACMEChallengeSolverHTTP01Ingress{
+				PodTemplate: &cmacme.ACMEChallengeSolverHTTP01IngressPodTemplate{
+					Spec: cmacme.ACMEChallengeSolverHTTP01IngressPodSpec{SecurityContext: tt.sc},
+				},
+			}
+			errs := ValidateACMEIssuerChallengeSolverHTTP01IngressConfig(ingress, nil)
+			field.ErrorMatcher{}.ByType().ByField().ByDetailExact().Test(t, tt.errs, errs)
+		})
+	}
+}
+
 func TestValidateACMEIssuerGatewayParentRefs(t *testing.T) {
 	fldPath := (*field.Path)(nil)
 

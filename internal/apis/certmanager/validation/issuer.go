@@ -296,6 +296,25 @@ func ValidateACMEIssuerChallengeSolverHTTP01IngressConfig(ingress *cmacme.ACMECh
 		el = append(el, field.Invalid(fldPath.Child("serviceType"), ingress.ServiceType, `must be empty, "ClusterIP" or "NodePort"`))
 	}
 
+	if ingress.PodTemplate != nil && ingress.PodTemplate.Spec.SecurityContext != nil {
+		sc := ingress.PodTemplate.Spec.SecurityContext
+		scPath := fldPath.Child("podTemplate", "spec", "securityContext")
+		if sc.RunAsUser != nil && *sc.RunAsUser < 0 {
+			el = append(el, field.Invalid(scPath.Child("runAsUser"), *sc.RunAsUser, "must be greater than or equal to 0"))
+		}
+		if sc.RunAsGroup != nil && *sc.RunAsGroup < 0 {
+			el = append(el, field.Invalid(scPath.Child("runAsGroup"), *sc.RunAsGroup, "must be greater than or equal to 0"))
+		}
+		if sc.FSGroup != nil && *sc.FSGroup < 0 {
+			el = append(el, field.Invalid(scPath.Child("fsGroup"), *sc.FSGroup, "must be greater than or equal to 0"))
+		}
+		for i, gid := range sc.SupplementalGroups {
+			if gid < 0 {
+				el = append(el, field.Invalid(scPath.Child("supplementalGroups").Index(i), gid, "must be greater than or equal to 0"))
+			}
+		}
+	}
+
 	return el
 }
 
