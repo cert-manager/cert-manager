@@ -19,6 +19,7 @@ package acmeorders
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	gwapi "sigs.k8s.io/gateway-api/apis/v1"
@@ -281,6 +282,43 @@ func anyChallengesFailed(chs []*cmacme.Challenge) bool {
 		}
 	}
 	return false
+}
+
+// maxFailedChallengesInReason is the number of failed Challenges that the
+// Order reason describes. The CertificateRequest, the Certificate and an
+// Event all copy the reason, so it must stay short for an Order with many
+// names.
+const maxFailedChallengesInReason = 3
+
+// failedChallengesReason describes the Challenges in a failure state,
+// quoting the reason the Challenge controller recorded. It describes the
+// first maxFailedChallengesInReason of them and counts the rest.
+func failedChallengesReason(chs []*cmacme.Challenge) string {
+	var reasons []string
+	failed := 0
+	for _, ch := range chs {
+		if !acme.IsFailureState(ch.Status.State) {
+			continue
+		}
+		failed++
+		if failed > maxFailedChallengesInReason {
+			continue
+		}
+		name := ch.Spec.DNSName
+		if ch.Spec.Wildcard {
+			name = "*." + name
+		}
+		reason := fmt.Sprintf("%s challenge for %q is %s", ch.Spec.Type, name, ch.Status.State)
+		if ch.Status.Reason != "" {
+			reason += ": " + ch.Status.Reason
+		}
+		reasons = append(reasons, reason)
+	}
+	reason := strings.Join(reasons, "; ")
+	if failed > maxFailedChallengesInReason {
+		reason += fmt.Sprintf("; and %d more failed challenges", failed-maxFailedChallengesInReason)
+	}
+	return reason
 }
 
 func allChallengesFinal(chs []*cmacme.Challenge) bool {

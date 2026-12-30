@@ -18,6 +18,7 @@ package acmeorders
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -756,3 +757,44 @@ func parentRefs(name, namespace string) []gwapi.ParentReference {
 }
 
 var noParentRef []gwapi.ParentReference = nil
+
+func Test_failedChallengesReason(t *testing.T) {
+	challenge := func(wildcard bool, state cmacme.State, reason string) *cmacme.Challenge {
+		return &cmacme.Challenge{
+			Spec:   cmacme.ChallengeSpec{Type: cmacme.ACMEChallengeTypeDNS01, DNSName: "example.com", Wildcard: wildcard},
+			Status: cmacme.ChallengeStatus{State: state, Reason: reason},
+		}
+	}
+	tests := map[string]struct {
+		challenges []*cmacme.Challenge
+		want       string
+	}{
+		"no failed challenges": {
+			challenges: []*cmacme.Challenge{challenge(false, cmacme.Valid, "")},
+			want:       "",
+		},
+		"wildcard names keep their prefix and valid challenges are left out": {
+			challenges: []*cmacme.Challenge{
+				challenge(false, cmacme.Invalid, "Incorrect TXT record found"),
+				challenge(false, cmacme.Valid, ""),
+				challenge(true, cmacme.Expired, ""),
+			},
+			want: `DNS-01 challenge for "example.com" is invalid: Incorrect TXT record found; DNS-01 challenge for "*.example.com" is expired`,
+		},
+		"only the first three failed challenges are described": {
+			challenges: []*cmacme.Challenge{
+				challenge(false, cmacme.Invalid, "NXDOMAIN"),
+				challenge(false, cmacme.Invalid, "NXDOMAIN"),
+				challenge(false, cmacme.Invalid, "NXDOMAIN"),
+				challenge(false, cmacme.Invalid, "NXDOMAIN"),
+				challenge(false, cmacme.Invalid, "NXDOMAIN"),
+			},
+			want: strings.Repeat(`DNS-01 challenge for "example.com" is invalid: NXDOMAIN; `, 3) + `and 2 more failed challenges`,
+		},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, test.want, failedChallengesReason(test.challenges))
+		})
+	}
+}
