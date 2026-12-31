@@ -837,6 +837,123 @@ func TestValidateCertificate(t *testing.T) {
 			},
 			nameConstraintsFeatureEnabled: true,
 		},
+		"invalid with empty permitted name constraints": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					CommonName: "testcn",
+					SecretName: "abc",
+					IsCA: true,
+					NameConstraints: &internalcmapi.NameConstraints{
+						Permitted: &internalcmapi.NameConstraintItem{},
+					},
+					IssuerRef: validIssuerRef,
+				},
+			},
+			a: someAdmissionRequest,
+			errs: []*field.Error{
+				field.Required(fldPath.Child("nameConstraints", "permitted"), "at least one of dnsDomains, ipRanges, emailAddresses or uriDomains must be specified"),
+			},
+			nameConstraintsFeatureEnabled: true,
+		},
+		"invalid with empty dnsDomain in permitted name constraints": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					CommonName: "testcn",
+					SecretName: "abc",
+					IsCA: true,
+					NameConstraints: &internalcmapi.NameConstraints{
+						Permitted: &internalcmapi.NameConstraintItem{
+							DNSDomains: []string{""},
+						},
+					},
+					IssuerRef: validIssuerRef,
+				},
+			},
+			a: someAdmissionRequest,
+			errs: []*field.Error{
+				field.Required(fldPath.Child("nameConstraints", "permitted", "dnsDomains").Index(0), "must not be empty"),
+			},
+			nameConstraintsFeatureEnabled: true,
+		},
+		"invalid with non-IA5 dnsDomain in permitted name constraints": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					CommonName: "testcn",
+					SecretName: "abc",
+					IsCA: true,
+					NameConstraints: &internalcmapi.NameConstraints{
+						Permitted: &internalcmapi.NameConstraintItem{
+							DNSDomains: []string{"exämple.com"},
+						},
+					},
+					IssuerRef: validIssuerRef,
+				},
+			},
+			a: someAdmissionRequest,
+			errs: []*field.Error{
+				field.Invalid(fldPath.Child("nameConstraints", "permitted", "dnsDomains").Index(0), "exämple.com", "must contain only IA5 characters"),
+			},
+			nameConstraintsFeatureEnabled: true,
+		},
+		"invalid with empty emailAddress in permitted name constraints": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					CommonName: "testcn",
+					SecretName: "abc",
+					IsCA: true,
+					NameConstraints: &internalcmapi.NameConstraints{
+						Permitted: &internalcmapi.NameConstraintItem{
+							EmailAddresses: []string{""},
+						},
+					},
+					IssuerRef: validIssuerRef,
+				},
+			},
+			a: someAdmissionRequest,
+			errs: []*field.Error{
+				field.Required(fldPath.Child("nameConstraints", "permitted", "emailAddresses").Index(0), "must not be empty"),
+			},
+			nameConstraintsFeatureEnabled: true,
+		},
+		"invalid with empty uriDomain in excluded name constraints": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					CommonName: "testcn",
+					SecretName: "abc",
+					IsCA: true,
+					NameConstraints: &internalcmapi.NameConstraints{
+						Excluded: &internalcmapi.NameConstraintItem{
+							URIDomains: []string{""},
+						},
+					},
+					IssuerRef: validIssuerRef,
+				},
+			},
+			a: someAdmissionRequest,
+			errs: []*field.Error{
+				field.Required(fldPath.Child("nameConstraints", "excluded", "uriDomains").Index(0), "must not be empty"),
+			},
+			nameConstraintsFeatureEnabled: true,
+		},
+		"valid with dns, email and uri name constraints": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					CommonName: "testcn",
+					SecretName: "abc",
+					IsCA: true,
+					NameConstraints: &internalcmapi.NameConstraints{
+						Permitted: &internalcmapi.NameConstraintItem{
+							DNSDomains: []string{"example.com"},
+							EmailAddresses: []string{"example.com"},
+							URIDomains: []string{".example.com"},
+						},
+					},
+					IssuerRef: validIssuerRef,
+				},
+			},
+			a: someAdmissionRequest,
+			nameConstraintsFeatureEnabled: true,
+		},
 		"signature algorithm SHA+RSA allowed for empty key (RSA)": {
 			cfg: &internalcmapi.Certificate{
 				Spec: internalcmapi.CertificateSpec{
