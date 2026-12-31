@@ -512,9 +512,35 @@ func validateNameConstraintItem(item *internalcmapi.NameConstraintItem, fldPath 
 	}
 
 	el := field.ErrorList{}
+	if len(item.DNSDomains) == 0 && len(item.IPRanges) == 0 && len(item.EmailAddresses) == 0 && len(item.URIDomains) == 0 {
+		el = append(el, field.Required(fldPath, "at least one of dnsDomains, ipRanges, emailAddresses or uriDomains must be specified"))
+	}
+	el = append(el, validateNameConstraintStrings(item.DNSDomains, fldPath.Child("dnsDomains"))...)
+	el = append(el, validateNameConstraintStrings(item.EmailAddresses, fldPath.Child("emailAddresses"))...)
+	el = append(el, validateNameConstraintStrings(item.URIDomains, fldPath.Child("uriDomains"))...)
 	for i, cidr := range item.IPRanges {
 		if _, _, err := net.ParseCIDR(cidr); err != nil {
 			el = append(el, field.Invalid(fldPath.Child("ipRanges").Index(i), cidr, "invalid CIDR address"))
+		}
+	}
+	return el
+}
+
+// validateNameConstraintStrings checks that each value is non-empty and
+// contains only IA5 characters, as required by the IA5String encoding used
+// for DNS, email and URI name constraints.
+func validateNameConstraintStrings(values []string, fldPath *field.Path) field.ErrorList {
+	el := field.ErrorList{}
+	for i, value := range values {
+		if value == "" {
+			el = append(el, field.Required(fldPath.Index(i), "must not be empty"))
+			continue
+		}
+		for _, r := range value {
+			if r > 127 {
+				el = append(el, field.Invalid(fldPath.Index(i), value, "must contain only IA5 characters"))
+				break
+			}
 		}
 	}
 	return el
