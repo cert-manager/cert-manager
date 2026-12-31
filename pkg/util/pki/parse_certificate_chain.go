@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"crypto/x509"
 	"slices"
+	"time"
 
 	"github.com/cert-manager/cert-manager/pkg/util/errors"
 )
@@ -31,6 +32,12 @@ type PEMBundle struct {
 	CAPEM    []byte
 	ChainPEM []byte
 }
+
+// maxSignatureChecks limits the CPU time that selectCrossSignedPath spends on a
+// bundle in which many certificates have the same subject. It is the same limit
+// that crypto/x509 uses when it builds a chain:
+// https://github.com/golang/go/blob/go1.27.4/src/crypto/x509/verify.go#L728-L732
+const maxSignatureChecks = 100
 
 type chainNode struct {
 	cert   *x509.Certificate
@@ -64,18 +71,17 @@ func ParseSingleCertificateChainPEM(pembundle []byte) (PEMBundle, error) {
 // This function removes duplicate certificate entries as well as comments and
 // unnecessary white space.
 //
-// If the bundle contains cross-signed certificates (multiple certificates
-// with the same subject and public key, each signed by a different issuer, as
-// used during CA rotation), a single chain is selected and the redundant
-// branches are discarded. The selection is deterministic for a given set of
-// input certificates, but it is unspecified which branch is selected.
+// If the bundle contains cross-signed CA certificates (certificates with the same
+// subject and public key, each signed by a different issuer, as used during CA
+// rotation) and they do not form a single chain, one path from the leaf is
+// selected and the other certificates are discarded. A path without expired CA
+// certificates is preferred, then a path that ends in a self-signed root, then the
+// longest path, then the path whose certificates come first in certs. The
+// selection does not depend on the leaf.
 //
-// A cross-signed pair can instead form a genuine linear chain, because each
-// version of the certificate carries the key that signed the other versions.
-// For example, a root that is both self-signed and signed by an older root
-// can verify and precede its cross-signed version in the chain. Such a chain
-// is returned as-is, with both versions retained — the behavior of previous
-// versions of this function for those inputs which they did not reject.
+// A self-signed root and its cross-signed version can form a single chain,
+// because they have the same key. In that case the CA is the cross-signed version
+// or its issuer.
 //
 // An error is returned if the passed bundle is not a valid single chain,
 // the bundle is malformed, or the chain is broken.
@@ -89,6 +95,8 @@ func ParseSingleCertificateChain(certs []*x509.Certificate) (PEMBundle, error) {
 			return PEMBundle{}, errors.NewInvalidData("certificate chain contains certificate without Raw set")
 		}
 	}
+
+	suppliedCerts := certs
 
 	{
 		// De-duplicate certificates. This moves "complicated" logic away from
@@ -150,18 +158,15 @@ func ParseSingleCertificateChain(certs []*x509.Certificate) (PEMBundle, error) {
 			}
 		}
 
-		// If no chains were merged in this pass, the certificates can never be
-		// built into a single list. This can happen when the bundle contains
-		// cross-signed certificates: two versions of the same certificate, each
-		// signed by a different issuer. In that case one of the stuck chains
-		// duplicates a certificate in another chain and can be discarded.
-		// Otherwise, the chain is genuinely broken. Error.
+		// If no chains were merged in this pass, the chain can never be built as a
+		// single list, unless the bundle contains several paths because of
+		// cross-signed certificates. Otherwise, error.
 		if !mergedTwoChains {
-			var discardedRedundantChain bool
-			chains, discardedRedundantChain = discardRedundantChain(append(chains, lastChain))
-			if !discardedRedundantChain {
+			path := selectCrossSignedPath(suppliedCerts)
+			if path == nil {
 				return PEMBundle{}, errors.NewInvalidData("certificate chain is malformed or broken")
 			}
+			return path.toBundleAndCA()
 		}
 	}
 
@@ -276,63 +281,125 @@ func (a *chainNode) tryMergeChain(b *chainNode) (*chainNode, bool) {
 	return a, false
 }
 
-// discardRedundantChain removes the first chain whose head (leaf-most)
-// certificate has the same subject and public key as a certificate in one of
-// the other chains. Such a chain is a redundant branch of a cross-signed
-// bundle: its head is an alternative version of a certificate that is already
-// part of another chain, and any certificates above the head exist only to
-// certify that alternative version.
+// selectCrossSignedPath returns the preferred path from the leaf certificate to
+// a CA, for a bundle in which cross-signed CA certificates allow several paths.
+// It returns nil if there is not exactly one leaf certificate, if any
+// certificate is not on some path from the leaf, or if there are too many
+// possible issuers to check.
 //
-// Treating certificates with the same subject and public key as versions of
-// the same logical certificate follows RFC 4158 section 2.4.2, which
-// recommends disallowing the same subject name and public key pair from
-// being repeated when building certification paths, to eliminate
-// superfluous paths:
-// https://datatracker.ietf.org/doc/html/rfc4158#section-2.4.2 Because the head of the chain containing
-// the leaf certificate is the leaf itself, which duplicates no other
-// certificate, that chain is never discarded. Chains containing genuinely
-// unrelated certificates are not discarded either, so broken bundles are
-// still rejected. Returns false if no chain could be discarded.
+// Certificates with the same subject and public key are versions of the same
+// entity, and an entity appears at most once in a path. See
+// https://datatracker.ietf.org/doc/html/rfc4158#section-2.4.2
 //
-// Each call visits every certificate a constant number of times, so even
-// with the up to O(n) calls made by the merge loop above, pruning stays
-// within the merge loop's own complexity bound.
-func discardRedundantChain(chains []*chainNode) ([]*chainNode, bool) {
-	type identity struct {
-		subject string
-		spki    string
+// Issuers put the certificate of the signing CA first, so the order of certs
+// decides between equally good paths.
+func selectCrossSignedPath(certs []*x509.Certificate) *chainNode {
+	seen := make(map[string]bool, len(certs))
+	certs = slices.DeleteFunc(slices.Clone(certs), func(cert *x509.Certificate) bool {
+		duplicate := seen[string(cert.Raw)]
+		seen[string(cert.Raw)] = true
+		return duplicate
+	})
+
+	type entity struct{ subject, publicKey string }
+	entityOf := func(cert *x509.Certificate) entity {
+		return entity{string(cert.RawSubject), string(cert.RawSubjectPublicKeyInfo)}
 	}
 
-	// Record up to two distinct chain indices per identity: that is enough
-	// to decide, for any chain, whether an identity also appears in a chain
-	// other than itself.
-	chainsWithIdentity := make(map[identity][]int, len(chains))
-	for i, chain := range chains {
-		for node := chain; node != nil; node = node.issuer {
-			id := identity{
-				subject: string(node.cert.RawSubject),
-				spki:    string(node.cert.RawSubjectPublicKeyInfo),
+	bySubject := make(map[string][]*x509.Certificate)
+	for _, cert := range certs {
+		bySubject[string(cert.RawSubject)] = append(bySubject[string(cert.RawSubject)], cert)
+	}
+
+	signatureChecks := 0
+	issuers := make(map[*x509.Certificate][]*x509.Certificate)
+	isIssuer := make(map[entity]bool)
+	for _, cert := range certs {
+		for _, issuer := range bySubject[string(cert.RawIssuer)] {
+			if entityOf(issuer) == entityOf(cert) {
+				continue
 			}
-			indices := chainsWithIdentity[id]
-			if len(indices) < 2 && (len(indices) == 0 || indices[len(indices)-1] != i) {
-				chainsWithIdentity[id] = append(indices, i)
+			signatureChecks++
+			if signatureChecks > maxSignatureChecks {
+				return nil
+			}
+			if cert.CheckSignatureFrom(issuer) == nil {
+				issuers[cert] = append(issuers[cert], issuer)
+				isIssuer[entityOf(issuer)] = true
 			}
 		}
 	}
 
-	for i, chain := range chains {
-		id := identity{
-			subject: string(chain.cert.RawSubject),
-			spki:    string(chain.cert.RawSubjectPublicKeyInfo),
+	var leaf *x509.Certificate
+	for _, cert := range certs {
+		if isIssuer[entityOf(cert)] {
+			continue
 		}
-		for _, j := range chainsWithIdentity[id] {
-			if j != i {
-				return slices.Delete(chains, i, i+1), true
-			}
+		if leaf != nil {
+			return nil
 		}
+		leaf = cert
+	}
+	if leaf == nil {
+		return nil
 	}
 
-	return chains, false
+	type path struct {
+		head    *chainNode
+		length  int
+		rooted  bool
+		expired bool
+	}
+	isBetter := func(a, b path) bool {
+		if a.expired != b.expired {
+			return !a.expired
+		}
+		if a.rooted != b.rooted {
+			return a.rooted
+		}
+		return a.length > b.length
+	}
+	now := time.Now()
+
+	// Each certificate is visited once. CAs can cross-sign each other in a loop,
+	// so skip the entities which are already on the current path.
+	visited := make(map[*x509.Certificate]path, len(certs))
+	onPath := make(map[entity]bool)
+	var bestPath func(cert *x509.Certificate) path
+	bestPath = func(cert *x509.Certificate) path {
+		if p, ok := visited[cert]; ok {
+			return p
+		}
+
+		onPath[entityOf(cert)] = true
+		var best path
+		for _, issuer := range issuers[cert] {
+			if onPath[entityOf(issuer)] {
+				continue
+			}
+			if p := bestPath(issuer); best.head == nil || isBetter(p, best) {
+				best = p
+			}
+		}
+		delete(onPath, entityOf(cert))
+
+		// Extend the best path of the issuers. Without an issuer, the path ends here.
+		if best.head == nil {
+			best.rooted = isSelfSignedCertificate(cert)
+		}
+		best.head = &chainNode{cert: cert, issuer: best.head}
+		best.length++
+		best.expired = best.expired || now.After(cert.NotAfter)
+
+		visited[cert] = best
+		return best
+	}
+
+	best := bestPath(leaf)
+	if len(visited) != len(certs) {
+		return nil
+	}
+	return best.head
 }
 
 // Return the root most node of this chain.

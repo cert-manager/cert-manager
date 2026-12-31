@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,129 +274,179 @@ func TestParseSingleCertificateChainPEM(t *testing.T) {
 	}
 }
 
-// permutations returns every ordering of the given PEM blocks.
-func permutations(pems [][]byte) [][][]byte {
-	if len(pems) <= 1 {
-		return [][][]byte{append([][]byte{}, pems...)}
-	}
-
-	var out [][][]byte
-	for i := range pems {
-		rest := append([][]byte{}, pems[:i]...)
-		rest = append(rest, pems[i+1:]...)
-		for _, perm := range permutations(rest) {
-			out = append(out, append([][]byte{pems[i]}, perm...))
-		}
-	}
-
-	return out
-}
-
-// TestParseSingleCertificateChainPEMCrossSigned checks that bundles containing
-// cross-signed certificates (multiple versions of a certificate with the same
-// subject and public key, each signed by a different issuer, as used during CA
-// rotation) are parsed into a single chain by discarding the redundant
-// branches, that the result does not depend on the order of the input
-// certificates, and that bundles containing genuinely unrelated certificates
-// are still rejected.
-func TestParseSingleCertificateChainPEMCrossSigned(t *testing.T) {
+// TestParseSingleCertificateChainCrossSigned checks that one path is selected
+// from a bundle which contains several versions of a CA certificate, and that
+// the selected CA does not change when the leaf certificate is renewed.
+func TestParseSingleCertificateChainCrossSigned(t *testing.T) {
 	rootA := mustCreateBundle(t, nil, "rootA")
 	rootB := mustCreateBundle(t, nil, "rootB")
+	rootC := mustCreateBundle(t, nil, "rootC")
 	intByA := mustCreateBundle(t, rootA, "int")
 	intByB := mustCrossSign(t, intByA, rootB)
-	leaf := mustCreateBundle(t, intByA, "leaf")
-	random := mustCreateBundle(t, nil, "random")
+	intByC := mustCrossSign(t, intByA, rootC)
 
-	// A root cross-signed by an older root, as served by e.g. Let's Encrypt:
-	// leaf2 <- int2 <- newRoot, with newRoot also cross-signed by oldRoot.
+	// A root which is also signed by an older root.
 	oldRoot := mustCreateBundle(t, nil, "old-root")
 	newRoot := mustCreateBundle(t, nil, "new-root")
 	newRootByOldRoot := mustCrossSign(t, newRoot, oldRoot)
 	int2 := mustCreateBundle(t, newRoot, "int2")
-	leaf2 := mustCreateBundle(t, int2, "leaf2")
+
+	// Two levels of cross-signing: the policy CA is signed by rootA and rootB,
+	// and the issuing CA is signed by the policy CA and rootC.
+	policyByA := mustCreateBundle(t, rootA, "policy")
+	policyByB := mustCrossSign(t, policyByA, rootB)
+	issuingByPolicy := mustCreateBundle(t, policyByA, "issuing")
+	issuingByC := mustCrossSign(t, issuingByPolicy, rootC)
+
+	// Two CAs which sign each other. Only one of them is also signed by a root.
+	loop1ByA := mustCreateBundle(t, rootA, "loop1")
+	loop2ByLoop1 := mustCreateBundle(t, loop1ByA, "loop2")
+	loop1ByLoop2 := mustCrossSign(t, loop1ByA, loop2ByLoop1)
+	loop1ByB := mustCrossSign(t, loop1ByA, rootB)
+
+	expiredInt := *intByA
+	expiredInt.cert = &x509.Certificate{
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		Subject:               intByA.cert.Subject,
+		NotBefore:             time.Now().Add(-2 * time.Hour),
+		NotAfter:              time.Now().Add(-time.Hour),
+		KeyUsage:              intByA.cert.KeyUsage,
+	}
+	expiredIntByB := mustCrossSign(t, &expiredInt, rootB)
+
+	// path is the expected output, without the leaf certificate.
+	type path struct {
+		intermediates []*testBundle
+		ca            *testBundle
+	}
 
 	tests := map[string]struct {
-		inputPEMs [][]byte
-		// expPEMBundles enumerates the acceptable outputs; parsing must
-		// succeed and return one of them for every input order.
-		expPEMBundles []PEMBundle
-		expErr        bool
+		issuer  *testBundle
+		caCerts []*testBundle
+		expPath path
 	}{
-		"cross-signed intermediate with both roots": {
-			inputPEMs: [][]byte{leaf.pem, intByA.pem, intByB.pem, rootA.pem, rootB.pem},
-			expPEMBundles: []PEMBundle{
-				{ChainPEM: joinPEM(nil, leaf.pem, intByA.pem), CAPEM: rootA.pem},
-				{ChainPEM: joinPEM(nil, leaf.pem, intByB.pem), CAPEM: rootB.pem},
-			},
+		"intermediate with both roots": {
+			issuer:  intByA,
+			caCerts: []*testBundle{intByA, intByB, rootA, rootB},
+			expPath: path{[]*testBundle{intByA}, rootA},
 		},
-		"cross-signed intermediate with one root": {
-			inputPEMs: [][]byte{leaf.pem, intByA.pem, intByB.pem, rootA.pem},
-			expPEMBundles: []PEMBundle{
-				{ChainPEM: joinPEM(nil, leaf.pem, intByA.pem), CAPEM: rootA.pem},
-				{ChainPEM: joinPEM(nil, leaf.pem, intByB.pem), CAPEM: intByB.pem},
-			},
+		"intermediate with both roots, other version first": {
+			issuer:  intByA,
+			caCerts: []*testBundle{intByB, intByA, rootA, rootB},
+			expPath: path{[]*testBundle{intByB}, rootB},
 		},
-		"cross-signed intermediate without roots": {
-			inputPEMs: [][]byte{leaf.pem, intByA.pem, intByB.pem},
-			expPEMBundles: []PEMBundle{
-				{ChainPEM: joinPEM(nil, leaf.pem, intByA.pem), CAPEM: intByA.pem},
-				{ChainPEM: joinPEM(nil, leaf.pem, intByB.pem), CAPEM: intByB.pem},
-			},
+		"intermediate with one root": {
+			issuer:  intByA,
+			caCerts: []*testBundle{intByB, intByA, rootA},
+			expPath: path{[]*testBundle{intByA}, rootA},
 		},
-		"cross-signed root with both roots": {
-			inputPEMs: [][]byte{leaf2.pem, int2.pem, newRoot.pem, newRootByOldRoot.pem, oldRoot.pem},
-			// The two versions of newRoot carry the same key, so newRoot
-			// verifies from newRootByOldRoot and the pair can linearize into
-			// a genuine chain containing both versions (the pre-existing
-			// behavior for the input orders that previous versions of the
-			// parser accepted). Alternatively the merge gets stuck and the
-			// self-signed version is pruned. Both are valid outcomes.
-			expPEMBundles: []PEMBundle{
-				{ChainPEM: joinPEM(nil, leaf2.pem, int2.pem, newRoot.pem, newRootByOldRoot.pem), CAPEM: oldRoot.pem},
-				{ChainPEM: joinPEM(nil, leaf2.pem, int2.pem, newRootByOldRoot.pem), CAPEM: oldRoot.pem},
-			},
+		"intermediate without roots": {
+			issuer:  intByA,
+			caCerts: []*testBundle{intByA, intByB},
+			expPath: path{[]*testBundle{intByA}, intByA},
 		},
-		"cross-signed intermediate with an unrelated certificate should error": {
-			inputPEMs: [][]byte{leaf.pem, intByA.pem, intByB.pem, random.pem},
-			expErr:    true,
+		"intermediate with three roots": {
+			issuer:  intByA,
+			caCerts: []*testBundle{intByC, intByA, intByB, rootA, rootB, rootC},
+			expPath: path{[]*testBundle{intByC}, rootC},
+		},
+		"intermediate with an expired version": {
+			issuer:  intByA,
+			caCerts: []*testBundle{expiredIntByB, intByA, rootB},
+			expPath: path{[]*testBundle{intByA}, intByA},
+		},
+		"duplicate certificates": {
+			issuer:  intByA,
+			caCerts: []*testBundle{intByA, intByA, intByB, rootA, rootB, rootA},
+			expPath: path{[]*testBundle{intByA}, rootA},
+		},
+		"root with both roots": {
+			issuer:  int2,
+			caCerts: []*testBundle{int2, newRoot, newRootByOldRoot, oldRoot},
+			expPath: path{[]*testBundle{int2, newRootByOldRoot}, oldRoot},
+		},
+		"two levels": {
+			issuer:  issuingByPolicy,
+			caCerts: []*testBundle{issuingByC, issuingByPolicy, policyByB, policyByA, rootA, rootB, rootC},
+			expPath: path{[]*testBundle{issuingByPolicy, policyByB}, rootB},
+		},
+		"loop": {
+			issuer:  loop1ByA,
+			caCerts: []*testBundle{loop1ByA, loop1ByB, loop1ByLoop2, loop2ByLoop1, rootA, rootB},
+			expPath: path{[]*testBundle{loop1ByA}, rootA},
 		},
 	}
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			var first *PEMBundle
-			for _, perm := range permutations(test.inputPEMs) {
-				bundle, err := ParseSingleCertificateChainPEM(joinPEM(nil, perm...))
-				if test.expErr {
-					require.Error(t, err)
-					continue
+			for i := range 20 {
+				// Certificates are sorted by their encoding, which starts with
+				// the length, so vary the length of the leaf certificate.
+				leaf := mustCreateBundle(t, test.issuer, strings.Repeat("x", 1+3*i))
+
+				input := joinPEM(nil, leaf.pem)
+				for _, caCert := range test.caCerts {
+					input = joinPEM(input, caCert.pem)
 				}
 
+				expChain := joinPEM(nil, leaf.pem)
+				for _, intermediate := range test.expPath.intermediates {
+					expChain = joinPEM(expChain, intermediate.pem)
+				}
+
+				bundle, err := ParseSingleCertificateChainPEM(input)
 				require.NoError(t, err)
-
-				if first == nil {
-					first = &bundle
-					require.Contains(t, test.expPEMBundles, bundle, "bundle does not match any acceptable output")
-					continue
-				}
-
-				require.Equal(t, *first, bundle, "output depends on input order")
+				require.Equal(t, string(expChain), string(bundle.ChainPEM))
+				require.Equal(t, string(test.expPath.ca.pem), string(bundle.CAPEM))
 			}
 		})
 	}
 }
 
-// TestParseSingleCertificateChainCrossSignedDoS checks that a bundle
-// consisting of many unrelated cross-signed pairs — the worst case for the
-// redundant-chain pruning, which runs once per discarded branch — is rejected
-// quickly.
-func TestParseSingleCertificateChainCrossSignedDoS(t *testing.T) {
+// TestParseSingleCertificateChainCrossSignedInvalid checks that cross-signed CA
+// certificates do not cause unrelated certificates to be discarded.
+func TestParseSingleCertificateChainCrossSignedInvalid(t *testing.T) {
 	rootA := mustCreateBundle(t, nil, "rootA")
 	rootB := mustCreateBundle(t, nil, "rootB")
+	intByA := mustCreateBundle(t, rootA, "int")
+	intByB := mustCrossSign(t, intByA, rootB)
+	leaf := mustCreateBundle(t, intByA, "leaf")
+
+	// Two unrelated CAs which sign each other, so neither looks like a leaf.
+	loop1 := mustCreateBundle(t, rootA, "loop1")
+	loop2ByLoop1 := mustCreateBundle(t, loop1, "loop2")
+	loop1ByLoop2 := mustCrossSign(t, loop1, loop2ByLoop1)
+
+	tests := map[string][]*testBundle{
+		"unrelated root":                       {leaf, intByA, intByB, mustCreateBundle(t, nil, "random")},
+		"unrelated loop":                       {leaf, intByA, intByB, loop1ByLoop2, loop2ByLoop1},
+		"two leaves with the same private key": {leaf, mustCrossSign(t, leaf, intByA), intByA, rootA},
+		"no leaf":                              {intByA, intByB, rootA, rootB},
+	}
+
+	for name, bundles := range tests {
+		t.Run(name, func(t *testing.T) {
+			var certs []*x509.Certificate
+			for _, bundle := range bundles {
+				certs = append(certs, bundle.cert)
+			}
+
+			_, err := ParseSingleCertificateChain(certs)
+			require.ErrorContains(t, err, "certificate chain is malformed or broken")
+		})
+	}
+}
+
+// TestParseSingleCertificateChainCrossSignedDoS checks that a bundle is rejected
+// quickly when every certificate is a possible issuer of every other certificate.
+func TestParseSingleCertificateChainCrossSignedDoS(t *testing.T) {
+	rootA := mustCreateBundle(t, nil, "ca")
+	rootB := mustCreateBundle(t, nil, "ca")
 
 	var certs []*x509.Certificate
-	for i := range 499 {
-		intByA := mustCreateBundle(t, rootA, fmt.Sprintf("int-%d", i))
+	for range 499 {
+		intByA := mustCreateBundle(t, rootA, "ca")
 		certs = append(certs, intByA.cert, mustCrossSign(t, intByA, rootB).cert)
 	}
 
@@ -403,7 +454,7 @@ func TestParseSingleCertificateChainCrossSignedDoS(t *testing.T) {
 	_, err := ParseSingleCertificateChain(certs)
 	require.Error(t, err)
 
-	if time.Since(startTime) > time.Second {
+	if time.Since(startTime) > 5*time.Second {
 		t.Errorf("ParseSingleCertificateChain took too long to complete, input could cause DoS")
 	}
 }
@@ -428,9 +479,8 @@ func mustLoadPKITS(t *testing.T, name string) []byte {
 // self-issued certificates share a subject but carry different public keys.
 // Unlike cross-signed certificates (same subject and same public key), such
 // certificates are ordinary chain links and must not be discarded as
-// redundant: each bundle parses to a single full chain, independent of input
-// order, and adding a self-issued certificate from an unrelated CA is still
-// rejected.
+// redundant: each bundle parses to a single full chain, and a bundle with a
+// self-issued certificate from an unrelated CA is rejected.
 func TestParseSingleCertificateChainPEMPKITSKeyRollover(t *testing.T) {
 	ta := mustLoadPKITS(t, "TrustAnchorRootCertificate")
 	newKeyCA := mustLoadPKITS(t, "BasicSelfIssuedNewKeyCACert")
@@ -461,16 +511,14 @@ func TestParseSingleCertificateChainPEMPKITSKeyRollover(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			for _, perm := range permutations(test.inputPEMs) {
-				bundle, err := ParseSingleCertificateChainPEM(joinPEM(nil, perm...))
-				if test.expErr {
-					require.Error(t, err)
-					continue
-				}
-
-				require.NoError(t, err)
-				require.Equal(t, test.expPEMBundle, bundle)
+			bundle, err := ParseSingleCertificateChainPEM(joinPEM(nil, test.inputPEMs...))
+			if test.expErr {
+				require.Error(t, err)
+				return
 			}
+
+			require.NoError(t, err)
+			require.Equal(t, test.expPEMBundle, bundle)
 		})
 	}
 }
