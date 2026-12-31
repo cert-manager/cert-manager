@@ -333,11 +333,11 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 	testAuthorizationChallenge.Spec.Key = key
 	testAuthorizationChallengeValid := testAuthorizationChallenge.DeepCopy()
 	testAuthorizationChallengeValid.Status.State = cmacme.Valid
-	testAuthorizationChallengeInvalid := testAuthorizationChallenge.DeepCopy()
-	testAuthorizationChallengeInvalid.Status.State = cmacme.Invalid
 	testAuthorizationChallengeErrored := testAuthorizationChallenge.DeepCopy()
 	testAuthorizationChallengeErrored.Status.State = cmacme.Errored
 	testAuthorizationChallengeErrored.Status.Reason = "unexpected HTTP 405 response"
+	testAuthorizationChallengeInvalid := testAuthorizationChallenge.DeepCopy()
+	testAuthorizationChallengeInvalid.Status.State = cmacme.Invalid
 
 	testACMEAuthorizationPending := &acmeapi.Authorization{
 		URI:    "http://authzurl",
@@ -1215,6 +1215,37 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 			shouldSchedule: true,
 			scheduleDelay:  2 * time.Minute,
 		},
+		"check the pending Order at expiry even if the authorization asks for a longer wait": {
+			order: testOrderPending,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderPending, testAuthorizationChallengeErrored},
+			},
+			acmeClient: &acmecl.FakeACME{
+				FakeGetOrder: func(context.Context, string) (*acmeapi.Order, error) { return testACMEOrderPending, nil },
+				FakeGetAuthorization: func(context.Context, string) (*acmeapi.Authorization, error) {
+					return &acmeapi.Authorization{
+						Status:     acmeapi.StatusPending,
+						RetryAfter: 2 * time.Hour,
+						Challenges: []*acmeapi.Challenge{{URI: testAuthorizationChallengeErrored.Spec.URL, Status: acmeapi.StatusProcessing}},
+					}, nil
+				},
+			},
+			shouldSchedule: true,
+			scheduleDelay:  time.Hour,
+		},
+		"continue polling a processing Order even if a local Challenge has failed": {
+			order: testOrderProcessing,
+			builder: &testpkg.Builder{
+				CertManagerObjects: []runtime.Object{testIssuerHTTP01TestCom, testOrderProcessing, testAuthorizationChallengeErrored},
+			},
+			acmeClient: &acmecl.FakeACME{
+				FakeGetOrder: func(context.Context, string) (*acmeapi.Order, error) {
+					return testACMEOrderProcessingRetryAfter, nil
+				},
+			},
+			shouldSchedule: true,
+			scheduleDelay:  2 * time.Minute,
+		},
 		"fail an expired order that is still pending after a terminal challenge": {
 			order: testOrderPending,
 			builder: &testpkg.Builder{
@@ -1244,7 +1275,7 @@ Dfvp7OOGAN6dEOM4+qR9sdjoSYKEBpsr6GtPAQw4dy753ec5
 				},
 			},
 			shouldSchedule: true,
-			scheduleDelay:  RequeuePeriod,
+			scheduleDelay:  ProcessingRequeuePeriod,
 		},
 
 		"do nothing if the order is valid": {
@@ -1538,7 +1569,10 @@ func failedChallengeOrder(order *cmacme.Order, ch *cmacme.Challenge, now metav1.
 	expected := order.DeepCopy()
 	expected.Status.State = cmacme.Errored
 	expected.Status.FailureTime = &now
-	expected.Status.Reason = fmt.Sprintf("Challenge %q is in state %q and its ACME authorization cannot complete: %s", ch.Name, ch.Status.State, ch.Status.Reason)
+	expected.Status.Reason = fmt.Sprintf("ACME authorization cannot complete after Challenge %q entered state %q", ch.Name, ch.Status.State)
+	if ch.Status.Reason != "" {
+		expected.Status.Reason += ": " + ch.Status.Reason
+	}
 	return expected
 }
 

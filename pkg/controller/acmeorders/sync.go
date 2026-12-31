@@ -225,10 +225,18 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 		case acmeapi.StatusProcessing:
 			c.processingOrder(ctx, o, acmeOrder)
 			return nil
-		default:
-			_, err := c.updateOrderStatusFromACMEOrder(o, acmeOrder)
-			return err
 		}
+		log.V(logf.DebugLevel).Info("Update Order status as at least one Challenge has failed")
+		_, err := c.updateOrderStatusFromACMEOrder(o, acmeOrder)
+		if acmeErr, ok := err.(*acmeapi.Error); ok {
+			if acmeErr.StatusCode >= 400 && acmeErr.StatusCode < 500 {
+				log.Error(err, "failed to update Order status due to a 4xx error, marking Order as failed")
+				c.setOrderState(&o.Status, string(cmacme.Errored))
+				o.Status.Reason = fmt.Sprintf("Failed to retrieve Order resource: %v", err)
+				return nil
+			}
+		}
+		return err
 
 	// anyChallengesFailed(challenges) == false is already implied by the above
 	// case, but explicitly check it in the following cases for if anything changes in future.
@@ -281,20 +289,23 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 // handlePendingOrderWithFailedChallenges checks whether locally failed challenges
 // can still complete on the ACME server. A terminal local challenge will never
 // be presented again, so leaving an unaccepted challenge and its Order pending
-// can prevent the owning CertificateRequest from ever being retried.
+// can prevent the owning CertificateRequest from ever being retried. If the
+// CA can still complete validation, poll at the processing interval or after
+// a longer Retry-After, with a final check at Order expiry.
 func (c *controller) handlePendingOrderWithFailedChallenges(ctx context.Context, cl acmecl.Interface, o *cmacme.Order, acmeOrder *acmeapi.Order, challenges []*cmacme.Challenge) error {
 	expires := acmeOrder.Expires
 	if expires.IsZero() {
 		expires = o.CreationTimestamp.Add(ProcessingTimeout)
 	}
-	remaining := expires.Sub(c.clock.Now())
-	if remaining <= 0 {
+	if !c.clock.Now().Before(expires) {
 		c.setOrderState(&o.Status, string(cmacme.Errored))
 		o.Status.Reason = fmt.Sprintf("ACME order remained pending with failed challenges until expiry at %s", expires.Format(time.RFC3339))
 		return nil
 	}
 
-	requeue := max(RequeuePeriod, acmeOrder.RetryAfter)
+	// Validation may already be in flight. Use the slower processing poll
+	// interval because each poll also reads the failed authorizations.
+	requeue := max(ProcessingRequeuePeriod, acmeOrder.RetryAfter)
 	for _, ch := range challenges {
 		if !acme.IsFailureState(ch.Status.State) {
 			continue
@@ -316,7 +327,10 @@ func (c *controller) handlePendingOrderWithFailedChallenges(ctx context.Context,
 		}
 
 		c.setOrderState(&o.Status, string(cmacme.Errored))
-		o.Status.Reason = fmt.Sprintf("Challenge %q is in state %q and its ACME authorization cannot complete: %s", ch.Name, ch.Status.State, ch.Status.Reason)
+		o.Status.Reason = fmt.Sprintf("ACME authorization cannot complete after Challenge %q entered state %q", ch.Name, ch.Status.State)
+		if ch.Status.Reason != "" {
+			o.Status.Reason += ": " + ch.Status.Reason
+		}
 		return nil
 	}
 
