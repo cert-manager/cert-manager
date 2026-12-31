@@ -842,7 +842,7 @@ func TestValidateCertificate(t *testing.T) {
 				Spec: internalcmapi.CertificateSpec{
 					CommonName: "testcn",
 					SecretName: "abc",
-					IsCA: true,
+					IsCA:       true,
 					NameConstraints: &internalcmapi.NameConstraints{
 						Permitted: &internalcmapi.NameConstraintItem{},
 					},
@@ -860,7 +860,7 @@ func TestValidateCertificate(t *testing.T) {
 				Spec: internalcmapi.CertificateSpec{
 					CommonName: "testcn",
 					SecretName: "abc",
-					IsCA: true,
+					IsCA:       true,
 					NameConstraints: &internalcmapi.NameConstraints{
 						Permitted: &internalcmapi.NameConstraintItem{
 							DNSDomains: []string{""},
@@ -880,7 +880,7 @@ func TestValidateCertificate(t *testing.T) {
 				Spec: internalcmapi.CertificateSpec{
 					CommonName: "testcn",
 					SecretName: "abc",
-					IsCA: true,
+					IsCA:       true,
 					NameConstraints: &internalcmapi.NameConstraints{
 						Permitted: &internalcmapi.NameConstraintItem{
 							DNSDomains: []string{"exämple.com"},
@@ -900,7 +900,7 @@ func TestValidateCertificate(t *testing.T) {
 				Spec: internalcmapi.CertificateSpec{
 					CommonName: "testcn",
 					SecretName: "abc",
-					IsCA: true,
+					IsCA:       true,
 					NameConstraints: &internalcmapi.NameConstraints{
 						Permitted: &internalcmapi.NameConstraintItem{
 							EmailAddresses: []string{""},
@@ -920,7 +920,7 @@ func TestValidateCertificate(t *testing.T) {
 				Spec: internalcmapi.CertificateSpec{
 					CommonName: "testcn",
 					SecretName: "abc",
-					IsCA: true,
+					IsCA:       true,
 					NameConstraints: &internalcmapi.NameConstraints{
 						Excluded: &internalcmapi.NameConstraintItem{
 							URIDomains: []string{""},
@@ -940,12 +940,12 @@ func TestValidateCertificate(t *testing.T) {
 				Spec: internalcmapi.CertificateSpec{
 					CommonName: "testcn",
 					SecretName: "abc",
-					IsCA: true,
+					IsCA:       true,
 					NameConstraints: &internalcmapi.NameConstraints{
 						Permitted: &internalcmapi.NameConstraintItem{
-							DNSDomains: []string{"example.com"},
+							DNSDomains:     []string{"example.com"},
 							EmailAddresses: []string{"example.com"},
-							URIDomains: []string{".example.com"},
+							URIDomains:     []string{".example.com"},
 						},
 					},
 					IssuerRef: validIssuerRef,
