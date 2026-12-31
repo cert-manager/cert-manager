@@ -23,9 +23,11 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
@@ -970,4 +972,61 @@ func mustBuildCertificateRequest(t *testing.T, crt *cmapi.Certificate) *cmapi.Ce
 	}
 
 	return cr
+}
+
+// TestRequestMatchesSpecDuration tests that RequestMatchesSpec compares the
+// effective durations of the CertificateRequest and the Certificate spec. An
+// unset duration resolves to the default certificate duration (90 days), so
+// adding or removing spec.duration must be reported as a violation unless the
+// explicit duration is equal to the default.
+func TestRequestMatchesSpecDuration(t *testing.T) {
+	defaultDuration := &metav1.Duration{Duration: 90 * 24 * time.Hour}
+	nonDefaultDuration := &metav1.Duration{Duration: 365 * 24 * time.Hour}
+	otherNonDefaultDuration := &metav1.Duration{Duration: 180 * 24 * time.Hour}
+
+	tests := map[string]struct {
+		crDuration   *metav1.Duration
+		specDuration *metav1.Duration
+		violations   []string
+	}{
+		"should not report a violation if neither the request nor the Certificate sets a duration": {},
+		"should not report a violation if the durations are equal": {
+			crDuration:   nonDefaultDuration,
+			specDuration: nonDefaultDuration,
+		},
+		"should report a violation if the durations differ": {
+			crDuration:   nonDefaultDuration,
+			specDuration: otherNonDefaultDuration,
+			violations:   []string{"spec.duration"},
+		},
+		"should report a violation if a non-default duration is removed from the Certificate": {
+			crDuration: nonDefaultDuration,
+			violations: []string{"spec.duration"},
+		},
+		"should report a violation if a non-default duration is added to the Certificate": {
+			specDuration: nonDefaultDuration,
+			violations:   []string{"spec.duration"},
+		},
+		"should not report a violation if a duration equal to the default is removed from the Certificate": {
+			crDuration: defaultDuration,
+		},
+		"should not report a violation if a duration equal to the default is added to the Certificate": {
+			specDuration: defaultDuration,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			cr := mustBuildCertificateRequest(t, &cmapi.Certificate{Spec: cmapi.CertificateSpec{
+				CommonName: "dummy-common-name",
+				Duration:   test.crDuration,
+			}})
+			violations, err := pki.RequestMatchesSpec(cr, cmapi.CertificateSpec{
+				CommonName: "dummy-common-name",
+				Duration:   test.specDuration,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, test.violations, violations)
+		})
+	}
 }
