@@ -67,6 +67,10 @@ func ParseSingleCertificateChainPEM(pembundle []byte) (PEMBundle, error) {
 // An error is returned if the passed bundle is not a valid single chain,
 // the bundle is malformed, or the chain is broken.
 func ParseSingleCertificateChain(certs []*x509.Certificate) (PEMBundle, error) {
+	if len(certs) == 0 {
+		return PEMBundle{}, errors.NewInvalidData("certificate chain is empty")
+	}
+
 	for _, cert := range certs {
 		if cert == nil {
 			return PEMBundle{}, errors.NewInvalidData("certificate chain contains nil certificate")

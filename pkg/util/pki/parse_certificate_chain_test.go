@@ -273,3 +273,22 @@ func TestParseSingleCertificateChain(t *testing.T) {
 		t.Fatalf("expected err to be %s but it was %s", expErr, err.Error())
 	}
 }
+
+func TestParseSingleCertificateChainEmpty(t *testing.T) {
+	for name, certs := range map[string][]*x509.Certificate{
+		"nil slice":   nil,
+		"empty slice": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseSingleCertificateChain(certs)
+			if err == nil {
+				t.Fatalf("expected error but got none from ParseSingleCertificateChain")
+			}
+
+			expErr := "certificate chain is empty"
+			if err.Error() != expErr {
+				t.Fatalf("expected err to be %q but it was %q", expErr, err.Error())
+			}
+		})
+	}
+}
