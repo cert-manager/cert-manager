@@ -218,6 +218,9 @@ func translateAnnotations(crt *cmapi.Certificate, ingLikeAnnotations map[string]
 		if err != nil {
 			return fmt.Errorf("%w %q: %v", errInvalidIngressAnnotation, cmapi.RenewBeforePercentageAnnotationKey, err)
 		}
+		if pct <= 0 || pct >= 100 {
+			return fmt.Errorf("%w %q: %q must be between 0 and 100 exclusive", errInvalidIngressAnnotation, cmapi.RenewBeforePercentageAnnotationKey, renewBeforePercentage)
+		}
 		crt.Spec.RenewBeforePercentage = new(int32(pct))
 	}
 
