@@ -440,6 +440,9 @@ func parseDescriptor(descriptor string, loc *time.Location) (Schedule, error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse duration %s: %s", descriptor, err)
 		}
+		if duration <= 0 {
+			return nil, fmt.Errorf("invalid duration %q: duration must be positive", descriptor)
+		}
 		return Every(duration), nil
 	}
 
