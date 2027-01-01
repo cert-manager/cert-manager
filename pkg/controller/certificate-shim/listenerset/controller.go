@@ -59,7 +59,7 @@ func (c *controller) Register(ctx *controllerpkg.Context) (workqueue.TypedRateLi
 
 	lsInf := ctx.GWShared.Gateway().V1().ListenerSets().Informer()
 
-	// Adding an indexer for easier queries on xlistenerset
+	// Adding an indexer for easier queries on ListenerSets by parent Gateway
 	if err := lsInf.AddIndexers(cache.Indexers{
 		indexByParentGateway: func(obj any) ([]string, error) {
 			ls, ok := obj.(*gwapi.ListenerSet)
@@ -78,14 +78,14 @@ func (c *controller) Register(ctx *controllerpkg.Context) (workqueue.TypedRateLi
 			return []string{fmt.Sprintf("%s/%s", ns, ls.Spec.ParentRef.Name)}, nil
 		},
 	}); err != nil {
-		return nil, nil, fmt.Errorf("error adding indexer for xlistenerset %v", err)
+		return nil, nil, fmt.Errorf("error adding indexer for listenerset %v", err)
 	}
 
 	if _, err := lsInf.AddEventHandler(controllerpkg.QueuingEventHandler(c.queue)); err != nil {
-		return nil, nil, fmt.Errorf("error setting up event handler for xlistenerset %v", err)
+		return nil, nil, fmt.Errorf("error setting up event handler for listenerset %v", err)
 	}
 
-	// we need to reconcile xlistenersets when gateways change
+	// we need to reconcile ListenerSets when their parent Gateway changes
 	if _, err := ctx.GWShared.Gateway().V1().Gateways().Informer().AddEventHandler(controllerpkg.BlockingEventHandler(func(gw *gwapi.Gateway) {
 		key := fmt.Sprintf("%s/%s", gw.Namespace, gw.Name)
 
@@ -107,7 +107,7 @@ func (c *controller) Register(ctx *controllerpkg.Context) (workqueue.TypedRateLi
 		return nil, nil, fmt.Errorf("error setting up event handler for gateway %v", err)
 	}
 
-	// Requeue parent XListenerSet when a Certificate is added/updated/deleted,
+	// Requeue parent ListenerSet when a Certificate is added/updated/deleted,
 	// mirroring the existing gateway-shim behavior
 	if _, err := ctx.SharedInformerFactory.Certmanager().V1().Certificates().Informer().AddEventHandler(
 		controllerpkg.BlockingEventHandler(listenerSetCertificateHandler(c.queue)),
@@ -153,14 +153,14 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 		return nil
 	}
 
-	toSyncXLS := ls.DeepCopy()
-	inheritAnnotations(toSyncXLS, gw)
+	toSyncLS := ls.DeepCopy()
+	inheritAnnotations(toSyncLS, gw)
 
-	return c.sync(ctx, toSyncXLS)
+	return c.sync(ctx, toSyncLS)
 }
 
-func inheritAnnotations(xls *gwapi.ListenerSet, gw *gwapi.Gateway) {
-	lsAnn := xls.GetAnnotations()
+func inheritAnnotations(ls *gwapi.ListenerSet, gw *gwapi.Gateway) {
+	lsAnn := ls.GetAnnotations()
 	if lsAnn == nil {
 		lsAnn = map[string]string{}
 	}
@@ -206,7 +206,7 @@ func inheritAnnotations(xls *gwapi.ListenerSet, gw *gwapi.Gateway) {
 		}
 	}
 
-	xls.SetAnnotations(lsAnn)
+	ls.SetAnnotations(lsAnn)
 }
 
 func listenerSetCertificateHandler(queue workqueue.TypedRateLimitingInterface[types.NamespacedName]) func(crt *cmapi.Certificate) {
