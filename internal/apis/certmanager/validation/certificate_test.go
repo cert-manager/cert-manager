@@ -967,6 +967,42 @@ func TestValidateCertificate(t *testing.T) {
 				},
 			},
 		},
+		"valid deletionPolicy Delete": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					CommonName:     "testcn",
+					SecretName:     "abc",
+					IssuerRef:      validIssuerRef,
+					DeletionPolicy: internalcmapi.CertificateDeletionPolicyDelete,
+				},
+			},
+			a: someAdmissionRequest,
+		},
+		"valid deletionPolicy Orphan": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					CommonName:     "testcn",
+					SecretName:     "abc",
+					IssuerRef:      validIssuerRef,
+					DeletionPolicy: internalcmapi.CertificateDeletionPolicyOrphan,
+				},
+			},
+			a: someAdmissionRequest,
+		},
+		"invalid deletionPolicy value": {
+			cfg: &internalcmapi.Certificate{
+				Spec: internalcmapi.CertificateSpec{
+					CommonName:     "testcn",
+					SecretName:     "abc",
+					IssuerRef:      validIssuerRef,
+					DeletionPolicy: internalcmapi.CertificateDeletionPolicy("delete"),
+				},
+			},
+			a: someAdmissionRequest,
+			errs: []*field.Error{
+				field.NotSupported(fldPath.Child("deletionPolicy"), internalcmapi.CertificateDeletionPolicy("delete"), []string{"Delete", "Orphan"}),
+			},
+		},
 		"invalid windows when renewal policy is disabled": {
 			cfg: &internalcmapi.Certificate{
 				Spec: internalcmapi.CertificateSpec{
@@ -1186,6 +1222,43 @@ func TestValidateUpdateCertificateRejectsChangedRenewBeforePercentageBelowMinimu
 		field.Invalid(fldPath.Child("renewBeforePercentage"), int32(6), fmt.Sprintf("certificate renewBeforePercentage must result in a renewBefore of at least %s; 6%% of %s is %s", cmapi.MinimumRenewBefore, time.Hour, time.Minute*3+time.Second*36)),
 	}, errs)
 	assert.Empty(t, warnings)
+}
+
+func TestValidateCertificate_DeletionPolicyFeatureGateDisabled(t *testing.T) {
+	featuregatetesting.SetFeatureGateDuringTest(t, utilfeature.DefaultMutableFeatureGate, feature.CertificateDeletionPolicy, false)
+	fldPath := field.NewPath("spec")
+
+	crt := &internalcmapi.Certificate{
+		Spec: internalcmapi.CertificateSpec{
+			CommonName:     "testcn",
+			SecretName:     "abc",
+			IssuerRef:      validIssuerRef,
+			DeletionPolicy: internalcmapi.CertificateDeletionPolicyDelete,
+		},
+	}
+	errs, _ := ValidateCertificate(someAdmissionRequest, crt)
+	assert.ElementsMatch(t, []*field.Error{
+		field.Forbidden(fldPath.Child("deletionPolicy"), "Feature gate CertificateDeletionPolicy must be enabled on both webhook and controller to use the `deletionPolicy` field"),
+	}, errs)
+
+	updated := crt.DeepCopy()
+	updated.Spec.CommonName = "updated"
+	errs, _ = ValidateUpdateCertificate(someAdmissionRequest, crt, updated)
+	assert.Empty(t, errs, "unrelated updates must still be allowed")
+
+	updated.Spec.DeletionPolicy = internalcmapi.CertificateDeletionPolicyOrphan
+	errs, _ = ValidateUpdateCertificate(someAdmissionRequest, crt, updated)
+	assert.ElementsMatch(t, []*field.Error{
+		field.Forbidden(fldPath.Child("deletionPolicy"), "Feature gate CertificateDeletionPolicy must be enabled on both webhook and controller to use the `deletionPolicy` field"),
+	}, errs)
+
+	updated.Spec.DeletionPolicy = ""
+	errs, _ = ValidateUpdateCertificate(someAdmissionRequest, crt, updated)
+	assert.Empty(t, errs, "an existing policy can be cleared")
+
+	crt.Spec.DeletionPolicy = ""
+	errs, _ = ValidateCertificate(someAdmissionRequest, crt)
+	assert.Empty(t, errs, "an unset field must still be accepted while the gate is disabled")
 }
 
 func TestValidateCertificateMLDSA(t *testing.T) {

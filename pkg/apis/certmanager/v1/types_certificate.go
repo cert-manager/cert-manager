@@ -329,6 +329,36 @@ type CertificateSpec struct {
 	// +optional
 	RevisionHistoryLimit *int32 `json:"revisionHistoryLimit,omitempty"`
 
+	// Defines what happens to the Secret named by `secretName` when this
+	// Certificate is deleted.
+	//
+	// With `Delete`, cert-manager sets this Certificate as the controller owner
+	// of the Secret, so the Kubernetes garbage collector deletes the whole
+	// Secret, including any keys added to it by other tools, when the
+	// Certificate is deleted. With `Orphan`, the Secret is left in place and
+	// keeps serving its last certificate, which is no longer renewed.
+	//
+	// Warning: `Delete` can let a Certificate author delete an existing Secret
+	// in the same namespace even without permission to delete Secrets.
+	// An owner reference is skipped when the `cert-manager.io/certificate-name`
+	// annotation names a different Certificate at the time of the check.
+	// An unannotated Secret has no such protection, and issuance can replace
+	// the annotation. Use a dedicated Secret for each Certificate.
+	//
+	// Changing this field on an existing Certificate adds or removes the owner
+	// reference on the Secret without re-issuing the certificate.
+	//
+	// If unset, the controller-wide default applies: `Delete` when the
+	// controller runs with `--enable-certificate-owner-ref=true`, otherwise
+	// `Orphan`.
+	//
+	// This is a Beta feature enabled by default. It sits behind the
+	// `CertificateDeletionPolicy` feature gate. When disabled, the webhook
+	// rejects new or changed non-empty policies. Existing policies can be
+	// cleared or left unchanged. The controller ignores stored policies.
+	// +optional
+	DeletionPolicy CertificateDeletionPolicy `json:"deletionPolicy,omitempty"`
+
 	// Defines extra output formats of the private key and signed certificate chain
 	// to be written to this Certificate's target Secret.
 	// +optional
@@ -435,6 +465,22 @@ var (
 	// RotationPolicyAlways means a private key matching the specified
 	// requirements will be generated whenever a re-issuance occurs.
 	RotationPolicyAlways PrivateKeyRotationPolicy = "Always"
+)
+
+// CertificateDeletionPolicy controls what happens to the Secret named by
+// `spec.secretName` when the Certificate that manages it is deleted.
+// +kubebuilder:validation:Enum=Delete;Orphan
+type CertificateDeletionPolicy string
+
+const (
+	// CertificateDeletionPolicyDelete sets the Certificate as the controller
+	// owner of its Secret, so the Secret is garbage collected when the
+	// Certificate is deleted.
+	CertificateDeletionPolicyDelete CertificateDeletionPolicy = "Delete"
+
+	// CertificateDeletionPolicyOrphan leaves the Secret in place when the
+	// Certificate is deleted.
+	CertificateDeletionPolicyOrphan CertificateDeletionPolicy = "Orphan"
 )
 
 // CertificateOutputFormatType specifies which additional output formats should

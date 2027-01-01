@@ -482,7 +482,10 @@ func buildCertificates(
 
 			updateCrt := existingCrt.DeepCopy()
 
+			// The shim has no Ingress or Gateway setting for deletionPolicy.
+			// Preserve the Certificate author's choice on full updates.
 			updateCrt.Spec = crt.Spec
+			updateCrt.Spec.DeletionPolicy = existingCrt.Spec.DeletionPolicy
 			updateCrt.Labels = crt.Labels
 
 			if len(crt.GetAnnotations()) > 0 {

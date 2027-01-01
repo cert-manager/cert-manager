@@ -77,7 +77,7 @@ flake_attempts=1
 ginkgo_skip=
 ginkgo_focus=
 
-feature_gates=ExperimentalCertificateSigningRequestControllers=true,ExperimentalGatewayAPISupport=true,ListenerSets=true,LiteralCertificateSubject=true,OtherNames=true,MLDSAPrivateKeys=true
+feature_gates=ExperimentalCertificateSigningRequestControllers=true,ExperimentalGatewayAPISupport=true,ListenerSets=true,LiteralCertificateSubject=true,OtherNames=true,MLDSAPrivateKeys=true,CertificateDeletionPolicy=true
 
 artifacts="./$BINDIR/artifacts"
 

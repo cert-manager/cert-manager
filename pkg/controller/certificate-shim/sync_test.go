@@ -1223,8 +1223,9 @@ func TestSync(t *testing.T) {
 					},
 					OwnerReferences: buildIngressOwnerReferences("ingress-name"),
 					Spec: cmapi.CertificateSpec{
-						DNSNames:   []string{"example.com"},
-						SecretName: "cert-secret-name",
+						DeletionPolicy: cmapi.CertificateDeletionPolicyOrphan,
+						DNSNames:       []string{"example.com"},
+						SecretName:     "cert-secret-name",
 						IssuerRef: cmmeta.IssuerReference{
 							Name: "issuer-name",
 							Kind: "Issuer",
@@ -1243,8 +1244,9 @@ func TestSync(t *testing.T) {
 					},
 					OwnerReferences: buildIngressOwnerReferences("ingress-name"),
 					Spec: cmapi.CertificateSpec{
-						DNSNames:   []string{"example.com"},
-						SecretName: "cert-secret-name",
+						DeletionPolicy: cmapi.CertificateDeletionPolicyOrphan,
+						DNSNames:       []string{"example.com"},
+						SecretName:     "cert-secret-name",
 						IssuerRef: cmmeta.IssuerReference{
 							Name: "issuer-name",
 							Kind: "Issuer",
@@ -3361,8 +3363,9 @@ func TestSync(t *testing.T) {
 					},
 					OwnerReferences: buildGatewayOwnerReferences("gateway-name"),
 					Spec: cmapi.CertificateSpec{
-						DNSNames:   []string{"example.com"},
-						SecretName: "cert-secret-name",
+						DeletionPolicy: cmapi.CertificateDeletionPolicyDelete,
+						DNSNames:       []string{"example.com"},
+						SecretName:     "cert-secret-name",
 						IssuerRef: cmmeta.IssuerReference{
 							Name: "issuer-name",
 							Kind: "Issuer",
@@ -3382,8 +3385,9 @@ func TestSync(t *testing.T) {
 					},
 					OwnerReferences: buildGatewayOwnerReferences("gateway-name"),
 					Spec: cmapi.CertificateSpec{
-						DNSNames:   []string{"example.com"},
-						SecretName: "cert-secret-name",
+						DeletionPolicy: cmapi.CertificateDeletionPolicyDelete,
+						DNSNames:       []string{"example.com"},
+						SecretName:     "cert-secret-name",
 						IssuerRef: cmmeta.IssuerReference{
 							Name: "issuer-name",
 							Kind: "Issuer",
