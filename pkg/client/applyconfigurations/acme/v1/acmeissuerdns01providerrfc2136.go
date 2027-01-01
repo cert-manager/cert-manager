@@ -35,19 +35,25 @@ type ACMEIssuerDNS01ProviderRFC2136ApplyConfiguration struct {
 	// This field is required.
 	Nameserver *string `json:"nameserver,omitempty"`
 	// The name of the secret containing the TSIG value.
-	// If ``tsigKeyName`` is defined, this field is required.
+	// If ``tsigKeyName`` or ``tsigKeyNameSecretRef`` is defined, this field is required.
 	TSIGSecret *metav1.SecretKeySelectorApplyConfiguration `json:"tsigSecretSecretRef,omitempty"`
 	// The TSIG Key name configured in the DNS.
-	// If ``tsigSecretSecretRef`` is defined, this field is required.
+	// If ``tsigSecretSecretRef`` is defined, specify this field or ``tsigKeyNameSecretRef``.
 	TSIGKeyName *string `json:"tsigKeyName,omitempty"`
+	// The Secret containing the TSIG key name. Both the Secret name and data key are required.
+	// Mutually exclusive with tsigKeyName.
+	TSIGKeyNameSecretRef *metav1.SecretKeySelectorApplyConfiguration `json:"tsigKeyNameSecretRef,omitempty"`
 	// The TSIG Algorithm configured in the DNS supporting RFC2136. Used only
-	// when ``tsigSecretSecretRef`` and ``tsigKeyName`` are defined.
+	// when TSIG credentials are configured.
 	// Supported values are (case-insensitive): ``HMACMD5`` (default),
 	// ``HMACSHA1``, ``HMACSHA256`` or ``HMACSHA512``.
 	//
 	// ``HMACMD5`` and ``HMACSHA1`` are not recommended (RFC 8945 section 6).
 	// Use ``HMACSHA256`` or ``HMACSHA512`` instead.
 	TSIGAlgorithm *string `json:"tsigAlgorithm,omitempty"`
+	// The Secret containing the TSIG algorithm. Both the Secret name and data key are required.
+	// Mutually exclusive with tsigAlgorithm.
+	TSIGAlgorithmSecretRef *metav1.SecretKeySelectorApplyConfiguration `json:"tsigAlgorithmSecretRef,omitempty"`
 	// Protocol to use for dynamic DNS update queries. Valid values are (case-sensitive) ``TCP`` and ``UDP``; ``UDP`` (default).
 	Protocol *acmev1.RFC2136UpdateProtocol `json:"protocol,omitempty"`
 }
@@ -82,11 +88,27 @@ func (b *ACMEIssuerDNS01ProviderRFC2136ApplyConfiguration) WithTSIGKeyName(value
 	return b
 }
 
+// WithTSIGKeyNameSecretRef sets the TSIGKeyNameSecretRef field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the TSIGKeyNameSecretRef field is set to the value of the last call.
+func (b *ACMEIssuerDNS01ProviderRFC2136ApplyConfiguration) WithTSIGKeyNameSecretRef(value *metav1.SecretKeySelectorApplyConfiguration) *ACMEIssuerDNS01ProviderRFC2136ApplyConfiguration {
+	b.TSIGKeyNameSecretRef = value
+	return b
+}
+
 // WithTSIGAlgorithm sets the TSIGAlgorithm field in the declarative configuration to the given value
 // and returns the receiver, so that objects can be built by chaining "With" function invocations.
 // If called multiple times, the TSIGAlgorithm field is set to the value of the last call.
 func (b *ACMEIssuerDNS01ProviderRFC2136ApplyConfiguration) WithTSIGAlgorithm(value string) *ACMEIssuerDNS01ProviderRFC2136ApplyConfiguration {
 	b.TSIGAlgorithm = &value
+	return b
+}
+
+// WithTSIGAlgorithmSecretRef sets the TSIGAlgorithmSecretRef field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the TSIGAlgorithmSecretRef field is set to the value of the last call.
+func (b *ACMEIssuerDNS01ProviderRFC2136ApplyConfiguration) WithTSIGAlgorithmSecretRef(value *metav1.SecretKeySelectorApplyConfiguration) *ACMEIssuerDNS01ProviderRFC2136ApplyConfiguration {
+	b.TSIGAlgorithmSecretRef = value
 	return b
 }
 

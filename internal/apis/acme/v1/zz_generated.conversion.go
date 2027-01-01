@@ -1228,7 +1228,25 @@ func autoConvert_v1_ACMEIssuerDNS01ProviderRFC2136_To_acme_ACMEIssuerDNS01Provid
 		return err
 	}
 	out.TSIGKeyName = in.TSIGKeyName
+	if in.TSIGKeyNameSecretRef != nil {
+		in, out := &in.TSIGKeyNameSecretRef, &out.TSIGKeyNameSecretRef
+		*out = new(meta.SecretKeySelector)
+		if err := apismetav1.Convert_v1_SecretKeySelector_To_meta_SecretKeySelector(*in, *out, s); err != nil {
+			return err
+		}
+	} else {
+		out.TSIGKeyNameSecretRef = nil
+	}
 	out.TSIGAlgorithm = in.TSIGAlgorithm
+	if in.TSIGAlgorithmSecretRef != nil {
+		in, out := &in.TSIGAlgorithmSecretRef, &out.TSIGAlgorithmSecretRef
+		*out = new(meta.SecretKeySelector)
+		if err := apismetav1.Convert_v1_SecretKeySelector_To_meta_SecretKeySelector(*in, *out, s); err != nil {
+			return err
+		}
+	} else {
+		out.TSIGAlgorithmSecretRef = nil
+	}
 	out.Protocol = acme.RFC2136UpdateProtocol(in.Protocol)
 	return nil
 }
@@ -1244,7 +1262,25 @@ func autoConvert_acme_ACMEIssuerDNS01ProviderRFC2136_To_v1_ACMEIssuerDNS01Provid
 		return err
 	}
 	out.TSIGKeyName = in.TSIGKeyName
+	if in.TSIGKeyNameSecretRef != nil {
+		in, out := &in.TSIGKeyNameSecretRef, &out.TSIGKeyNameSecretRef
+		*out = new(pkgapismetav1.SecretKeySelector)
+		if err := apismetav1.Convert_meta_SecretKeySelector_To_v1_SecretKeySelector(*in, *out, s); err != nil {
+			return err
+		}
+	} else {
+		out.TSIGKeyNameSecretRef = nil
+	}
 	out.TSIGAlgorithm = in.TSIGAlgorithm
+	if in.TSIGAlgorithmSecretRef != nil {
+		in, out := &in.TSIGAlgorithmSecretRef, &out.TSIGAlgorithmSecretRef
+		*out = new(pkgapismetav1.SecretKeySelector)
+		if err := apismetav1.Convert_meta_SecretKeySelector_To_v1_SecretKeySelector(*in, *out, s); err != nil {
+			return err
+		}
+	} else {
+		out.TSIGAlgorithmSecretRef = nil
+	}
 	out.Protocol = acmev1.RFC2136UpdateProtocol(in.Protocol)
 	return nil
 }
