@@ -110,6 +110,12 @@ func sanitizeError(err error) error {
 		return nil
 	}
 
+	// Keep the refresh marker outside the sanitized login error. Callers
+	// classify the cause, and IsInvalidData type-asserts without unwrapping.
+	if refresh, ok := errors.AsType[*tokenRefreshError](err); ok {
+		return &tokenRefreshError{err: sanitizeError(refresh.err)}
+	}
+
 	// Only an error carrying a response can hold content chosen by whatever
 	// spec.vault.server points at. Leaving every other error untouched keeps it
 	// matchable by the callers that type-assert on it without going through

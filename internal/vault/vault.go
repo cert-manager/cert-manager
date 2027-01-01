@@ -69,7 +69,6 @@ type Client interface {
 	RawRequest(r *vault.Request) (*vault.Response, error)
 	SetToken(v string)
 	CloneConfig() *vault.Config
-	Write(path string, data map[string]any) (*vault.Secret, error)
 }
 
 // vaultClientWrapper wraps *vault.Client to satisfy the Client interface.
@@ -77,14 +76,10 @@ type vaultClientWrapper struct {
 	*vault.Client
 }
 
-func (w *vaultClientWrapper) Write(path string, data map[string]any) (*vault.Secret, error) {
-	return w.Client.Logical().Write(path, data)
-}
-
 // awsLoginPath returns the login path of the AWS auth method mounted at
-// mountPath, in the form that Write expects. Write prepends "/v1/" itself, so
-// the "/v1" prefix of a mount path such as the default "/v1/auth/aws" must be
-// dropped, otherwise the login request goes to "/v1/v1/auth/aws/login".
+// mountPath, without a leading "/v1/". The login request joins that prefix
+// itself. A mount path such as the default "/v1/auth/aws" must lose its
+// "/v1", otherwise the login request goes to "/v1/v1/auth/aws/login".
 //
 // A mount path without the "/v1" prefix, such as "auth/aws", is accepted too. As
 // a result a mount whose own name starts with "v1/" has to be written with the
@@ -105,6 +100,20 @@ type Vault struct {
 	issuer                   v1.GenericIssuer
 	namespace                string
 	canUseAmbientCredentials bool
+
+	// ctx is the context passed to New. Sign has no context parameter, so a
+	// rejected cached token logs in again with this one.
+	ctx context.Context
+
+	// tokenFromCache is true when the token setToken installed was read from
+	// the cache. A 403 during sign is retried only then. A token just returned
+	// by a login was not cached, so another login cannot help.
+	tokenFromCache bool
+
+	// tokenInUse is the token setToken installed on the client. A 403 removes
+	// the cache entry only when it still holds this token. Empty means no
+	// token has been installed, and compare-and-delete then leaves the entry.
+	tokenInUse string
 
 	// The pattern below, of namespaced and non-namespaced Vault clients, is copied from Hashicorp Nomad:
 	// https://github.com/hashicorp/nomad/blob/6e4410a9b13ce167bc7ef53da97c621b5c9dcd12/nomad/vault.go#L180-L190
@@ -144,6 +153,7 @@ func newVault(ctx context.Context, namespace string, createTokenFn func(ns strin
 		namespace:                namespace,
 		issuer:                   issuer,
 		canUseAmbientCredentials: canUseAmbientCredentials,
+		ctx:                      ctx,
 	}
 
 	cfg, err := v.newConfig()
@@ -204,23 +214,29 @@ func (v *Vault) sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []b
 		"exclude_cn_from_sans": "true",
 	}
 
-	vaultIssuer := v.issuer.GetSpec().Vault
-	url := path.Join("/v1", vaultIssuer.Path)
-
-	request := v.client.NewRequest("POST", url)
-
-	if err := request.SetJSONBody(parameters); err != nil {
-		return nil, nil, fmt.Errorf("failed to build vault request: %s", err)
+	// A cached token can be revoked before its lease is up. Vault reports
+	// that, and a policy denial, as a 403. When this sign used a cached
+	// token, drop the entry if it still holds the token this client
+	// presented, log in once, and post the sign once more. A replacement
+	// another signer stored is kept and used for that retry. A token just
+	// returned by a login is left alone. A login error is returned as a
+	// token refresh error so the caller retries it the way it retries a
+	// failure from New. A second 403 stays a sign error.
+	resp, err := v.rawSign(parameters)
+	if v.refreshTokenAfterAuthFailure(err) {
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if err := v.setToken(v.ctx, v.client); err != nil {
+			return nil, nil, &tokenRefreshError{err: err}
+		}
+		resp, err = v.rawSign(parameters)
 	}
-
-	resp, err := v.client.RawRequest(request)
 	if resp != nil {
 		defer resp.Body.Close()
 	}
 	if err != nil {
-		// Wrap rather than stringify so that the response error survives for
-		// sanitizeError to recognise on the way out.
-		return nil, nil, fmt.Errorf("failed to sign certificate by vault: %w", err)
+		return nil, nil, err
 	}
 
 	vaultResult := certutil.Secret{}
@@ -253,7 +269,38 @@ func (v *Vault) sign(csrPEM []byte, duration time.Duration) (cert []byte, ca []b
 	return certPEM, caPEM, nil
 }
 
+// rawSign posts one sign request. The request is built each time because
+// SetJSONBody writes the body in place. A response error is wrapped so
+// sanitizeError can still see it. The caller closes resp when it is non-nil.
+func (v *Vault) rawSign(parameters map[string]string) (*vault.Response, error) {
+	url := path.Join("/v1", v.issuer.GetSpec().Vault.Path)
+	request := v.client.NewRequest("POST", url)
+	if err := request.SetJSONBody(parameters); err != nil {
+		return nil, fmt.Errorf("failed to build vault request: %s", err)
+	}
+
+	resp, err := v.client.RawRequest(request)
+	if err != nil {
+		return resp, fmt.Errorf("failed to sign certificate by vault: %w", err)
+	}
+	return resp, nil
+}
+
+// setClientToken installs token on the Vault client and remembers it. A later
+// 403 removes the cache entry only when the entry still holds this token.
+func (v *Vault) setClientToken(client Client, token string) {
+	v.tokenInUse = token
+	client.SetToken(token)
+}
+
+// presentedToken is the token the last setToken installed.
+func (v *Vault) presentedToken() string {
+	return v.tokenInUse
+}
+
 func (v *Vault) setToken(ctx context.Context, client Client) error {
+	v.tokenFromCache = false
+
 	// IMPORTANT: Because of backwards compatibility with older versions that
 	// incorrectly allowed multiple authentication methods to be specified at
 	// the time of validation, we must still allow multiple authentication methods
@@ -267,50 +314,50 @@ func (v *Vault) setToken(ctx context.Context, client Client) error {
 		if err != nil {
 			return err
 		}
-		client.SetToken(token)
+		v.setClientToken(client, token)
 
 		return nil
 	}
 
 	appRole := v.issuer.GetSpec().Vault.Auth.AppRole
 	if appRole != nil {
-		token, err := v.requestTokenWithAppRoleRef(client, appRole)
+		token, err := v.tokenWithAppRole(client, appRole)
 		if err != nil {
 			return err
 		}
-		client.SetToken(token)
+		v.setClientToken(client, token)
 
 		return nil
 	}
 
 	clientCert := v.issuer.GetSpec().Vault.Auth.ClientCertificate
 	if clientCert != nil {
-		token, err := v.requestTokenWithClientCertificate(client, clientCert)
+		token, err := v.tokenWithClientCertificate(client, clientCert)
 		if err != nil {
 			return err
 		}
-		client.SetToken(token)
+		v.setClientToken(client, token)
 
 		return nil
 	}
 
 	kubernetesAuth := v.issuer.GetSpec().Vault.Auth.Kubernetes
 	if kubernetesAuth != nil {
-		token, err := v.requestTokenWithKubernetesAuth(ctx, client, kubernetesAuth)
+		token, err := v.tokenWithKubernetesAuth(ctx, client, kubernetesAuth)
 		if err != nil {
 			return fmt.Errorf("while requesting a Vault token using the Kubernetes auth: %w", err)
 		}
-		client.SetToken(token)
+		v.setClientToken(client, token)
 		return nil
 	}
 
 	awsAuth := v.issuer.GetSpec().Vault.Auth.AWS
 	if awsAuth != nil {
-		token, err := v.requestTokenWithAWSAuth(ctx, client, awsAuth)
+		token, err := v.tokenWithAWSAuth(ctx, client, awsAuth)
 		if err != nil {
 			return fmt.Errorf("while requesting a Vault token using the AWS auth: %w", err)
 		}
-		client.SetToken(token)
+		v.setClientToken(client, token)
 		return nil
 	}
 
@@ -326,14 +373,13 @@ func (v *Vault) newConfig() (*vault.Config, error) {
 		return nil, fmt.Errorf("failed to load vault CA bundle: %w", err)
 	}
 
+	var rootCAs *x509.CertPool
 	if len(caBundle) != 0 {
-		caCertPool := x509.NewCertPool()
-		ok := caCertPool.AppendCertsFromPEM(caBundle)
+		rootCAs = x509.NewCertPool()
+		ok := rootCAs.AppendCertsFromPEM(caBundle)
 		if !ok {
 			return nil, fmt.Errorf("no Vault CA bundles loaded, check bundle contents")
 		}
-
-		cfg.HttpClient.Transport.(*http.Transport).TLSClientConfig.RootCAs = caCertPool
 	}
 
 	clientCertificate, err := v.clientCertificate()
@@ -341,13 +387,18 @@ func (v *Vault) newConfig() (*vault.Config, error) {
 		return nil, fmt.Errorf("failed to load vault client certificate: %w", err)
 	}
 
-	if clientCertificate != nil {
-		cfg.HttpClient.Transport.(*http.Transport).TLSClientConfig.Certificates = []tls.Certificate{*clientCertificate}
-	}
+	serverName := v.issuer.GetSpec().Vault.ServerName
+	transport := cfg.HttpClient.Transport.(*http.Transport)
+	applyVaultTLS(transport, rootCAs, clientCertificate, serverName)
 
-	if serverName := v.issuer.GetSpec().Vault.ServerName; len(serverName) != 0 {
-		cfg.HttpClient.Transport.(*http.Transport).TLSClientConfig.ServerName = serverName
+	if !reuseVaultTransport(cfg.Address) {
+		return cfg, nil
 	}
+	key, ok := vaultTransportKeyFor(cfg.Address, serverName, caBundle, clientCertificate)
+	if !ok {
+		return cfg, nil
+	}
+	cfg.HttpClient.Transport = sharedVaultTransports.getOrStore(key, transport)
 
 	return cfg, nil
 }
@@ -478,10 +529,83 @@ func (v *Vault) appRoleRef(appRole *v1.VaultAppRole) (roleId, secretId string, e
 	return roleId, secretId, nil
 }
 
-func (v *Vault) requestTokenWithAppRoleRef(client Client, appRole *v1.VaultAppRole) (string, error) {
+// vaultLogin is a Vault login response. api.SecretAuth has no num_uses field,
+// so the JSON is decoded here instead of into api.Secret.
+type vaultLogin struct {
+	Auth *vaultLoginAuth `json:"auth"`
+	Data map[string]any  `json:"data"`
+}
+
+type vaultLoginAuth struct {
+	ClientToken   string `json:"client_token"`
+	LeaseDuration int    `json:"lease_duration"`
+	// NumUses is how many requests Vault will still accept with this token.
+	// Zero means the token has no use limit.
+	NumUses int `json:"num_uses"`
+}
+
+// vaultToken reads the client token and its TTL from a Vault login response.
+// The TTL is auth.lease_duration, in seconds. The top-level lease_duration is
+// the TTL of a dynamic secret, not of the token, so it is not used. A missing
+// auth block or a non-positive TTL returns a zero lease. share is false when
+// auth.num_uses is above zero: Vault revokes that token after that many
+// requests, so another caller must log in for its own. The lease stays zero.
+// readLogin turns share false into a sentinel a normal zero lease never uses.
+func vaultToken(login *vaultLogin) (string, time.Duration, bool, error) {
+	token, err := login.token()
+	if err != nil {
+		return "", 0, false, err
+	}
+	if login.Auth != nil && login.Auth.NumUses > 0 {
+		return token, 0, false, nil
+	}
+	if login.Auth == nil || login.Auth.LeaseDuration <= 0 {
+		return token, 0, true, nil
+	}
+	return token, time.Duration(login.Auth.LeaseDuration) * time.Second, true, nil
+}
+
+func (l *vaultLogin) token() (string, error) {
+	if l.Auth != nil && l.Auth.ClientToken != "" {
+		return l.Auth.ClientToken, nil
+	}
+	if l.Data == nil || l.Data["id"] == nil {
+		return "", nil
+	}
+	id, ok := l.Data["id"].(string)
+	if !ok {
+		return "", fmt.Errorf("token found but in the wrong format")
+	}
+	return id, nil
+}
+
+// readLogin decodes a Vault login response and returns the client token and
+// the lease that may be cached. A nil response is an empty secret.
+func readLogin(resp *vault.Response) (string, time.Duration, error) {
+	if resp == nil {
+		return "", 0, fmt.Errorf("vault returned empty secret")
+	}
+	var login vaultLogin
+	if err := resp.DecodeJSON(&login); err != nil {
+		return "", 0, fmt.Errorf("unable to decode JSON payload: %s", err.Error())
+	}
+	token, lease, share, err := vaultToken(&login)
+	if err != nil {
+		return "", 0, fmt.Errorf("unable to read token: %s", err.Error())
+	}
+	// A zero lease is an unlimited token that is safe to hand to every
+	// singleflight waiter. A use-limited token must not be, and the sentinel
+	// is how the cache tells those two results apart.
+	if !share {
+		lease = unshareableTokenLease
+	}
+	return token, lease, nil
+}
+
+func (v *Vault) requestTokenWithAppRoleRef(client Client, appRole *v1.VaultAppRole) (string, time.Duration, error) {
 	roleId, secretId, err := v.appRoleRef(appRole)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 
 	parameters := map[string]string{
@@ -500,7 +624,7 @@ func (v *Vault) requestTokenWithAppRoleRef(client Client, appRole *v1.VaultAppRo
 
 	err = request.SetJSONBody(parameters)
 	if err != nil {
-		return "", fmt.Errorf("error encoding Vault parameters: %s", err.Error())
+		return "", 0, fmt.Errorf("error encoding Vault parameters: %s", err.Error())
 	}
 
 	resp, err := client.RawRequest(request)
@@ -508,60 +632,51 @@ func (v *Vault) requestTokenWithAppRoleRef(client Client, appRole *v1.VaultAppRo
 		defer resp.Body.Close()
 	}
 	if err != nil {
-		return "", fmt.Errorf("error logging in to Vault server: %w", err)
+		return "", 0, fmt.Errorf("error logging in to Vault server: %w", err)
 	}
 
-	vaultResult := vault.Secret{}
-	if err := resp.DecodeJSON(&vaultResult); err != nil {
-		return "", fmt.Errorf("unable to decode JSON payload: %s", err.Error())
-	}
-
-	token, err := vaultResult.TokenID()
+	token, lease, err := readLogin(resp)
 	if err != nil {
-		return "", fmt.Errorf("unable to read token: %s", err.Error())
+		return "", 0, err
 	}
 
 	if token == "" {
-		return "", errors.New("no token returned")
+		return "", 0, errors.New("no token returned")
 	}
 
-	return token, nil
+	return token, lease, nil
 }
 
-func (v *Vault) requestTokenWithClientCertificate(client Client, clientCertificateAuth *v1.VaultClientCertificateAuth) (string, error) {
+func (v *Vault) requestTokenWithClientCertificate(client Client, clientCertificateAuth *v1.VaultClientCertificateAuth) (string, time.Duration, error) {
 	// If secretName is set, load client certificate from Secret, otherwise assume that a
 	// fitting client certificate is loaded in the client already.
 	if len(clientCertificateAuth.SecretName) != 0 {
 		secret, err := v.secretsLister.Secrets(v.namespace).Get(clientCertificateAuth.SecretName)
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 
 		cert, ok := secret.Data["tls.crt"]
 		if !ok {
-			return "", fmt.Errorf("no data for tls.crt in secret '%s/%s'", v.namespace, clientCertificateAuth.SecretName)
+			return "", 0, fmt.Errorf("no data for tls.crt in secret '%s/%s'", v.namespace, clientCertificateAuth.SecretName)
 		}
 		key, ok := secret.Data["tls.key"]
 		if !ok {
-			return "", fmt.Errorf("no data for tls.key in secret '%s/%s'", v.namespace, clientCertificateAuth.SecretName)
+			return "", 0, fmt.Errorf("no data for tls.key in secret '%s/%s'", v.namespace, clientCertificateAuth.SecretName)
 		}
 
 		clientCertificate, err := tls.X509KeyPair(cert, key)
 		if err != nil {
-			return "", fmt.Errorf("error reading client certificate: %s", err.Error())
+			return "", 0, fmt.Errorf("error reading client certificate: %s", err.Error())
 		}
 
-		// Setting up a short lived client with a configured client certificate.
-		// It is only meant to be used for requesting a Vault token. We clone
-		// http.Client's Transport separately as it has to be adjusted and does
-		// not seem to be cloned by CloneConfig.
+		// The login certificate is only for this token request. CloneConfig copies
+		// the http.Client and leaves the shared transport in place.
 		cfg := client.CloneConfig()
-		tmpTransport := cfg.HttpClient.Transport.(*http.Transport).Clone()
-		tmpTransport.TLSClientConfig.Certificates = append(tmpTransport.TLSClientConfig.Certificates, clientCertificate)
-		cfg.HttpClient.Transport = tmpTransport
+		cfg.HttpClient.Transport = clientCertLoginTransport(cfg.HttpClient.Transport.(*http.Transport), clientCertificate)
 		rawClient, err := vault.NewClient(cfg)
 		if err != nil {
-			return "", fmt.Errorf("error initializing intermediary Vault client: %s", err.Error())
+			return "", 0, fmt.Errorf("error initializing intermediary Vault client: %s", err.Error())
 		}
 		client = &vaultClientWrapper{rawClient}
 	}
@@ -579,7 +694,7 @@ func (v *Vault) requestTokenWithClientCertificate(client Client, clientCertifica
 	request := client.NewRequest("POST", url)
 	err := request.SetJSONBody(parameters)
 	if err != nil {
-		return "", fmt.Errorf("error encoding Vault parameters: %s", err.Error())
+		return "", 0, fmt.Errorf("error encoding Vault parameters: %s", err.Error())
 	}
 
 	resp, err := client.RawRequest(request)
@@ -587,30 +702,39 @@ func (v *Vault) requestTokenWithClientCertificate(client Client, clientCertifica
 		defer resp.Body.Close()
 	}
 	if err != nil {
-		return "", fmt.Errorf("error calling Vault server: %w", err)
+		return "", 0, fmt.Errorf("error calling Vault server: %w", err)
 	}
 
-	vaultResult := vault.Secret{}
-	err = resp.DecodeJSON(&vaultResult)
+	token, lease, err := readLogin(resp)
 	if err != nil {
-		return "", fmt.Errorf("unable to decode JSON payload: %s", err.Error())
+		return "", 0, err
 	}
 
-	token, err := vaultResult.TokenID()
-	if err != nil {
-		return "", fmt.Errorf("unable to read token: %s", err.Error())
-	}
-
-	return token, nil
+	return token, lease, nil
 }
 
-func (v *Vault) requestTokenWithKubernetesAuth(ctx context.Context, client Client, kubernetesAuth *v1.VaultKubernetesAuth) (string, error) {
+// clientCertLoginTransport is a one-login transport that presents
+// clientCertificate. tls.Config.Clone shares the Certificates backing
+// array, so appending the login certificate writes into the pooled
+// transport when that slice has spare capacity. The slice is copied first.
+func clientCertLoginTransport(base *http.Transport, clientCertificate tls.Certificate) *http.Transport {
+	cloned := base.Clone()
+	if cloned.TLSClientConfig == nil {
+		cloned.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	certs := append([]tls.Certificate{}, cloned.TLSClientConfig.Certificates...)
+	certs = append(certs, clientCertificate)
+	cloned.TLSClientConfig.Certificates = certs
+	return cloned
+}
+
+func (v *Vault) requestTokenWithKubernetesAuth(ctx context.Context, client Client, kubernetesAuth *v1.VaultKubernetesAuth) (string, time.Duration, error) {
 	var jwt string
 	switch {
 	case kubernetesAuth.SecretRef.Name != "":
 		secret, err := v.secretsLister.Secrets(v.namespace).Get(kubernetesAuth.SecretRef.Name)
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 
 		key := kubernetesAuth.SecretRef.Key
@@ -620,7 +744,7 @@ func (v *Vault) requestTokenWithKubernetesAuth(ctx context.Context, client Clien
 
 		keyBytes, ok := secret.Data[key]
 		if !ok {
-			return "", fmt.Errorf("no data for %q in secret '%s/%s'", key, v.namespace, kubernetesAuth.SecretRef.Name)
+			return "", 0, fmt.Errorf("no data for %q in secret '%s/%s'", key, v.namespace, kubernetesAuth.SecretRef.Name)
 		}
 
 		jwt = string(keyBytes)
@@ -660,12 +784,12 @@ func (v *Vault) requestTokenWithKubernetesAuth(ctx context.Context, client Clien
 			},
 		}, metav1.CreateOptions{})
 		if err != nil {
-			return "", fmt.Errorf("while requesting a token for the service account %s/%s: %s", v.issuer.GetNamespace(), kubernetesAuth.ServiceAccountRef.Name, err.Error())
+			return "", 0, fmt.Errorf("while requesting a token for the service account %s/%s: %s", v.issuer.GetNamespace(), kubernetesAuth.ServiceAccountRef.Name, err.Error())
 		}
 
 		jwt = tokenrequest.Status.Token
 	default:
-		return "", fmt.Errorf("programmer mistake: both serviceAccountRef and tokenRef.name are empty")
+		return "", 0, fmt.Errorf("programmer mistake: both serviceAccountRef and tokenRef.name are empty")
 	}
 
 	parameters := map[string]string{
@@ -682,7 +806,7 @@ func (v *Vault) requestTokenWithKubernetesAuth(ctx context.Context, client Clien
 	request := client.NewRequest("POST", url)
 	err := request.SetJSONBody(parameters)
 	if err != nil {
-		return "", fmt.Errorf("error encoding Vault parameters: %s", err.Error())
+		return "", 0, fmt.Errorf("error encoding Vault parameters: %s", err.Error())
 	}
 
 	resp, err := client.RawRequest(request)
@@ -690,24 +814,18 @@ func (v *Vault) requestTokenWithKubernetesAuth(ctx context.Context, client Clien
 		defer resp.Body.Close()
 	}
 	if err != nil {
-		return "", fmt.Errorf("error calling Vault server: %w", err)
+		return "", 0, fmt.Errorf("error calling Vault server: %w", err)
 	}
 
-	vaultResult := vault.Secret{}
-	err = resp.DecodeJSON(&vaultResult)
+	token, lease, err := readLogin(resp)
 	if err != nil {
-		return "", fmt.Errorf("unable to decode JSON payload: %s", err.Error())
+		return "", 0, err
 	}
 
-	token, err := vaultResult.TokenID()
-	if err != nil {
-		return "", fmt.Errorf("unable to read token: %s", err.Error())
-	}
-
-	return token, nil
+	return token, lease, nil
 }
 
-func (v *Vault) requestTokenWithAWSAuth(ctx context.Context, client Client, awsAuth *v1.VaultAWSAuth) (string, error) {
+func (v *Vault) requestTokenWithAWSAuth(ctx context.Context, client Client, awsAuth *v1.VaultAWSAuth) (string, time.Duration, error) {
 	mountPath := awsAuth.MountPath
 	if mountPath == "" {
 		mountPath = "/v1/auth/aws"
@@ -721,7 +839,7 @@ func (v *Vault) requestTokenWithAWSAuth(ctx context.Context, client Client, awsA
 	// An Issuer/ClusterIssuer must never borrow the controller's ambient AWS identity
 	// unless the operator has explicitly opted in via the appropriate ambient-credentials flag.
 	if useAmbientCredentials && !v.canUseAmbientCredentials {
-		return "", fmt.Errorf("cannot authenticate to Vault using ambient AWS credentials: set auth.aws.serviceAccountRef, or enable ambient credentials via --issuer-ambient-credentials / --cluster-issuer-ambient-credentials")
+		return "", 0, fmt.Errorf("cannot authenticate to Vault using ambient AWS credentials: set auth.aws.serviceAccountRef, or enable ambient credentials via --issuer-ambient-credentials / --cluster-issuer-ambient-credentials")
 	}
 
 	var envRegionFound bool
@@ -759,13 +877,13 @@ func (v *Vault) requestTokenWithAWSAuth(ctx context.Context, client Client, awsA
 		var err error
 		creds, resolvedRegion, err = v.getAWSCredentialsFromIRSA(ctx, awsAuth, region)
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 	} else {
 		var err error
 		creds, resolvedRegion, err = getAWSCredentialsFromAmbient(ctx, region)
 		if err != nil {
-			return "", err
+			return "", 0, err
 		}
 	}
 
@@ -783,27 +901,31 @@ func (v *Vault) requestTokenWithAWSAuth(ctx context.Context, client Client, awsA
 	// but using AWS SDK v2 instead of v1)
 	loginData, err := generateAWSLoginData(ctx, creds, awsAuth.VaultHeaderValue, region)
 	if err != nil {
-		return "", fmt.Errorf("error generating AWS login data: %w", err)
+		return "", 0, fmt.Errorf("error generating AWS login data: %w", err)
 	}
 	loginData["role"] = awsAuth.Role
 
-	// Send the signed request to Vault's AWS auth endpoint using logical write
-	secret, err := client.Write(awsLoginPath(mountPath), loginData)
+	// Logical Write parses the body into api.Secret and drops auth.num_uses.
+	// RawRequest keeps the body so a use-limited token is not cached. PUT is
+	// the method Logical Write sends.
+	request := client.NewRequest("PUT", path.Join("/v1", awsLoginPath(mountPath)))
+	if err := request.SetJSONBody(loginData); err != nil {
+		return "", 0, fmt.Errorf("error encoding Vault parameters: %s", err.Error())
+	}
+	resp, err := client.RawRequest(request)
+	if resp != nil {
+		defer resp.Body.Close()
+	}
 	if err != nil {
-		return "", fmt.Errorf("error calling Vault server: %w", err)
+		return "", 0, fmt.Errorf("error calling Vault server: %w", err)
 	}
 
-	// Guard against empty secret
-	if secret == nil {
-		return "", fmt.Errorf("vault returned empty secret")
-	}
-
-	token, err := secret.TokenID()
+	token, lease, err := readLogin(resp)
 	if err != nil {
-		return "", fmt.Errorf("unable to read token: %s", err.Error())
+		return "", 0, err
 	}
 
-	return token, nil
+	return token, lease, nil
 }
 
 // getAWSCredentialsFromIRSA exchanges a Kubernetes ServiceAccount token for AWS credentials

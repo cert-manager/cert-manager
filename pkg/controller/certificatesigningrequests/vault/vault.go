@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/go-logr/logr"
 	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -90,20 +91,8 @@ func (v *Vault) Sign(ctx context.Context, csr *certificatesv1.CertificateSigning
 
 	createTokenFn := func(ns string) internalvault.CreateToken { return v.kclient.CoreV1().ServiceAccounts(ns).CreateToken }
 	client, err := v.clientBuilder(ctx, resourceNamespace, createTokenFn, v.secretsLister, issuerObj, v.issuerOptions.CanUseAmbientCredentials(issuerObj))
-	if apierrors.IsNotFound(err) {
-		message := "Required secret resource not found"
-		log.Error(err, message)
-		v.recorder.Event(csr, corev1.EventTypeWarning, "SecretNotFound", message)
-		util.CertificateSigningRequestSetFailed(csr, "SecretNotFound", message)
-		_, err := util.UpdateOrApplyStatus(ctx, v.certClient, csr, certificatesv1.CertificateFailed, v.fieldManager)
-		return err
-	}
-
 	if err != nil {
-		message := fmt.Sprintf("Failed to initialise vault client for signing: %s", err)
-		log.Error(err, message)
-		v.recorder.Event(csr, corev1.EventTypeWarning, "ErrorVaultInit", message)
-		return err
+		return v.initClientError(ctx, log, csr, err)
 	}
 
 	duration, err := pki.DurationFromCertificateSigningRequest(csr)
@@ -116,6 +105,11 @@ func (v *Vault) Sign(ctx context.Context, csr *certificatesv1.CertificateSigning
 	}
 
 	certPEM, _, err := client.Sign(csr.Spec.Request, duration)
+	if cause, ok := internalvault.TokenRefreshCause(err); ok {
+		// The cached token was rejected and the fresh login failed. Retry
+		// this the way a failure to build the client is retried.
+		return v.initClientError(ctx, log, csr, cause)
+	}
 	if err != nil {
 		message := fmt.Sprintf("Vault failed to sign: %s", err)
 		log.Error(err, message)
@@ -139,4 +133,23 @@ func (v *Vault) Sign(ctx context.Context, csr *certificatesv1.CertificateSigning
 	v.recorder.Event(csr, corev1.EventTypeNormal, "CertificateIssued", "Certificate signed successfully")
 
 	return nil
+}
+
+// initClientError reports a failure to obtain a Vault token. A missing Secret
+// fails the request, matching the existing client-builder path. Any other
+// error is returned so the caller retries.
+func (v *Vault) initClientError(ctx context.Context, log logr.Logger, csr *certificatesv1.CertificateSigningRequest, err error) error {
+	if apierrors.IsNotFound(err) {
+		message := "Required secret resource not found"
+		log.Error(err, message)
+		v.recorder.Event(csr, corev1.EventTypeWarning, "SecretNotFound", message)
+		util.CertificateSigningRequestSetFailed(csr, "SecretNotFound", message)
+		_, err := util.UpdateOrApplyStatus(ctx, v.certClient, csr, certificatesv1.CertificateFailed, v.fieldManager)
+		return err
+	}
+
+	message := fmt.Sprintf("Failed to initialise vault client for signing: %s", err)
+	log.Error(err, message)
+	v.recorder.Event(csr, corev1.EventTypeWarning, "ErrorVaultInit", message)
+	return err
 }

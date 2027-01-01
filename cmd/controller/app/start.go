@@ -24,6 +24,8 @@ import (
 
 	config "github.com/cert-manager/cert-manager/internal/apis/config/controller"
 	"github.com/cert-manager/cert-manager/internal/apis/config/controller/validation"
+	"github.com/cert-manager/cert-manager/internal/controller/feature"
+	internalvault "github.com/cert-manager/cert-manager/internal/vault"
 	controllerconfigfile "github.com/cert-manager/cert-manager/pkg/controller/configfile"
 	logf "github.com/cert-manager/cert-manager/pkg/logs"
 	"github.com/cert-manager/cert-manager/pkg/util/configfile"
@@ -89,6 +91,12 @@ to renew certificates at an appropriate time before expiry.`,
 					// set feature gates from initial flags-based config
 					if err := utilfeature.DefaultMutableFeatureGate.SetFromMap(controllerConfig.FeatureGates); err != nil {
 						return fmt.Errorf("failed to set feature gates from initial flags-based config: %w", err)
+					}
+
+					// internal/vault does not import the controller feature package, so
+					// turn the token cache on here when the gate is enabled.
+					if utilfeature.DefaultMutableFeatureGate.Enabled(feature.VaultTokenCache) {
+						internalvault.EnableTokenCache(nil)
 					}
 
 					return nil
