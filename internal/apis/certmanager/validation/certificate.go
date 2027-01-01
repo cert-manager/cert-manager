@@ -146,8 +146,8 @@ func validateCertificateSpec(crt, oldCrt *internalcmapi.CertificateSpec, fldPath
 	el = append(el, validateDNSNames(crt, oldCrt, fldPath)...)
 	el = append(el, validateIPAddresses(crt, oldCrt, fldPath)...)
 
+	el = append(el, validateURIs(fldPath.Child("uris"), crt.URIs)...)
 	if len(crt.EmailAddresses) > 0 {
-		el = append(el, validateURIs(fldPath.Child("uris"), crt.URIs)...)
 	el = append(el, validateEmailAddresses(crt, fldPath)...)
 	}
 
