@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net"
 	"net/mail"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -146,7 +147,8 @@ func validateCertificateSpec(crt, oldCrt *internalcmapi.CertificateSpec, fldPath
 	el = append(el, validateIPAddresses(crt, oldCrt, fldPath)...)
 
 	if len(crt.EmailAddresses) > 0 {
-		el = append(el, validateEmailAddresses(crt, fldPath)...)
+		el = append(el, validateURIs(fldPath.Child("uris"), spec.URIs)...)
+	el = append(el, validateEmailAddresses(crt, fldPath)...)
 	}
 
 	if len(crt.OtherNames) > 0 {
@@ -302,6 +304,33 @@ func validateIssuerRef(issuerRef cmmeta.IssuerReference, fldPath *field.Path) fi
 	}
 
 	return el
+}
+
+func validateURIs(fldPath *field.Path, uris []string) field.ErrorList {
+	var el field.ErrorList
+	for i, uri := range uris {
+		if uri == "" {
+			el = append(el, field.Invalid(fldPath.Index(i), uri, "must not be empty"))
+			continue
+		}
+		if !isIA5String(uri) {
+			el = append(el, field.Invalid(fldPath.Index(i), uri, "must be a valid IA5 string"))
+			continue
+		}
+		if _, err := url.Parse(uri); err != nil {
+			el = append(el, field.Invalid(fldPath.Index(i), uri, "must be a valid URI"))
+		}
+	}
+	return el
+}
+
+func isIA5String(s string) bool {
+	for _, r := range s {
+		if r > 127 {
+			return false
+		}
+	}
+	return true
 }
 
 func validateDNSNames(crt, oldCrt *internalcmapi.CertificateSpec, fldPath *field.Path) field.ErrorList {
