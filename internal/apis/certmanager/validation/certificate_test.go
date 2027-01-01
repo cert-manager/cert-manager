@@ -58,6 +58,21 @@ func TestValidateCertificate(t *testing.T) {
 		errs                          []*field.Error
 		nameConstraintsFeatureEnabled bool
 	}{
+		"empty uriSAN": {
+			cfg: &internalcmapi.Certificate{Spec: internalcmapi.CertificateSpec{SecretName: "test", IssuerRef: validIssuerRef, URIs: []string{""}}},
+			errs: []*field.Error{field.Invalid(fldPath.Child("uris").Index(0), "", "must not be empty")},
+		},
+		"non-IA5 uriSAN": {
+			cfg: &internalcmapi.Certificate{Spec: internalcmapi.CertificateSpec{SecretName: "test", IssuerRef: validIssuerRef, URIs: []string{"spiffe://exämple"}}},
+			errs: []*field.Error{field.Invalid(fldPath.Child("uris").Index(0), "spiffe://exämple", "must be a valid IA5 string")},
+		},
+		"unparsable uriSAN": {
+			cfg: &internalcmapi.Certificate{Spec: internalcmapi.CertificateSpec{SecretName: "test", IssuerRef: validIssuerRef, URIs: []string{"://bad"}}},
+			errs: []*field.Error{field.Invalid(fldPath.Child("uris").Index(0), "://bad", "must be a valid URI")},
+		},
+		"valid uriSAN foo.bar": {
+			cfg: &internalcmapi.Certificate{Spec: internalcmapi.CertificateSpec{SecretName: "test", IssuerRef: validIssuerRef, URIs: []string{"foo.bar"}}},
+		},
 		"valid basic certificate": {
 			cfg: &internalcmapi.Certificate{
 				Spec: internalcmapi.CertificateSpec{
