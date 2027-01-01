@@ -21,6 +21,15 @@ package cron
 
 import "testing"
 
+func TestParserParseRejectsNonPositiveEveryDuration(t *testing.T) {
+	parser := NewParser(Minute | Hour | Dom | Month | Dow | Descriptor)
+	for _, spec := range []string{"@every -1h", "@every 0s"} {
+		if _, err := parser.Parse(spec); err == nil {
+			t.Fatalf("expected error for %q, got nil", spec)
+		}
+	}
+}
+
 func TestParserParseReturnsErrorForTimezoneWithoutSchedule(t *testing.T) {
 	parser := NewParser(Minute | Hour | Dom | Month | Dow)
 
