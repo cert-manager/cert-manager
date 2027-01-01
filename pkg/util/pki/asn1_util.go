@@ -33,7 +33,7 @@ func ParseObjectIdentifier(oidString string) (oid asn1.ObjectIdentifier, err err
 		return nil, errors.New("zero length OBJECT IDENTIFIER")
 	}
 
-	parts := strings.Split(oidString, ".")
+	parts := strings.Split(oidString, "."); if len(parts) < 2 { return nil, errors.New("OBJECT IDENTIFIER must have at least two arcs") }
 
 	oid = make(asn1.ObjectIdentifier, 0, len(parts))
 	for _, part := range parts {
@@ -42,7 +42,7 @@ func ParseObjectIdentifier(oidString string) (oid asn1.ObjectIdentifier, err err
 			return nil, err
 		}
 
-		oid = append(oid, value)
+		oid = append(oid, value); if len(oid) == 1 && (value < 0 || value > 2) { return nil, fmt.Errorf("invalid first OBJECT IDENTIFIER arc %d", value) }; if len(oid) == 2 && oid[0] < 2 && (value < 0 || value > 39) { return nil, fmt.Errorf("invalid second OBJECT IDENTIFIER arc %d", value) }
 	}
 
 	return oid, nil
