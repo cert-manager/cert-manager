@@ -105,8 +105,8 @@ func main() {
 			if err != nil {
 				panic(err)
 			}
-			defer xmlReader.Close()
 			suites, err := fetchXML(xmlReader) // convert MB into bytes (roughly!)
+			_ = xmlReader.Close()
 			if err != nil {
 				panic(err)
 			}
@@ -117,10 +117,13 @@ func main() {
 			if err != nil {
 				panic(err)
 			}
-			defer xmlWriter.Close()
 			err = streamXML(xmlWriter, suites)
+			closeErr := xmlWriter.Close()
 			if err != nil {
 				panic(err)
+			}
+			if closeErr != nil {
+				panic(closeErr)
 			}
 			logger.Println("done.")
 		}
