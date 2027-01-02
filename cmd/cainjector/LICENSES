@@ -38,14 +38,12 @@ You can retrieve the actual license text by following these steps:
 
 github.com/Azure/go-ntlmssp,MIT
 github.com/beorn7/perks/quantile,MIT
-github.com/blang/semver/v4,MIT
 github.com/cert-manager/cert-manager,Apache-2.0
 github.com/cert-manager/cert-manager/cainjector-binary,Apache-2.0
 github.com/cert-manager/cert-manager/internal/cron,MIT
 github.com/cert-manager/cert-manager/third_party/forked/acme,BSD-3-Clause
 github.com/cespare/xxhash/v2,MIT
 github.com/davecgh/go-spew/spew,ISC
-github.com/emicklei/go-restful/v3,MIT
 github.com/evanphx/json-patch/v5,BSD-3-Clause
 github.com/fsnotify/fsnotify,BSD-3-Clause
 github.com/fxamacker/cbor/v2,MIT
@@ -55,23 +53,12 @@ github.com/go-logr/logr,Apache-2.0
 github.com/go-logr/zapr,Apache-2.0
 github.com/go-openapi/jsonpointer,Apache-2.0
 github.com/go-openapi/jsonreference,Apache-2.0
-github.com/go-openapi/swag,Apache-2.0
-github.com/go-openapi/swag/cmdutils,Apache-2.0
 github.com/go-openapi/swag/conv,Apache-2.0
-github.com/go-openapi/swag/fileutils,Apache-2.0
 github.com/go-openapi/swag/jsonutils,Apache-2.0
-github.com/go-openapi/swag/loading,Apache-2.0
-github.com/go-openapi/swag/mangling,Apache-2.0
-github.com/go-openapi/swag/netutils,Apache-2.0
 github.com/go-openapi/swag/pools,Apache-2.0
-github.com/go-openapi/swag/stringutils,Apache-2.0
 github.com/go-openapi/swag/typeutils,Apache-2.0
-github.com/go-openapi/swag/yamlutils,Apache-2.0
 github.com/google/gnostic-models,Apache-2.0
 github.com/google/uuid,BSD-3-Clause
-github.com/json-iterator/go,MIT
-github.com/modern-go/concurrent,Apache-2.0
-github.com/modern-go/reflect2,Apache-2.0
 github.com/munnerz/goautoneg,BSD-3-Clause
 github.com/pandatix/go-abnf,MIT
 github.com/pmezard/go-difflib/difflib,BSD-3-Clause
@@ -83,10 +70,6 @@ github.com/prometheus/procfs,Apache-2.0
 github.com/spf13/cobra,Apache-2.0
 github.com/spf13/pflag,BSD-3-Clause
 github.com/x448/float16,MIT
-go.opentelemetry.io/otel,Apache-2.0
-go.opentelemetry.io/otel,BSD-3-Clause
-go.opentelemetry.io/otel/trace,Apache-2.0
-go.opentelemetry.io/otel/trace,BSD-3-Clause
 go.uber.org/multierr,MIT
 go.uber.org/zap,MIT
 go.yaml.in/yaml/v2,Apache-2.0
@@ -104,6 +87,7 @@ google.golang.org/protobuf,BSD-3-Clause
 gopkg.in/evanphx/json-patch.v4,BSD-3-Clause
 gopkg.in/inf.v0,BSD-3-Clause
 k8s.io/api,Apache-2.0
+k8s.io/apiextensions-api/pkg,Apache-2.0
 k8s.io/apiextensions-apiserver/pkg,Apache-2.0
 k8s.io/apimachinery/pkg,Apache-2.0
 k8s.io/apimachinery/third_party/forked/golang,BSD-3-Clause
@@ -112,7 +96,6 @@ k8s.io/component-base,Apache-2.0
 k8s.io/klog/v2,Apache-2.0
 k8s.io/kube-aggregator/pkg/apis/apiregistration,Apache-2.0
 k8s.io/kube-openapi/pkg,Apache-2.0
-k8s.io/kube-openapi/pkg/internal/third_party/go-json-experiment/json,BSD-3-Clause
 k8s.io/kube-openapi/pkg/validation/spec,Apache-2.0
 k8s.io/utils,Apache-2.0
 k8s.io/utils/internal/third_party/forked/golang,BSD-3-Clause
@@ -122,7 +105,7 @@ sigs.k8s.io/gateway-api/apis/v1,Apache-2.0
 sigs.k8s.io/json,Apache-2.0
 sigs.k8s.io/json,BSD-3-Clause
 sigs.k8s.io/randfill,Apache-2.0
-sigs.k8s.io/structured-merge-diff/v6,Apache-2.0
+sigs.k8s.io/structured-merge-diff/v7,Apache-2.0
 sigs.k8s.io/yaml,MIT
 sigs.k8s.io/yaml,Apache-2.0
 sigs.k8s.io/yaml,BSD-3-Clause
