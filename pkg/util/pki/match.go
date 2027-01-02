@@ -259,14 +259,12 @@ func RequestMatchesSpec(req *cmapi.CertificateRequest, spec cmapi.CertificateSpe
 		violations = append(violations, "spec.dnsNames")
 	}
 
-	if spec.OtherNames != nil {
-		matched, err := matchOtherNames(x509req.Extensions, spec.OtherNames)
-		if err != nil {
-			return nil, err
-		}
-		if !matched {
-			violations = append(violations, "spec.otherNames")
-		}
+	matched, err := matchOtherNames(x509req.Extensions, spec.OtherNames)
+	if err != nil {
+		return nil, err
+	}
+	if !matched {
+		violations = append(violations, "spec.otherNames")
 	}
 
 	if opts.EncodeNameConstraints && !matchNameConstraints(x509req.Extensions, spec.NameConstraints) {
@@ -365,7 +363,7 @@ func RequestMatchesSpec(req *cmapi.CertificateRequest, spec cmapi.CertificateSpe
 func matchOtherNames(extension []pkix.Extension, specOtherNames []cmapi.OtherName) (bool, error) {
 	x509SANExtension, err := extractSANExtension(extension)
 	if err != nil {
-		return false, nil //nolint:nilerr
+		return len(specOtherNames) == 0, nil //nolint:nilerr
 	}
 
 	x509GeneralNames, err := UnmarshalSANs(x509SANExtension.Value)

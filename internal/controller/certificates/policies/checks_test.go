@@ -2514,6 +2514,34 @@ func Test_CurrentCertificateRequestMismatchesSpec_NameConstraints(t *testing.T) 
 	})
 }
 
+// Removing spec.otherNames from a Certificate must reissue it: the current
+// CertificateRequest still carries the otherNames.
+func Test_CurrentCertificateRequestMismatchesSpec_OtherNamesRemoved(t *testing.T) {
+	issuerRef := cmmeta.IssuerReference{Name: "testissuer", Kind: "IssuerKind", Group: "group.example.com"}
+	issued := &cmapi.Certificate{Spec: cmapi.CertificateSpec{
+		CommonName: "example.com",
+		IssuerRef:  issuerRef,
+		OtherNames: []cmapi.OtherName{{OID: "1.3.6.1.4.1.311.20.2.3", UTF8Value: "upn@testdomain.local"}},
+	}}
+	csr, _, err := gen.CSRForCertificate(issued)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := issued.DeepCopy()
+	edited.Spec.OtherNames = nil
+
+	reason, message, mismatch := CurrentCertificateRequestMismatchesSpec(Input{
+		Certificate: edited,
+		CurrentRevisionRequest: &cmapi.CertificateRequest{Spec: cmapi.CertificateRequestSpec{
+			IssuerRef: issuerRef,
+			Request:   csr,
+		}},
+	})
+	assert.True(t, mismatch)
+	assert.Equal(t, RequestChanged, reason)
+	assert.Equal(t, "Fields on existing CertificateRequest resource not up to date: [spec.otherNames]", message)
+}
+
 func Test_CurrentCertificateNearingExpiry_RenewalDisabled(t *testing.T) {
 	clock := &fakeclock.FakeClock{}
 	pk := testcrypto.MustCreatePEMPrivateKey(t)
