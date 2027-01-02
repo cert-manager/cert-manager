@@ -328,8 +328,7 @@ func RequestMatchesSpec(req *cmapi.CertificateRequest, spec cmapi.CertificateSpe
 	if !util.EqualKeyUsagesUnsorted(req.Spec.Usages, spec.Usages) {
 		violations = append(violations, "spec.usages")
 	}
-	if req.Spec.Duration != nil && spec.Duration != nil &&
-		req.Spec.Duration.Duration != spec.Duration.Duration {
+	if apiutil.DefaultCertDuration(req.Spec.Duration) != apiutil.DefaultCertDuration(spec.Duration) {
 		violations = append(violations, "spec.duration")
 	}
 	// RequestMatchesSpec compares the IssuerRef in the CertificateRequest and
