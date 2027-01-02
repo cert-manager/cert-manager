@@ -1087,3 +1087,44 @@ func (t *timeoutWrapperError) Timeout() bool   { return true }
 func (t *timeoutWrapperError) Temporary() bool { return true }
 
 var _ net.Error = (*timeoutWrapperError)(nil)
+
+func TestSyncChallengeStatusSanitizesACMEServerError(t *testing.T) {
+	// A Challenge error originates from the ACME server, so its Detail (or raw
+	// Error string) is server chosen and of unbounded length. syncChallengeStatus
+	// must not copy it verbatim into Challenge.Status.Reason, which is persisted
+	// to the API server and readable by anyone who can read the Challenge.
+	const secret = "<html>ACME-server-controlled response body</html>"
+	bigDetail := ""
+	for len(bigDetail) < 8000 {
+		bigDetail += secret
+	}
+
+	ch := gen.Challenge("testchal", gen.SetChallengeURL("testurl"))
+	cl := &acmecl.FakeACME{
+		FakeGetAuthorization: func(ctx context.Context, url string) (*acmeapi.Authorization, error) {
+			return &acmeapi.Authorization{
+				Challenges: []*acmeapi.Challenge{
+					{
+						URI:    "testurl",
+						Status: acmeapi.StatusInvalid,
+						Error: &acmeapi.Error{
+							StatusCode:  400,
+							ProblemType: "", // no RFC 8555 problem type: a raw body
+							Detail:      bigDetail,
+						},
+					},
+				},
+			}, nil
+		},
+	}
+
+	c := &controller{}
+	if err := c.syncChallengeStatus(context.Background(), cl, ch); err != nil {
+		t.Fatalf("syncChallengeStatus returned an unexpected error: %v", err)
+	}
+
+	assert.NotContains(t, ch.Status.Reason, secret,
+		"Challenge.Status.Reason must not echo the ACME server response body")
+	assert.LessOrEqual(t, len(ch.Status.Reason), 1024,
+		"Challenge.Status.Reason must be bounded")
+}

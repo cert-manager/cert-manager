@@ -424,11 +424,13 @@ func (c *controller) syncChallengeStatus(ctx context.Context, cl acmecl.Interfac
 	// this info
 	ch.Status.Reason = ""
 	if acmeChallenge.Error != nil {
-		if acmeErr, ok := acmeChallenge.Error.(*acmeapi.Error); ok {
-			ch.Status.Reason = acmeErr.Detail
-		} else {
-			ch.Status.Reason = acmeChallenge.Error.Error()
-		}
+		// The Challenge error is chosen by the ACME server, so it has to be run
+		// through SafeErrorMessage before it lands in the Challenge status. The
+		// previous code copied acmeErr.Detail (or the raw Error string) verbatim,
+		// which reflects server controlled content of unbounded length into a
+		// field that is persisted to the API server and readable by anyone who
+		// can read the Challenge.
+		ch.Status.Reason = acmeutil.SafeErrorMessage(acmeChallenge.Error)
 	}
 	ch.Status.State = cmState
 
