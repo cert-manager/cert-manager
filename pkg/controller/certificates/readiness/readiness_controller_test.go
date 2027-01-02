@@ -495,6 +495,39 @@ func TestNewReadinessPolicyChain(t *testing.T) {
 			message:        "Issuing certificate as Secret contains a private key that does not match the certificate",
 			violationFound: true,
 		},
+		"Certificate not Ready when Secret contains a temporary certificate": {
+			cert: gen.Certificate("something",
+				gen.SetCertificateCommonName("new.example.com"),
+				gen.SetCertificateIssuer(cmmeta.IssuerReference{
+					Name:  "testissuer",
+					Kind:  "IssuerKind",
+					Group: "group.example.com",
+				})),
+			secret: func() *corev1.Secret {
+				tmpCert, err := pki.GenerateLocallySignedTemporaryCertificate(
+					gen.Certificate("something", gen.SetCertificateCommonName("new.example.com")),
+					privKey,
+				)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return gen.Secret("something",
+					gen.SetSecretAnnotations(map[string]string{
+						cmapi.CertificateNameKey:       "something",
+						cmapi.IssuerNameAnnotationKey:  "testissuer",
+						cmapi.IssuerKindAnnotationKey:  "IssuerKind",
+						cmapi.IssuerGroupAnnotationKey: "group.example.com",
+					}),
+					gen.SetSecretData(map[string][]byte{
+						corev1.TLSPrivateKeyKey: privKey,
+						corev1.TLSCertKey:       tmpCert,
+					}),
+				)
+			}(),
+			reason:         policies.TemporaryCertificate,
+			message:        "Issuing certificate as Secret contains a temporary certificate",
+			violationFound: true,
+		},
 		"Certificate not Ready when CertificateRequest does not match certificate spec": {
 			cert: gen.Certificate("something",
 				gen.SetCertificateCommonName("new.example.com"),

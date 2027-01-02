@@ -29,6 +29,9 @@ const (
 	// InvalidCertificate is a policy violation whereby the signed certificate in
 	// the Input Secret could not be parsed or decoded.
 	InvalidCertificate string = "InvalidCertificate"
+	// TemporaryCertificate is a policy violation reason for a scenario where
+	// the Secret currently contains a locally generated temporary certificate.
+	TemporaryCertificate string = "TemporaryCertificate"
 	// InvalidCertificateRequest is a policy violation whereby the CSR in
 	// the Input CertificateRequest could not be parsed or decoded.
 	InvalidCertificateRequest string = "InvalidCertificateRequest"
