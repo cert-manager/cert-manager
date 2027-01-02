@@ -349,9 +349,10 @@ func buildControllerContextFactory(ctx context.Context, opts *config.ControllerC
 			ACMEHTTP01SolverProxyProtocol: opts.ACMEHTTP01Config.SolverProxyProtocol,
 			HTTP01SolverLoggingFormat:     opts.Logging.Format,
 
-			DNS01Nameservers:        nameservers,
-			DNS01CheckRetryPeriod:   opts.ACMEDNS01Config.CheckRetryPeriod,
-			DNS01CheckAuthoritative: !opts.ACMEDNS01Config.RecursiveNameserversOnly,
+			DNS01Nameservers:         nameservers,
+			DNS01CheckRetryPeriod:    opts.ACMEDNS01Config.CheckRetryPeriod,
+			DNS01CheckAuthoritative:  !opts.ACMEDNS01Config.RecursiveNameserversOnly,
+			ACMEChallengeMaxDuration: opts.ACMEChallengeMaxDuration,
 		},
 
 		SchedulerOptions: controller.SchedulerOptions{
