@@ -1521,6 +1521,25 @@ func Test_SecretAdditionalOutputFormatsMismatch(t *testing.T) {
 			expMessage:   "Certificate's AdditionalOutputFormats doesn't match Secret Data",
 			expViolation: true,
 		},
+		"if additional output has der and Secret has invalid tls.key PEM, should return InvalidKeyPair instead of panicking": {
+			input: Input{
+				Certificate: &cmapi.Certificate{Spec: cmapi.CertificateSpec{
+					AdditionalOutputFormats: []cmapi.CertificateAdditionalOutputFormat{
+						{Type: "DER"},
+					}},
+				},
+				Secret: &corev1.Secret{
+					Data: map[string][]byte{
+						"tls.crt": cert,
+						"tls.key": []byte("not-a-pem-key"),
+						"key.der": []byte("existing"),
+					},
+				},
+			},
+			expReason:    "InvalidKeyPair",
+			expMessage:   "Failed decoding private key for DER output format: failed decoding private key PEM block: no PEM data was found in given input",
+			expViolation: true,
+		},
 		"if additional output has der and Secret has correct der key, should return false": {
 			input: Input{
 				Certificate: &cmapi.Certificate{Spec: cmapi.CertificateSpec{
