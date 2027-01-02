@@ -189,6 +189,44 @@ func TestFindNearestZoneForFQDNLongNonASCIILabel(t *testing.T) {
 	assert.Equal(t, DNSZone{ID: "zone1", Name: "example.com"}, zone)
 }
 
+func TestFindNearestZoneForFQDNAdvancesOnError(t *testing.T) {
+	t.Run("continues to parent zone after subdomain error", func(t *testing.T) {
+		dnsProvider := new(DNSProviderMock)
+		noResult := []byte(`[]`)
+
+		dnsProvider.On("makeRequest", "GET", "/zones?name=_acme-challenge.a.example.com", mock.Anything).
+			Once().Return(noResult, fmt.Errorf("unauthorized for subdomain"))
+		dnsProvider.On("makeRequest", "GET", "/zones?name=a.example.com", mock.Anything).
+			Once().Return(noResult, nil)
+		dnsProvider.On("makeRequest", "GET", "/zones?name=example.com", mock.Anything).
+			Once().Return([]byte(`[{"id":"zone1","name":"example.com"}]`), nil)
+
+		zone, err := FindNearestZoneForFQDN(t.Context(), dnsProvider, "_acme-challenge.a.example.com.")
+
+		require.NoError(t, err)
+		assert.Equal(t, DNSZone{ID: "zone1", Name: "example.com"}, zone)
+		dnsProvider.AssertExpectations(t)
+	})
+
+	t.Run("advances across consecutive errors and returns last error", func(t *testing.T) {
+		dnsProvider := new(DNSProviderMock)
+		noResult := []byte(`[]`)
+
+		dnsProvider.On("makeRequest", "GET", "/zones?name=_acme-challenge.a.example.com", mock.Anything).
+			Once().Return(noResult, fmt.Errorf("error 1"))
+		dnsProvider.On("makeRequest", "GET", "/zones?name=a.example.com", mock.Anything).
+			Once().Return(noResult, fmt.Errorf("error 2"))
+		dnsProvider.On("makeRequest", "GET", "/zones?name=example.com", mock.Anything).
+			Once().Return(noResult, fmt.Errorf("error 3"))
+
+		_, err := FindNearestZoneForFQDN(t.Context(), dnsProvider, "_acme-challenge.a.example.com.")
+
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "error 3")
+		dnsProvider.AssertExpectations(t)
+	})
+}
+
 func TestCloudFlarePresent(t *testing.T) {
 	if !cflareLiveTest {
 		t.Skip("skipping live test")
