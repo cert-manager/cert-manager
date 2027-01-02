@@ -474,6 +474,40 @@ func TestCachingResolver_LookupAuthoritativeNameservers_CacheHit(t *testing.T) {
 	assert.Equal(t, []string{"ns1.example.com."}, nss)
 }
 
+func TestCachingResolver_LookupAuthoritativeNameservers_ZeroTTL(t *testing.T) {
+	withMockDNSQuery(t, []interaction{
+		{"SOA example.com.", &dns.Msg{
+			Rcode: dns.RcodeSuccess,
+			Answer: []dns.RR{
+				&dns.SOA{Hdr: dns.RR_Header{Name: "example.com.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 300}},
+			},
+		}},
+		{"NS example.com.", &dns.Msg{
+			Rcode: dns.RcodeSuccess,
+			Answer: []dns.RR{
+				&dns.NS{Hdr: dns.RR_Header{Name: "example.com.", Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 0}, Ns: "ns1.example.com."},
+				&dns.NS{Hdr: dns.RR_Header{Name: "example.com.", Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 300}, Ns: "ns2.example.com."},
+			},
+		}},
+		{"NS example.com.", &dns.Msg{
+			Rcode: dns.RcodeSuccess,
+			Answer: []dns.RR{
+				&dns.NS{Hdr: dns.RR_Header{Name: "example.com.", Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 300}, Ns: "ns2.example.com."},
+			},
+		}},
+	})
+
+	c := CachingResolver{}
+
+	nss, err := c.LookupAuthoritativeNameservers(t.Context(), "example.com.", []string{"ns1:53"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ns1.example.com.", "ns2.example.com."}, nss)
+
+	nss, err = c.LookupAuthoritativeNameservers(t.Context(), "example.com.", []string{"ns1:53"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ns2.example.com."}, nss)
+}
+
 func TestCachingResolver_LookupAuthoritativeNameservers_AllNameserversFail(t *testing.T) {
 	withMockDNSQueryErr(t, fmt.Errorf("nameserver unreachable"))
 

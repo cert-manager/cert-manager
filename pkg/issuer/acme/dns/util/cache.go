@@ -242,13 +242,13 @@ func (c *CachingResolver) LookupAuthoritativeNameservers(ctx context.Context, fq
 
 		// Loop over NS records, adding them to the slice. Track the minimum
 		// TTL across all records so the cache entry expires at the right time.
-		ttl := time.Duration(0)
+		var ttl time.Duration
 		for _, rr := range r.Answer {
 			if ns, ok := rr.(*dns.NS); ok {
-				authoritativeNss = append(authoritativeNss, strings.ToLower(ns.Ns))
-				if newTTL := time.Second * time.Duration(ns.Hdr.Ttl); newTTL < ttl || ttl == 0 {
+				if newTTL := time.Second * time.Duration(ns.Hdr.Ttl); len(authoritativeNss) == 0 || newTTL < ttl {
 					ttl = newTTL
 				}
+				authoritativeNss = append(authoritativeNss, strings.ToLower(ns.Ns))
 			}
 		}
 
