@@ -30,6 +30,26 @@ $(bin_dir)/cert-manager.tgz: $(bin_dir)/cert-manager-$(VERSION).tgz
 .PHONY: helm-chart-signature
 helm-chart-signature: $(bin_dir)/cert-manager-$(VERSION).tgz.prov
 
+helm_chart_old_version ?=
+
+.PHONY: helm-diff
+## Diff the manifests rendered by the locally built Helm chart against those of
+## a released chart. Both version numbers are replaced with VERSION, so that
+## version labels and image tags do not appear in the diff.
+## For example: make helm-diff helm_chart_old_version=v1.21.0
+##
+## @category Development
+helm-diff: $(bin_dir)/cert-manager-$(VERSION).tgz | $(NEEDS_HELM)
+	@if [ -z "$(helm_chart_old_version)" ]; then \
+		echo "Usage: make helm-diff helm_chart_old_version=<version>"; \
+		exit 1; \
+	fi
+	@old=$$($(HELM) template cert-manager oci://quay.io/jetstack/charts/cert-manager --version "$(helm_chart_old_version)") || exit 1; \
+	diff -u \
+		<(sed 's/$(helm_chart_old_version)/VERSION/g' <<<"$$old") \
+		<($(HELM) template cert-manager $< | sed 's/$(VERSION)/VERSION/g') \
+		|| [ $$? -eq 1 ]
+
 .PHONY: static-manifests
 static-manifests: $(bin_dir)/yaml/cert-manager.crds.yaml $(bin_dir)/yaml/cert-manager.yaml
 
