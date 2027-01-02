@@ -45,6 +45,11 @@ func TestRetryBackoff(t *testing.T) {
 			},
 		},
 		{
+			name:           "The ordinary retry policy rejects HTTP 405",
+			args:           args{n: 1, r: &http.Request{}, resp: &http.Response{StatusCode: http.StatusMethodNotAllowed}},
+			validateOutput: func(duration time.Duration) bool { return duration == -1 },
+		},
+		{
 			name: "Retry a 400 error when the first time",
 			args: args{
 				n:    0,

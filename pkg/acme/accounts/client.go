@@ -63,11 +63,12 @@ func newClientFromHTTPClient(httpClient *http.Client, userAgent string, options 
 	// The only sanctioned place to construct the ACME client,
 	// forbidigo forces all other callers through NewClient.
 	return middleware.NewLogger(&acmeapi.Client{ //nolint:forbidigo // sanctioned ACME client constructor
-		Key:          options.PrivateKey,
-		HTTPClient:   httpClient,
-		DirectoryURL: options.Server,
-		UserAgent:    userAgent,
-		RetryBackoff: acmeutil.RetryBackoff,
+		Key:               options.PrivateKey,
+		HTTPClient:        httpClient,
+		DirectoryURL:      options.Server,
+		UserAgent:         userAgent,
+		RetryBackoff:      acmeutil.RetryBackoff,
+		RetryPostAsGet405: acmeutil.BoundedRetryBackoff,
 	})
 }
 
