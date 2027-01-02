@@ -22,13 +22,13 @@ HELM_TEMPLATE_TARGETS=$(patsubst deploy/charts/cert-manager/templates/%,$(bin_di
 # These targets provide friendly names for the various manifests / charts we build
 
 .PHONY: helm-chart
-helm-chart: $(bin_dir)/cert-manager-$(VERSION).tgz
+helm-chart: $(bin_dir)/cert-manager-$(CHART_VERSION).tgz
 
-$(bin_dir)/cert-manager.tgz: $(bin_dir)/cert-manager-$(VERSION).tgz
+$(bin_dir)/cert-manager.tgz: $(bin_dir)/cert-manager-$(CHART_VERSION).tgz
 	@ln -s -f $(notdir $<) $@
 
 .PHONY: helm-chart-signature
-helm-chart-signature: $(bin_dir)/cert-manager-$(VERSION).tgz.prov
+helm-chart-signature: $(bin_dir)/cert-manager-$(CHART_VERSION).tgz.prov
 
 .PHONY: static-manifests
 static-manifests: $(bin_dir)/yaml/cert-manager.crds.yaml $(bin_dir)/yaml/cert-manager.yaml
@@ -52,19 +52,19 @@ release-manifests: $(bin_dir)/scratch/cert-manager-manifests-unsigned.tar.gz
 ## @category Release
 release-manifests-signed: $(bin_dir)/release/cert-manager-manifests.tar.gz $(bin_dir)/metadata/cert-manager-manifests.tar.gz.metadata.json
 
-$(bin_dir)/release/cert-manager-manifests.tar.gz: $(bin_dir)/cert-manager-$(VERSION).tgz $(bin_dir)/yaml/cert-manager.crds.yaml $(bin_dir)/yaml/cert-manager.yaml $(bin_dir)/cert-manager-$(VERSION).tgz.prov | $(bin_dir)/scratch/manifests-signed $(bin_dir)/release
+$(bin_dir)/release/cert-manager-manifests.tar.gz: $(bin_dir)/cert-manager-$(CHART_VERSION).tgz $(bin_dir)/yaml/cert-manager.crds.yaml $(bin_dir)/yaml/cert-manager.yaml $(bin_dir)/cert-manager-$(CHART_VERSION).tgz.prov | $(bin_dir)/scratch/manifests-signed $(bin_dir)/release
 	mkdir -p $(bin_dir)/scratch/manifests-signed/deploy/chart/
 	mkdir -p $(bin_dir)/scratch/manifests-signed/deploy/manifests/
-	cp $(bin_dir)/cert-manager-$(VERSION).tgz $(bin_dir)/cert-manager-$(VERSION).tgz.prov $(bin_dir)/scratch/manifests-signed/deploy/chart/
+	cp $(bin_dir)/cert-manager-$(CHART_VERSION).tgz $(bin_dir)/cert-manager-$(CHART_VERSION).tgz.prov $(bin_dir)/scratch/manifests-signed/deploy/chart/
 	cp $(bin_dir)/yaml/cert-manager.crds.yaml $(bin_dir)/yaml/cert-manager.yaml $(bin_dir)/scratch/manifests-signed/deploy/manifests/
 	# removes leading ./ from archived paths
 	find $(bin_dir)/scratch/manifests-signed -maxdepth 1 -mindepth 1 | sed 's|.*/||' | tar czf $@ -C $(bin_dir)/scratch/manifests-signed -T -
 	rm -rf $(bin_dir)/scratch/manifests-signed
 
-$(bin_dir)/scratch/cert-manager-manifests-unsigned.tar.gz: $(bin_dir)/cert-manager-$(VERSION).tgz $(bin_dir)/yaml/cert-manager.crds.yaml $(bin_dir)/yaml/cert-manager.yaml | $(bin_dir)/scratch/manifests-unsigned
+$(bin_dir)/scratch/cert-manager-manifests-unsigned.tar.gz: $(bin_dir)/cert-manager-$(CHART_VERSION).tgz $(bin_dir)/yaml/cert-manager.crds.yaml $(bin_dir)/yaml/cert-manager.yaml | $(bin_dir)/scratch/manifests-unsigned
 	mkdir -p $(bin_dir)/scratch/manifests-unsigned/deploy/chart/
 	mkdir -p $(bin_dir)/scratch/manifests-unsigned/deploy/manifests/
-	cp $(bin_dir)/cert-manager-$(VERSION).tgz $(bin_dir)/scratch/manifests-unsigned/deploy/chart/
+	cp $(bin_dir)/cert-manager-$(CHART_VERSION).tgz $(bin_dir)/scratch/manifests-unsigned/deploy/chart/
 	cp $(bin_dir)/yaml/cert-manager.crds.yaml $(bin_dir)/yaml/cert-manager.yaml $(bin_dir)/scratch/manifests-unsigned/deploy/manifests/
 	# removes leading ./ from archived paths
 	find $(bin_dir)/scratch/manifests-unsigned -maxdepth 1 -mindepth 1 | sed 's|.*/||' | tar czf $@ -C $(bin_dir)/scratch/manifests-unsigned -T -
@@ -83,13 +83,13 @@ $(bin_dir)/metadata/cert-manager-manifests.tar.gz.metadata.json: $(bin_dir)/rele
 
 # These targets provide for building and signing the cert-manager helm chart.
 
-$(bin_dir)/cert-manager-$(VERSION).tgz: $(bin_dir)/helm/cert-manager/README.md $(bin_dir)/helm/cert-manager/Chart.yaml $(bin_dir)/helm/cert-manager/Chart.lock $(bin_dir)/helm/cert-manager/values.yaml $(bin_dir)/helm/cert-manager/values.schema.json $(HELM_TEMPLATE_TARGETS) $(bin_dir)/helm/cert-manager/templates/NOTES.txt $(bin_dir)/helm/cert-manager/templates/_helpers.tpl $(bin_dir)/helm/cert-manager/.helmignore | $(NEEDS_HELM) $(bin_dir)/helm/cert-manager
+$(bin_dir)/cert-manager-$(CHART_VERSION).tgz: $(bin_dir)/helm/cert-manager/README.md $(bin_dir)/helm/cert-manager/Chart.yaml $(bin_dir)/helm/cert-manager/Chart.lock $(bin_dir)/helm/cert-manager/values.yaml $(bin_dir)/helm/cert-manager/values.schema.json $(HELM_TEMPLATE_TARGETS) $(bin_dir)/helm/cert-manager/templates/NOTES.txt $(bin_dir)/helm/cert-manager/templates/_helpers.tpl $(bin_dir)/helm/cert-manager/.helmignore | $(NEEDS_HELM) $(bin_dir)/helm/cert-manager
 	@# Fetch the sub-charts declared in Chart.yaml (pinned by Chart.lock) into
 	@# charts/ so that they are bundled into the packaged chart.
 	$(HELM) dependency build ./$(bin_dir)/helm/cert-manager
-	$(HELM) package --app-version=$(VERSION) --version=$(VERSION) --destination "$(dir $@)" ./$(bin_dir)/helm/cert-manager
+	$(HELM) package --app-version=$(VERSION) --version=$(CHART_VERSION) --destination "$(dir $@)" ./$(bin_dir)/helm/cert-manager
 
-$(bin_dir)/cert-manager-$(VERSION).tgz.prov: $(bin_dir)/cert-manager-$(VERSION).tgz | $(NEEDS_CMREL) $(bin_dir)/helm/cert-manager
+$(bin_dir)/cert-manager-$(CHART_VERSION).tgz.prov: $(bin_dir)/cert-manager-$(CHART_VERSION).tgz | $(NEEDS_CMREL) $(bin_dir)/helm/cert-manager
 ifeq ($(strip $(CMREL_KEY)),)
 	$(error Trying to sign helm chart but CMREL_KEY is empty)
 endif
@@ -119,7 +119,7 @@ $(bin_dir)/helm/cert-manager/Chart.yaml: deploy/charts/cert-manager/Chart.yaml d
 	@# we set a bash variable called SIGNKEY_ANNOTATION using read, and then use that bash variable in yq
 	IFS= read -rd '' SIGNKEY_ANNOTATION < <(cat deploy/charts/cert-manager/signkey_annotation.txt) ; \
 		SIGNKEY_ANNOTATION=$$SIGNKEY_ANNOTATION $(YQ) eval \
-		'.annotations."artifacthub.io/signKey" = strenv(SIGNKEY_ANNOTATION) | .annotations."artifacthub.io/prerelease" = "$(IS_PRERELEASE)" | .version = "$(VERSION)" | .appVersion = "$(VERSION)"' \
+		'.annotations."artifacthub.io/signKey" = strenv(SIGNKEY_ANNOTATION) | .annotations."artifacthub.io/prerelease" = "$(IS_PRERELEASE)" | .version = "$(CHART_VERSION)" | .appVersion = "$(VERSION)"' \
 		$< > $@
 
 $(bin_dir)/helm/cert-manager/.helmignore: deploy/charts/cert-manager/.helmignore | $(bin_dir)/helm/cert-manager
@@ -137,12 +137,12 @@ $(bin_dir)/helm/cert-manager/Chart.lock: deploy/charts/cert-manager/Chart.lock |
 # with templating completed, and then concatenate with the cert-manager namespace and the CRDs.
 
 # Renders all resources except the namespace and the CRDs
-$(bin_dir)/scratch/yaml/cert-manager.noncrd.unlicensed.yaml: $(bin_dir)/cert-manager-$(VERSION).tgz | $(NEEDS_HELM) $(bin_dir)/scratch/yaml
+$(bin_dir)/scratch/yaml/cert-manager.noncrd.unlicensed.yaml: $(bin_dir)/cert-manager-$(CHART_VERSION).tgz | $(NEEDS_HELM) $(bin_dir)/scratch/yaml
 	@# The sed command removes the first line but only if it matches "---", which helm adds
 	$(HELM) template --kube-version="1.29.0" --api-versions="" --namespace=cert-manager --set="creator=static" --set="startupapicheck.enabled=false" cert-manager $< | \
 		sed -e "1{/^---$$/d;}" > $@
 
-$(bin_dir)/scratch/yaml/cert-manager.all.unlicensed.yaml: $(bin_dir)/cert-manager-$(VERSION).tgz | $(NEEDS_HELM) $(bin_dir)/scratch/yaml
+$(bin_dir)/scratch/yaml/cert-manager.all.unlicensed.yaml: $(bin_dir)/cert-manager-$(CHART_VERSION).tgz | $(NEEDS_HELM) $(bin_dir)/scratch/yaml
 	@# The sed command removes the first line but only if it matches "---", which helm adds
 	$(HELM) template --kube-version="1.29.0" --api-versions="" --namespace=cert-manager --set="crds.enabled=true" --set="crds.keep=false" --set="creator=static" --set="startupapicheck.enabled=false" cert-manager $< | \
 		sed -e "1{/^---$$/d;}" > $@

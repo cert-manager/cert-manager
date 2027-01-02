@@ -14,6 +14,16 @@
 
 repo_name := github.com/cert-manager/cert-manager
 
+# Helm chart versions are plain semver: the OCI tag and the packaged
+# filename (cert-manager-<version>.tgz, as recorded in the provenance
+# file) omit the leading "v" that VERSION carries for git tags and
+# container image tags. Keep appVersion as $(VERSION) so the chart
+# still defaults to the v-prefixed image tags. Recursive so it sees
+# VERSION once the shared Makefile logic defines it, and defined here
+# so make/ci.mk prerequisites (included before make/manifests.mk)
+# expand it correctly.
+CHART_VERSION = $(patsubst v%,%,$(VERSION))
+
 include make/util.mk
 
 # SOURCES contains all go files except those in $(bin_dir), the old bindir `bin`, or in
