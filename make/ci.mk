@@ -42,6 +42,8 @@ generate-codegen: | $(NEEDS_CLIENT-GEN) $(NEEDS_DEEPCOPY-GEN) $(NEEDS_INFORMER-G
 
 shared_generate_targets_dirty += generate-codegen
 
+gcp_infra_chart_dir := deploy/charts/infra/gcp
+
 .PHONY: generate-helm-docs
 generate-helm-docs: deploy/charts/cert-manager/README.template.md deploy/charts/cert-manager/values.yaml | $(NEEDS_HELM-TOOL)
 	$(HELM-TOOL) inject \
@@ -49,6 +51,11 @@ generate-helm-docs: deploy/charts/cert-manager/README.template.md deploy/charts/
 		--footer-search '^<!-- /AUTO-GENERATED -->' \
 		-i deploy/charts/cert-manager/values.yaml \
 		-o deploy/charts/cert-manager/README.template.md
+	$(HELM-TOOL) inject \
+		--header-search '^<!-- AUTO-GENERATED -->' \
+		--footer-search '^<!-- /AUTO-GENERATED -->' \
+		-i $(gcp_infra_chart_dir)/values.yaml \
+		-o $(gcp_infra_chart_dir)/README.md
 
 shared_generate_targets += generate-helm-docs
 
@@ -57,6 +64,7 @@ shared_generate_targets += generate-helm-docs
 ## @category [shared] Generate/ Verify
 generate-helm-schema: | $(NEEDS_HELM-TOOL) $(NEEDS_GOJQ)
 	$(HELM-TOOL) schema -i deploy/charts/cert-manager/values.yaml | $(GOJQ) > deploy/charts/cert-manager/values.schema.json
+	$(HELM-TOOL) schema -i $(gcp_infra_chart_dir)/values.yaml | $(GOJQ) > $(gcp_infra_chart_dir)/values.schema.json
 
 shared_generate_targets += generate-helm-schema
 
@@ -65,6 +73,7 @@ shared_generate_targets += generate-helm-schema
 ## @category [shared] Generate/ Verify
 verify-helm-values: | $(NEEDS_HELM-TOOL) $(NEEDS_GOJQ)
 	$(HELM-TOOL) lint -i deploy/charts/cert-manager/values.yaml -d deploy/charts/cert-manager/templates -e deploy/charts/cert-manager/values.linter.exceptions
+	$(HELM-TOOL) lint -i $(gcp_infra_chart_dir)/values.yaml -d $(gcp_infra_chart_dir)/templates -e $(gcp_infra_chart_dir)/values.linter.exceptions
 
 shared_verify_targets += verify-helm-values
 
@@ -73,8 +82,15 @@ shared_verify_targets += verify-helm-values
 ## @category [shared] Generate/ Verify
 verify-helm-unittest: | $(NEEDS_HELM-UNITTEST)
 	$(HELM-UNITTEST) -f 'tests/**/*.yaml' deploy/charts/cert-manager
+	$(HELM-UNITTEST) -f 'tests/**/*.yaml' $(gcp_infra_chart_dir)
 
 shared_verify_targets += verify-helm-unittest
+
+.PHONY: verify-gcp-infra-helm-lint
+verify-gcp-infra-helm-lint: | $(NEEDS_HELM)
+	$(HELM) lint --strict $(gcp_infra_chart_dir) -f $(gcp_infra_chart_dir)/ci/main-values.yaml
+
+shared_verify_targets += verify-gcp-infra-helm-lint
 
 .PHONY: update-helm-unittest-snapshots
 ## Update Helm chart unit test snapshots using helm-unittest.

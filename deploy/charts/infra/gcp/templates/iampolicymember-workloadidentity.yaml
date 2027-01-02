@@ -1,0 +1,37 @@
+{{- $project := .Values.projectId }}
+{{- $account := include "cert-manager-gcp-infra.accountID" . }}
+{{- if and (not .Values.googleServiceAccount.create) (not .Values.googleServiceAccount.id) }}
+{{- fail "googleServiceAccount.id is required when googleServiceAccount.create is false" }}
+{{- end }}
+{{- if not (regexMatch "^[a-z][a-z0-9-]{4,28}[a-z0-9]$" $account) }}
+{{- fail "googleServiceAccount.id must be a Google service account ID" }}
+{{- end }}
+{{- $poolProject := default $project .Values.workloadIdentity.projectId }}
+{{- if and $poolProject (not (regexMatch "^[a-z][a-z0-9-]{4,28}[a-z0-9]$" $poolProject)) }}
+{{- fail "workloadIdentity.projectId must be a Google Cloud project ID" }}
+{{- end }}
+{{- $namespace := required "workloadIdentity.namespace is required" .Values.workloadIdentity.namespace }}
+{{- $name := required "workloadIdentity.serviceAccountName is required" .Values.workloadIdentity.serviceAccountName }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" $namespace) }}
+{{- fail "workloadIdentity.namespace must be a Kubernetes namespace name" }}
+{{- end }}
+{{- if or (gt (len $name) 253) (not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" $name)) }}
+{{- fail "workloadIdentity.serviceAccountName must be a Kubernetes service account name" }}
+{{- end }}
+{{- $member := printf "serviceAccount:%s.svc.id.goog[%s/%s]" $poolProject $namespace $name }}
+{{- $target := printf "projects/%s/serviceAccounts/%s@%s.iam.gserviceaccount.com" $project $account $project }}
+{{- $role := "roles/iam.workloadIdentityUser" }}
+apiVersion: iam.cnrm.cloud.google.com/v1beta1
+kind: IAMPolicyMember
+metadata:
+  name: {{ include "cert-manager-gcp-infra.bindingName" (list . $role $target $member) }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "cert-manager-gcp-infra.labels" . | nindent 4 }}
+spec:
+  member: {{ $member | quote }}
+  role: {{ $role }}
+  resourceRef:
+    apiVersion: iam.cnrm.cloud.google.com/v1beta1
+    kind: IAMServiceAccount
+    external: {{ $target | quote }}

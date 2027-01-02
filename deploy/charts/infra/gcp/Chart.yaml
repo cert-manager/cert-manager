@@ -1,0 +1,10 @@
+apiVersion: v2
+name: cert-manager-gcp-infra
+description: Zone-scoped Cloud DNS permissions for cert-manager DNS-01 on GKE
+type: application
+version: 0.1.0
+home: https://cert-manager.io
+sources:
+  - https://github.com/cert-manager/cert-manager
+annotations:
+  artifacthub.io/license: Apache-2.0

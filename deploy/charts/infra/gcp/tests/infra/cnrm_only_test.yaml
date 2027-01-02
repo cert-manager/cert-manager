@@ -1,0 +1,29 @@
+suite: Only Config Connector resources with a new Google service account
+# Include future templates automatically. NOTES is Helm's installation text.
+excludeTemplates:
+  - NOTES.txt
+set:
+  projectId: dns-example-project
+  zones: [example-public, example-secondary]
+tests:
+  - it: should render only Config Connector API groups
+    asserts:
+      - matchRegex:
+          path: apiVersion
+          pattern: '^[a-z0-9-]+\.cnrm\.cloud\.google\.com/v[0-9]+((alpha|beta)[0-9]+)?$'
+---
+suite: Only Config Connector resources with an existing Google service account
+excludeTemplates:
+  - NOTES.txt
+  - iamserviceaccount.yaml
+set:
+  projectId: dns-example-project
+  zones: [example-public]
+  googleServiceAccount.create: false
+  googleServiceAccount.id: existing-solver
+tests:
+  - it: should render only Config Connector API groups in existing account mode
+    asserts:
+      - matchRegex:
+          path: apiVersion
+          pattern: '^[a-z0-9-]+\.cnrm\.cloud\.google\.com/v[0-9]+((alpha|beta)[0-9]+)?$'

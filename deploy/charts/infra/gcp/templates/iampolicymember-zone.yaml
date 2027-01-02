@@ -1,0 +1,35 @@
+{{- $project := required "projectId is required" .Values.projectId }}
+{{- if not (regexMatch "^[a-z][a-z0-9-]{4,28}[a-z0-9]$" $project) }}
+{{- fail "projectId must be a Google Cloud project ID" }}
+{{- end }}
+{{- $zones := .Values.zones }}
+{{- if not $zones }}
+{{- fail "zones must contain at least one Cloud DNS managed zone name" }}
+{{- end }}
+{{- if ne (len $zones) (len (uniq $zones)) }}
+{{- fail "zones must not contain duplicate names" }}
+{{- end }}
+{{- $account := include "cert-manager-gcp-infra.accountID" . }}
+{{- $member := printf "serviceAccount:%s@%s.iam.gserviceaccount.com" $account $project }}
+{{- $role := printf "projects/%s/roles/%s" $project (include "cert-manager-gcp-infra.roleID" .) }}
+{{- range $zone := $zones }}
+{{- if or (not (kindIs "string" $zone)) (not (regexMatch "^[a-z]([a-z0-9-]{0,61}[a-z0-9])?$" $zone)) }}
+{{- fail (printf "invalid Cloud DNS managed zone name %q" $zone) }}
+{{- end }}
+{{- $target := printf "projects/%s/managedZones/%s" $project $zone }}
+---
+apiVersion: iam.cnrm.cloud.google.com/v1beta1
+kind: IAMPolicyMember
+metadata:
+  name: {{ include "cert-manager-gcp-infra.bindingName" (list $ $role $target $member) }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "cert-manager-gcp-infra.labels" $ | nindent 4 }}
+spec:
+  member: {{ $member | quote }}
+  role: {{ $role | quote }}
+  resourceRef:
+    apiVersion: dns.cnrm.cloud.google.com/v1beta1
+    kind: DNSManagedZone
+    external: {{ $target | quote }}
+{{- end }}

@@ -1,0 +1,23 @@
+Config Connector must already be running and authorized in the release namespace ({{ .Release.Namespace }}).
+Wait for the Config Connector resources to report Ready before requesting certificates.
+
+Set the cert-manager chart values below. Install or upgrade cert-manager in namespace {{ .Values.workloadIdentity.namespace }}.
+
+serviceAccount:
+  name: {{ .Values.workloadIdentity.serviceAccountName | quote }}
+  annotations:
+    iam.gke.io/gcp-service-account: {{ printf "%s@%s.iam.gserviceaccount.com" (include "cert-manager-gcp-infra.accountID" .) .Values.projectId | quote }}
+
+Create your own ACME ClusterIssuer. For a namespaced Issuer, enable
+--issuer-ambient-credentials on the cert-manager controller first.
+For each solver, set cloudDNS.project to {{ .Values.projectId | quote }} and
+cloudDNS.hostedZoneName to one of the following managed zone names:
+{{- range .Values.zones }}
+  - {{ . }}
+{{- end }}
+Use selector.dnsZones for the DNS suffixes served by each managed zone.
+Use ambient credentials from GKE Workload Identity Federation.
+
+After uninstall, verify the zone and Workload Identity IAM bindings are gone.
+Delete the retained custom role and any chart-created Google service account
+when no longer needed. See the chart README for the cleanup order.
