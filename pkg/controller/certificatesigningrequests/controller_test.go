@@ -308,6 +308,62 @@ func TestController(t *testing.T) {
 			),
 			wantErr: true,
 		},
+		"if CertificateSigningRequest SubjectAccessReview returns an evaluation error, should error and not fail the request": {
+			signerType: apiutil.IssuerCA,
+			existingCSR: gen.CertificateSigningRequest("csr-1",
+				gen.SetCertificateSigningRequestSignerName("issuers.cert-manager.io/hello.world"),
+				gen.SetCertificateSigningRequestUsername("user-1"),
+				gen.SetCertificateSigningRequestGroups([]string{"group-1", "group-2"}),
+				gen.SetCertificateSigningRequestUID("uid-1"),
+				gen.SetCertificateSigningRequestExtra(map[string]certificatesv1.ExtraValue{
+					"extra": []string{"1", "2"},
+				}),
+				gen.SetCertificateSigningRequestStatusCondition(certificatesv1.CertificateSigningRequestCondition{
+					Type:    certificatesv1.CertificateApproved,
+					Status:  corev1.ConditionTrue,
+					Reason:  "ApprovedReason",
+					Message: "Approved message",
+				}),
+			),
+			signerImpl: signerExpectNoCall,
+			sarReaction: func(t *testing.T) coretesting.ReactionFunc {
+				return func(_ coretesting.Action) (bool, runtime.Object, error) {
+					return true, &authzv1.SubjectAccessReview{
+						Status: authzv1.SubjectAccessReviewStatus{
+							Allowed:         false,
+							EvaluationError: "authorizer timeout",
+						},
+					}, nil
+				}
+			},
+			wantSARCreation: []*authzv1.SubjectAccessReview{
+				{
+					Spec: authzv1.SubjectAccessReviewSpec{
+						User:   "user-1",
+						Groups: []string{"group-1", "group-2"},
+						Extra: map[string]authzv1.ExtraValue{
+							"extra": []string{"1", "2"},
+						},
+						UID: "uid-1",
+
+						ResourceAttributes: &authzv1.ResourceAttributes{
+							Group:     "cert-manager.io",
+							Resource:  "signers",
+							Verb:      "reference",
+							Namespace: "hello",
+							Name:      "world",
+							Version:   "*",
+						},
+					},
+				},
+			},
+			existingIssuer: gen.Issuer("world", gen.SetIssuerNamespace("hello"),
+				gen.SetIssuerCA(cmapi.CAIssuer{
+					SecretName: "tls",
+				}),
+			),
+			wantErr: true,
+		},
 		"if CertificateSigningRequest references a issuers signer but the requesting user does not have permissions, should update Failed": {
 			signerType: apiutil.IssuerCA,
 			existingCSR: gen.CertificateSigningRequest("csr-1",
