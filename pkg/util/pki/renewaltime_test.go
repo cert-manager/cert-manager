@@ -382,6 +382,56 @@ func TestRenewalWithWindowsForRenewBefore(t *testing.T) {
 				},
 			},
 		},
+		"sparse window starting after notAfter within windowDuration returns error": {
+			notBefore:           time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC),
+			notAfter:            time.Date(2026, time.April, 1, 0, 0, 0, 0, time.UTC),
+			targetRenewalTime:   time.Date(2026, time.March, 2, 0, 0, 0, 0, time.UTC),
+			expectedRenewalTime: time.Date(2026, time.March, 2, 0, 0, 0, 0, time.UTC),
+			wantErr:             true,
+			renewalSpec: &apiv1.CertificateRenewal{
+				Policy: apiv1.CertificateRenewalPolicyRenewBefore,
+				Windows: []apiv1.CertificateRenewalWindows{
+					{
+						Timezone:       time.UTC.String(),
+						Cron:           "0 3 1 6 *",
+						WindowDuration: &metav1.Duration{Duration: 2160 * time.Hour},
+					},
+				},
+			},
+		},
+		"window starting at notAfter returns error": {
+			notBefore:           midnightUTC(now.AddDate(0, 0, -10)),
+			notAfter:            future.Add(10 * time.Hour),
+			targetRenewalTime:   future.Add(9 * time.Hour),
+			expectedRenewalTime: future.Add(9 * time.Hour),
+			wantErr:             true,
+			renewalSpec: &apiv1.CertificateRenewal{
+				Policy: apiv1.CertificateRenewalPolicyRenewBefore,
+				Windows: []apiv1.CertificateRenewalWindows{
+					{
+						Timezone:       time.UTC.String(),
+						Cron:           "0 10 * * *",
+						WindowDuration: &metav1.Duration{Duration: time.Hour * 2},
+					},
+				},
+			},
+		},
+		"window starting before notAfter whose duration extends past notAfter succeeds when renewal is before notAfter": {
+			notBefore:           midnightUTC(now.AddDate(0, 0, -10)),
+			notAfter:            future.Add(11 * time.Hour),
+			targetRenewalTime:   future.Add(10*time.Hour + 30*time.Minute),
+			expectedRenewalTime: future.Add(10*time.Hour + 30*time.Minute),
+			renewalSpec: &apiv1.CertificateRenewal{
+				Policy: apiv1.CertificateRenewalPolicyRenewBefore,
+				Windows: []apiv1.CertificateRenewalWindows{
+					{
+						Timezone:       time.UTC.String(),
+						Cron:           "0 10 * * *",
+						WindowDuration: &metav1.Duration{Duration: time.Hour * 2},
+					},
+				},
+			},
+		},
 		"single window, renewal time within window and with ARI": {
 			notAfter:            future.Add(48 * time.Hour),
 			targetRenewalTime:   future.Add(10*time.Hour + 30*time.Minute),
