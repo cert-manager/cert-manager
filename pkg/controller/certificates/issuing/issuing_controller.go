@@ -57,6 +57,30 @@ const (
 	reasonStalled                    = "Stalled"
 )
 
+// issuanceFailedReason classifies a failed CertificateRequest for the
+// Certificate IssuanceFailed condition.
+//
+// UserActionRequired is reserved for failures that a retry of the same
+// Certificate spec and issuer configuration will not clear: an approver
+// denial, an invalid request, or a certificate the issuer returned that
+// cert-manager cannot store. Ready=Failed and the stalled partial-write
+// case stay Retrying, because the issuer-specific cause is only present in
+// the message and a later attempt (new Order, secret appearing, CA
+// recovering) can succeed.
+func issuanceFailedReason(condition *cmapi.CertificateRequestCondition) string {
+	if condition == nil {
+		return cmapi.CertificateIssuanceFailedReasonRetrying
+	}
+	switch condition.Type {
+	case cmapi.CertificateRequestConditionDenied, cmapi.CertificateRequestConditionInvalidRequest:
+		return cmapi.CertificateIssuanceFailedReasonUserActionRequired
+	}
+	if condition.Reason == "InvalidCertificate" {
+		return cmapi.CertificateIssuanceFailedReasonUserActionRequired
+	}
+	return cmapi.CertificateIssuanceFailedReasonRetrying
+}
+
 type localTemporarySignerFn func(crt *cmapi.Certificate, pk []byte) ([]byte, error)
 
 // This controller observes the state of the certificate's 'Issuing' condition,
@@ -458,6 +482,10 @@ func (c *controller) failIssueCertificate(ctx context.Context, log logr.Logger, 
 		condition.Message)
 
 	apiutil.SetCertificateCondition(crt, crt.Generation, cmapi.CertificateConditionIssuing, cmmeta.ConditionFalse, reason, message)
+	// IssuanceFailed is the machine-readable signal external health checks
+	// should use. Issuing=False alone is also used for a successful issuance
+	// under server-side apply, and lastFailureTime is not a condition.
+	apiutil.SetCertificateCondition(crt, crt.Generation, cmapi.CertificateConditionIssuanceFailed, cmmeta.ConditionTrue, issuanceFailedReason(condition), message)
 
 	if err := c.updateOrApplyStatus(ctx, crt, false); err != nil {
 		return err
@@ -502,6 +530,7 @@ func (c *controller) issueCertificate(ctx context.Context, nextRevision int, crt
 	// TODO @joshvanl: Once we move to only server-side apply API calls, this
 	// should be changed to setting the Issuing condition to False.
 	apiutil.RemoveCertificateCondition(crt, cmapi.CertificateConditionIssuing)
+	apiutil.RemoveCertificateCondition(crt, cmapi.CertificateConditionIssuanceFailed)
 
 	// Clear status.failedIssuanceAttempts (if set)
 	crt.Status.FailedIssuanceAttempts = nil
@@ -535,11 +564,17 @@ func (c *controller) updateOrApplyStatus(ctx context.Context, crt *cmapi.Certifi
 		if conditionRemoved {
 			message := "The certificate has been successfully issued"
 			apiutil.SetCertificateCondition(crt, crt.Generation, cmapi.CertificateConditionIssuing, cmmeta.ConditionFalse, "Issued", message)
+			// False, rather than omitting the key, so a previous True value
+			// owned by this field manager is cleared.
+			apiutil.SetCertificateCondition(crt, crt.Generation, cmapi.CertificateConditionIssuanceFailed, cmmeta.ConditionFalse, cmapi.CertificateIssuanceFailedReasonIssued, message)
 		}
 
 		var conditions []cmapi.CertificateCondition
 		if cond := apiutil.GetCertificateCondition(crt, cmapi.CertificateConditionIssuing); cond != nil {
-			conditions = []cmapi.CertificateCondition{*cond}
+			conditions = append(conditions, *cond)
+		}
+		if cond := apiutil.GetCertificateCondition(crt, cmapi.CertificateConditionIssuanceFailed); cond != nil {
+			conditions = append(conditions, *cond)
 		}
 
 		return internalcertificates.ApplyStatus(ctx, c.client, c.fieldManager, &cmapi.Certificate{

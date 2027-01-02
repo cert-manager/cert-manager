@@ -672,7 +672,7 @@ type CertificateRenewalWindows struct {
 // CertificateStatus defines the observed state of Certificate
 type CertificateStatus struct {
 	// List of status conditions to indicate the status of certificates.
-	// Known condition types are `Ready` and `Issuing`.
+	// Known condition types are `Ready`, `Issuing`, and `IssuanceFailed`.
 	// +optional
 	// +listType=map
 	// +listMapKey=type
@@ -743,7 +743,7 @@ type CertificateStatus struct {
 
 // CertificateCondition contains condition information for a Certificate.
 type CertificateCondition struct {
-	// Type of the condition, known values are (`Ready`, `Issuing`).
+	// Type of the condition, known values are (`Ready`, `Issuing`, `IssuanceFailed`).
 	Type CertificateConditionType `json:"type"`
 
 	// Status of the condition, one of (`True`, `False`, `Unknown`).
@@ -802,6 +802,43 @@ const (
 	//
 	// It will be removed by the 'issuing' controller upon completing issuance.
 	CertificateConditionIssuing CertificateConditionType = "Issuing"
+
+	// CertificateConditionIssuanceFailed reports that the latest issuance
+	// attempt failed.
+	//
+	// Status `True` means the attempt failed. It does not mean cert-manager
+	// has given up. `reason` distinguishes the two cases:
+	//   - `Retrying`: the certificates-trigger controller will start another
+	//     attempt after the exponential backoff described by
+	//     `status.lastFailureTime` and `status.failedIssuanceAttempts`.
+	//   - `UserActionRequired`: repeating the attempt with the same
+	//     Certificate spec, approver policy, and issuer configuration is not
+	//     expected to succeed. cert-manager may still retry after backoff
+	//     (for a failed CertificateRequest) or may stop creating requests
+	//     entirely (CSR generation failure, or more than one matching
+	//     CertificateRequest).
+	//
+	// The condition is removed after a successful issuance. While
+	// `Issuing=True` for a new attempt, a previous `IssuanceFailed=True`
+	// value can still be set; consumers should treat `Issuing=True` as
+	// in-progress unless `reason` is `UserActionRequired`.
+	CertificateConditionIssuanceFailed CertificateConditionType = "IssuanceFailed"
+)
+
+const (
+	// CertificateIssuanceFailedReasonRetrying means the latest issuance
+	// failed and another attempt is scheduled after backoff.
+	CertificateIssuanceFailedReasonRetrying = "Retrying"
+
+	// CertificateIssuanceFailedReasonUserActionRequired means the latest
+	// failure will keep happening until a person changes the Certificate,
+	// the approval policy, or the issuer configuration.
+	CertificateIssuanceFailedReasonUserActionRequired = "UserActionRequired"
+
+	// CertificateIssuanceFailedReasonIssued is set when IssuanceFailed is
+	// cleared to False because issuance succeeded. Server-side apply writes
+	// False instead of removing the condition.
+	CertificateIssuanceFailedReasonIssued = "Issued"
 )
 
 // CertificateSecretTemplate defines the default labels and annotations

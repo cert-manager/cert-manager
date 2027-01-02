@@ -237,8 +237,9 @@ func (c *controller) ProcessItem(ctx context.Context, key types.NamespacedName) 
 		}
 		slices.Sort(names)
 		log.V(logf.ErrorLevel).Info("Multiple matching CertificateRequest resources exist, delete all but one of them to allow issuance to continue", "requests", names)
-		c.recorder.Eventf(crt, corev1.EventTypeWarning, reasonRequestConflict, "Multiple matching CertificateRequest resources exist (%s), delete all but one of them to allow issuance to continue", strings.Join(names, ", "))
-		return nil
+		message := fmt.Sprintf("Multiple matching CertificateRequest resources exist (%s), delete all but one of them to allow issuance to continue", strings.Join(names, ", "))
+		c.recorder.Eventf(crt, corev1.EventTypeWarning, reasonRequestConflict, "%s", message)
+		return c.markIssuanceFailed(ctx, crt, message)
 	}
 
 	if len(requests) == 1 {
@@ -399,8 +400,9 @@ func (c *controller) createNewCertificateRequest(ctx context.Context, crt *cmapi
 	)
 	if err != nil {
 		log.Error(err, "Failed to generate CSR - will not retry")
-		c.recorder.Eventf(crt, corev1.EventTypeWarning, reasonRequestFailed, "Failed to generate CSR: %s - will not retry", err.Error())
-		return nil
+		message := fmt.Sprintf("Failed to generate CSR: %s - will not retry", err.Error())
+		c.recorder.Eventf(crt, corev1.EventTypeWarning, reasonRequestFailed, "%s", message)
+		return c.markIssuanceFailed(ctx, crt, message)
 	}
 	csrDER, err := pki.EncodeCSR(x509CSR, pk)
 	if err != nil {
@@ -474,6 +476,37 @@ func (c *controller) createNewCertificateRequest(ctx context.Context, crt *cmapi
 		return fmt.Errorf("failed whilst waiting for CertificateRequest %q to be observed. Request will be retried. %w", cr.Name, err)
 	}
 	return nil
+}
+
+// markIssuanceFailed records that this Certificate cannot make progress
+// until a person changes it or deletes the conflicting requests. The
+// requestmanager returns nil for these cases, so the workqueue will not
+// retry on its own.
+func (c *controller) markIssuanceFailed(ctx context.Context, crt *cmapi.Certificate, message string) error {
+	crt = crt.DeepCopy()
+	if cond := apiutil.GetCertificateCondition(crt, cmapi.CertificateConditionIssuanceFailed); cond != nil &&
+		cond.Status == cmmeta.ConditionTrue &&
+		cond.Reason == cmapi.CertificateIssuanceFailedReasonUserActionRequired &&
+		cond.Message == message {
+		return nil
+	}
+
+	apiutil.SetCertificateCondition(crt, crt.Generation, cmapi.CertificateConditionIssuanceFailed, cmmeta.ConditionTrue, cmapi.CertificateIssuanceFailedReasonUserActionRequired, message)
+
+	if utilfeature.DefaultFeatureGate.Enabled(feature.ServerSideApply) {
+		return internalcertificates.ApplyStatus(ctx, c.client, c.fieldManager, &cmapi.Certificate{
+			Namespace: crt.Namespace,
+			Name:      crt.Name,
+			Status: cmapi.CertificateStatus{
+				Conditions: []cmapi.CertificateCondition{
+					*apiutil.GetCertificateCondition(crt, cmapi.CertificateConditionIssuanceFailed),
+				},
+			},
+		})
+	}
+
+	_, err := c.client.CertmanagerV1().Certificates(crt.Namespace).UpdateStatus(ctx, crt, metav1.UpdateOptions{})
+	return err
 }
 
 func (c *controller) waitForCertificateRequestToExist(ctx context.Context, namespace, name string) error {

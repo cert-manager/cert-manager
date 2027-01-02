@@ -803,6 +803,25 @@ func TestProcessItem(t *testing.T) {
 			expectedEvents: []string{
 				`Warning RequestConflict Multiple matching CertificateRequest resources exist (random-value-1, random-value-2), delete all but one of them to allow issuance to continue`,
 			},
+			expectedActions: []testpkg.Action{
+				testpkg.NewAction(coretesting.NewUpdateSubresourceAction(
+					cmapi.SchemeGroupVersion.WithResource("certificates"),
+					"status",
+					"testns",
+					gen.CertificateFrom(bundle1.certificate,
+						gen.SetCertificateNextPrivateKeySecretName("exists"),
+						gen.SetCertificateStatusCondition(cmapi.CertificateCondition{Type: cmapi.CertificateConditionIssuing, Status: cmmeta.ConditionTrue}),
+						gen.SetCertificateRevision(5),
+						gen.SetCertificateStatusCondition(cmapi.CertificateCondition{
+							Type:               cmapi.CertificateConditionIssuanceFailed,
+							Status:             cmmeta.ConditionTrue,
+							Reason:             cmapi.CertificateIssuanceFailedReasonUserActionRequired,
+							Message:            "Multiple matching CertificateRequest resources exist (random-value-1, random-value-2), delete all but one of them to allow issuance to continue",
+							LastTransitionTime: &fixedNow,
+						}),
+					),
+				)),
+			},
 		},
 		"should recreate the CertificateRequest if the current 'next' CertificateRequest failed during previous issuance cycle with no failureTime set": {
 			secrets: []runtime.Object{
@@ -1089,6 +1108,33 @@ func TestProcessItem(t *testing.T) {
 			),
 			expectedEvents: []string{
 				`Warning RequestFailed Failed to generate CSR: invalid CIDR address: 10.0.0.0 - will not retry`,
+			},
+			expectedActions: []testpkg.Action{
+				testpkg.NewAction(coretesting.NewUpdateSubresourceAction(
+					cmapi.SchemeGroupVersion.WithResource("certificates"),
+					"status",
+					"testns",
+					gen.CertificateFrom(bundle3.certificate,
+						gen.SetCertificateNextPrivateKeySecretName("exists-for-nameconstraints-test"),
+						gen.SetCertificateStatusCondition(cmapi.CertificateCondition{Type: cmapi.CertificateConditionIssuing, Status: cmmeta.ConditionTrue}),
+						gen.SetCertificateIsCA(true),
+						func(crt *cmapi.Certificate) {
+							crt.Spec.NameConstraints = &cmapi.NameConstraints{
+								Critical: true,
+								Permitted: &cmapi.NameConstraintItem{
+									IPRanges: []string{"10.0.0.0"},
+								},
+							}
+						},
+						gen.SetCertificateStatusCondition(cmapi.CertificateCondition{
+							Type:               cmapi.CertificateConditionIssuanceFailed,
+							Status:             cmmeta.ConditionTrue,
+							Reason:             cmapi.CertificateIssuanceFailedReasonUserActionRequired,
+							Message:            "Failed to generate CSR: invalid CIDR address: 10.0.0.0 - will not retry",
+							LastTransitionTime: &fixedNow,
+						}),
+					),
+				)),
 			},
 		},
 		// The keymanager regenerates a next private key that does not match the

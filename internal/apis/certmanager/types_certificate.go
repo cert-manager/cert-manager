@@ -556,7 +556,7 @@ type CertificateRenewalWindows struct {
 // CertificateStatus defines the observed state of Certificate
 type CertificateStatus struct {
 	// List of status conditions to indicate the status of certificates.
-	// Known condition types are `Ready` and `Issuing`.
+	// Known condition types are `Ready`, `Issuing`, and `IssuanceFailed`.
 	Conditions []CertificateCondition
 
 	// LastFailureTime is set only if the latest issuance for this
@@ -617,7 +617,7 @@ type CertificateStatus struct {
 
 // CertificateCondition contains condition information for a Certificate.
 type CertificateCondition struct {
-	// Type of the condition, known values are (`Ready`, `Issuing`).
+	// Type of the condition, known values are (`Ready`, `Issuing`, `IssuanceFailed`).
 	Type CertificateConditionType
 
 	// Status of the condition, one of (`True`, `False`, `Unknown`).
@@ -672,6 +672,16 @@ const (
 	//
 	// It will be removed by the 'issuing' controller upon completing issuance.
 	CertificateConditionIssuing CertificateConditionType = "Issuing"
+
+	// CertificateConditionIssuanceFailed reports that the latest issuance
+	// attempt failed. See the cert-manager.io/v1 godoc for the reason values.
+	CertificateConditionIssuanceFailed CertificateConditionType = "IssuanceFailed"
+)
+
+const (
+	CertificateIssuanceFailedReasonRetrying           = "Retrying"
+	CertificateIssuanceFailedReasonUserActionRequired = "UserActionRequired"
+	CertificateIssuanceFailedReasonIssued             = "Issued"
 )
 
 // CertificateSecretTemplate defines the default labels and annotations

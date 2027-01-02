@@ -841,7 +841,7 @@ spec:
               conditions:
                 description: |-
                   List of status conditions to indicate the status of certificates.
-                  Known condition types are `Ready` and `Issuing`.
+                  Known condition types are `Ready`, `Issuing`, and `IssuanceFailed`.
                 items:
                   description: CertificateCondition contains condition information
                     for a Certificate.
@@ -881,7 +881,7 @@ spec:
                       type: string
                     type:
                       description: Type of the condition, known values are (`Ready`,
-                        `Issuing`).
+                        `Issuing`, `IssuanceFailed`).
                       type: string
                   required:
                   - status
