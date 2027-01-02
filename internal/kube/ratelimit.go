@@ -18,7 +18,6 @@ package kube
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -32,6 +31,7 @@ import (
 	"k8s.io/client-go/util/flowcontrol"
 	ctrlmetrics "sigs.k8s.io/controller-runtime/pkg/metrics"
 
+	"github.com/cert-manager/cert-manager/internal/apis/config/shared/validation"
 	logf "github.com/cert-manager/cert-manager/pkg/logs"
 )
 
@@ -60,8 +60,8 @@ const (
 func ConfigureRateLimits(ctx context.Context, config *rest.Config, qps *float32, burst *int32) error {
 	log := logf.FromContext(ctx, "rate-limits")
 
-	if (qps == nil) != (burst == nil) {
-		return errors.New("the Kubernetes API QPS and burst must be set together")
+	if errs := validation.ValidateKubernetesAPIRateLimits(qps, burst, nil); len(errs) > 0 {
+		return errs.ToAggregate()
 	}
 
 	// Expose the time that requests spend waiting for the rate limiter, so that
@@ -83,15 +83,12 @@ func ConfigureRateLimits(ctx context.Context, config *rest.Config, qps *float32,
 		}
 	}
 
-	if *qps < 0 {
+	if *qps == -1 {
 		log.V(logf.InfoLevel).Info("client-side rate limiting of Kubernetes API requests is disabled")
 		disableRateLimits(config)
 		return nil
 	}
 
-	if *qps == 0 || *burst <= 0 {
-		return fmt.Errorf("the Kubernetes API QPS (%v) and burst (%d) must be greater than 0, or both -1", *qps, *burst)
-	}
 	if *qps < lowQPS {
 		log.V(logf.WarnLevel).Info("the configured Kubernetes API QPS is very low and may cause long delays", "qps", *qps, "burst", *burst)
 	}

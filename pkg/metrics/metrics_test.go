@@ -151,17 +151,20 @@ certmanager_certificate_challenge_status{domain="example.com",name="test-challen
 
 func Test_rateLimiterLatency(t *testing.T) {
 	ctrlmetrics.RegisterRESTClientMetrics(ctrlmetrics.MetricRateLimiterLatency)
-	clientmetrics.RateLimiterLatency.Observe(t.Context(), "GET", url.URL{Host: "example.com"}, time.Second)
 
 	lc := net.ListenConfig{}
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	assert.NoError(t, err)
 	defer ln.Close()
 
+	// The metric is global, so use a host that is unique to this test run.
+	host := ln.Addr().String()
+	clientmetrics.RateLimiterLatency.Observe(t.Context(), "GET", url.URL{Host: host}, time.Second)
+
 	server := New(testr.New(t), fakeclock.NewFakeClock(time.Now())).NewServer(ln)
 	rec := httptest.NewRecorder()
 	server.Handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/metrics", nil))
 
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), `rest_client_rate_limiter_duration_seconds_count{host="example.com",verb="GET"} 1`)
+	assert.Contains(t, rec.Body.String(), fmt.Sprintf(`rest_client_rate_limiter_duration_seconds_count{host=%q,verb="GET"} 1`, host))
 }

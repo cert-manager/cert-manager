@@ -106,10 +106,12 @@ func TestConfigureRateLimits_invalid(t *testing.T) {
 		qps   *float32
 		burst *int32
 	}{
-		"only QPS":   {qps: new(float32(10))},
-		"only burst": {burst: new(int32(10))},
-		"zero QPS":   {qps: new(float32(0)), burst: new(int32(10))},
-		"zero burst": {qps: new(float32(10)), burst: new(int32(0))},
+		"only QPS":                {qps: new(float32(10))},
+		"only burst":              {burst: new(int32(10))},
+		"zero QPS":                {qps: new(float32(0)), burst: new(int32(10))},
+		"zero burst":              {qps: new(float32(10)), burst: new(int32(0))},
+		"fractional negative QPS": {qps: new(float32(-0.5)), burst: new(int32(1))},
+		"only QPS disabled":       {qps: new(float32(-1)), burst: new(int32(50))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assert.Error(t, ConfigureRateLimits(t.Context(), &rest.Config{}, tc.qps, tc.burst))
