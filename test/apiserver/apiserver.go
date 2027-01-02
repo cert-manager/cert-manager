@@ -34,11 +34,16 @@ func init() {
 
 type StopFunc func()
 
-func RunBareControlPlane(t *testing.T) (*envtest.Environment, StopFunc) {
+// RunBareControlPlane starts a control plane without any CRDs or webhooks. The
+// options can change the environment before it starts.
+func RunBareControlPlane(t *testing.T, options ...func(*envtest.Environment)) (*envtest.Environment, StopFunc) {
 	// Here we start the API server so its address can be given to the webhook on
 	// start. We then restart the API with the CRDs in the webhook.
 	env := &envtest.Environment{
 		AttachControlPlaneOutput: false,
+	}
+	for _, option := range options {
+		option(env)
 	}
 
 	if _, err := env.Start(); err != nil {

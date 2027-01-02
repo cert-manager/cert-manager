@@ -191,7 +191,7 @@ func Run(rootCtx context.Context, opts *config.ControllerConfiguration) error {
 	if opts.LeaderElectionConfig.Enabled {
 		g.Go(func() error {
 			log.V(logf.InfoLevel).Info("starting leader election")
-			ctx, err := ctxFactory.Build("leader-election")
+			ctx, err := ctxFactory.BuildForLeaderElection()
 			if err != nil {
 				return err
 			}

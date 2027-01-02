@@ -27,6 +27,7 @@ import (
 	config "github.com/cert-manager/cert-manager/internal/apis/config/cainjector"
 	"github.com/cert-manager/cert-manager/internal/apis/config/shared"
 	"github.com/cert-manager/cert-manager/internal/buildinfo"
+	"github.com/cert-manager/cert-manager/internal/kube"
 	cmscheme "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned/scheme"
 	"github.com/cert-manager/cert-manager/pkg/controller/cainjector"
 	logf "github.com/cert-manager/cert-manager/pkg/logs"
@@ -75,6 +76,9 @@ func Run(opts *config.CAInjectorConfiguration, ctx context.Context) error {
 	log := logf.FromContext(ctx)
 
 	restConfig := util.RestConfigWithUserAgent(ctrl.GetConfigOrDie(), "cainjector")
+	if err := kube.ConfigureRateLimits(ctx, restConfig, opts.KubernetesAPIQPS, opts.KubernetesAPIBurst); err != nil {
+		return fmt.Errorf("error configuring Kubernetes API rate limits: %w", err)
+	}
 
 	var defaultNamespaces map[string]cache.Config
 	if opts.Namespace != "" {
@@ -148,6 +152,7 @@ func Run(opts *config.CAInjectorConfiguration, ctx context.Context) error {
 				},
 			},
 			LeaderElection:                opts.LeaderElectionConfig.Enabled,
+			LeaderElectionConfig:          kube.WithoutRateLimits(restConfig),
 			LeaderElectionNamespace:       opts.LeaderElectionConfig.Namespace,
 			LeaderElectionID:              "cert-manager-cainjector-leader-election",
 			LeaderElectionReleaseOnCancel: true,
