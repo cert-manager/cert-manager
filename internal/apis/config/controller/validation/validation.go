@@ -58,6 +58,18 @@ func ValidateControllerConfiguration(cfg *config.ControllerConfiguration, fldPat
 		allErrors = append(allErrors, field.Invalid(fldPath.Child("kubernetesAPIBurst"), cfg.KubernetesAPIBurst, "must be higher or equal to kubernetesAPIQPS"))
 	}
 
+	if cfg.NumberOfConcurrentWorkers <= 0 {
+		allErrors = append(allErrors, field.Invalid(fldPath.Child("numberOfConcurrentWorkers"), cfg.NumberOfConcurrentWorkers, "must be greater than 0"))
+	}
+
+	if cfg.MaxConcurrentChallenges <= 0 {
+		allErrors = append(allErrors, field.Invalid(fldPath.Child("maxConcurrentChallenges"), cfg.MaxConcurrentChallenges, "must be greater than 0"))
+	}
+
+	if cfg.ACMEDNS01Config.CheckRetryPeriod <= 0 {
+		allErrors = append(allErrors, field.Invalid(fldPath.Child("acmeDNS01Config").Child("checkRetryPeriod"), cfg.ACMEDNS01Config.CheckRetryPeriod, "must be greater than 0"))
+	}
+
 	for i, server := range cfg.ACMEHTTP01Config.SolverNameservers {
 		// ensure all servers have a port number
 		_, _, err := net.SplitHostPort(server)
