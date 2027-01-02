@@ -25,6 +25,7 @@ import (
 	config "github.com/cert-manager/cert-manager/internal/apis/config/cainjector"
 	"github.com/cert-manager/cert-manager/internal/apis/config/cainjector/validation"
 	"github.com/cert-manager/cert-manager/internal/cainjector/feature"
+	cmdutil "github.com/cert-manager/cert-manager/internal/cmd/util"
 	cainjectorconfigfile "github.com/cert-manager/cert-manager/pkg/cainjector/configfile"
 	logf "github.com/cert-manager/cert-manager/pkg/logs"
 	"github.com/cert-manager/cert-manager/pkg/util"
@@ -170,6 +171,10 @@ func loadConfigFromFile(
 		_, args, err := cmd.Root().Find(allArgs)
 		if err != nil {
 			return fmt.Errorf("failed to re-parse flags: %w", err)
+		}
+
+		if err := cmdutil.ResetSliceFlags(cmd.Flags()); err != nil {
+			return fmt.Errorf("failed to reset slice flags: %w", err)
 		}
 
 		if err := cmd.ParseFlags(args); err != nil {

@@ -25,6 +25,7 @@ import (
 	config "github.com/cert-manager/cert-manager/internal/apis/config/webhook"
 	"github.com/cert-manager/cert-manager/internal/apis/config/webhook/validation"
 	"github.com/cert-manager/cert-manager/internal/buildinfo"
+	cmdutil "github.com/cert-manager/cert-manager/internal/cmd/util"
 	"github.com/cert-manager/cert-manager/internal/pem"
 	cmwebhook "github.com/cert-manager/cert-manager/internal/webhook"
 	logf "github.com/cert-manager/cert-manager/pkg/logs"
@@ -182,6 +183,10 @@ func loadConfigFromFile(
 		_, args, err := cmd.Root().Find(allArgs)
 		if err != nil {
 			return fmt.Errorf("failed to re-parse flags: %w", err)
+		}
+
+		if err := cmdutil.ResetSliceFlags(cmd.Flags()); err != nil {
+			return fmt.Errorf("failed to reset slice flags: %w", err)
 		}
 
 		if err := cmd.ParseFlags(args); err != nil {
