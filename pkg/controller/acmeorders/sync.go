@@ -220,14 +220,13 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 
 	switch {
 	case anyChallengesFailed(challenges):
-		// TODO (@munnerz): instead of waiting for the ACME server to
-		// mark this Order as failed, we could just mark the Order as
-		// failed as there is no way that we will attempt and continue
-		// the order anyway. This might, however, be a breaking change
-		// in edge cases where the status of the order resource in ACME
-		// server cannot be determined from challenge resource statuses
-		// correctly. Do not change this unless there is a real need for
-		// it.
+		switch acmeOrder.Status {
+		case acmeapi.StatusPending:
+			return c.handlePendingOrderWithFailedChallenges(ctx, cl, o, acmeOrder, challenges)
+		case acmeapi.StatusProcessing:
+			c.processingOrder(ctx, o, acmeOrder)
+			return nil
+		}
 		log.V(logf.DebugLevel).Info("Update Order status as at least one Challenge has failed")
 		_, err := c.updateOrderStatusFromACMEOrder(o, acmeOrder)
 		// The ACME server does not say why the order failed, so record the
@@ -292,6 +291,93 @@ func (c *controller) Sync(ctx context.Context, o *cmacme.Order) (err error) {
 	log.V(logf.DebugLevel).Info("No action taken")
 
 	return nil
+}
+
+// handlePendingOrderWithFailedChallenges checks whether locally failed challenges
+// can still complete on the ACME server. A terminal local challenge will never
+// be presented again, so leaving an unaccepted challenge and its Order pending
+// can prevent the owning CertificateRequest from ever being retried. If the
+// CA can still complete validation, poll at the processing interval or after
+// a longer Retry-After, with a final check at Order expiry.
+func (c *controller) handlePendingOrderWithFailedChallenges(ctx context.Context, cl acmecl.Interface, o *cmacme.Order, acmeOrder *acmeapi.Order, challenges []*cmacme.Challenge) error {
+	expires := acmeOrder.Expires
+	if expires.IsZero() {
+		expires = o.CreationTimestamp.Add(ProcessingTimeout)
+	}
+	if !c.clock.Now().Before(expires) {
+		c.setOrderState(&o.Status, string(cmacme.Errored))
+		o.Status.Reason = fmt.Sprintf("ACME order remained pending with failed challenges until expiry at %s", expires.Format(time.RFC3339))
+		return nil
+	}
+
+	// Validation may already be in flight. Use the slower processing poll
+	// interval because each poll also reads the failed authorizations.
+	requeue := max(ProcessingRequeuePeriod, acmeOrder.RetryAfter)
+	for _, ch := range challenges {
+		if !acme.IsFailureState(ch.Status.State) {
+			continue
+		}
+
+		authz, err := cl.GetAuthorization(ctx, ch.Spec.AuthorizationURL)
+		if err != nil {
+			// GetAuthorization may fail while acquiring a nonce, before the
+			// authorization is read. Even a 410 can belong to that endpoint.
+			return err
+		}
+		canComplete, err := authorizationCanComplete(authz, ch.Spec.URL)
+		if err != nil {
+			return fmt.Errorf("checking authorization for Challenge %q: %w", ch.Name, err)
+		}
+		if canComplete {
+			requeue = max(requeue, authz.RetryAfter)
+			continue
+		}
+
+		c.setOrderState(&o.Status, string(cmacme.Errored))
+		o.Status.Reason = fmt.Sprintf("ACME authorization cannot complete after Challenge %q entered state %q", ch.Name, ch.Status.State)
+		if ch.Status.Reason != "" {
+			o.Status.Reason += ": " + ch.Status.Reason
+		}
+		return nil
+	}
+
+	c.scheduledWorkQueue.Add(types.NamespacedName{Namespace: o.Namespace, Name: o.Name}, min(requeue, max(0, expires.Sub(c.clock.Now()))))
+	return nil
+}
+
+// authorizationCanComplete reports whether the CA can finish without another
+// challenge submission. Inconclusive responses must not fail a pending Order.
+func authorizationCanComplete(authz *acmeapi.Authorization, challengeURL string) (bool, error) {
+	switch authz.Status {
+	case acmeapi.StatusValid:
+		return true, nil
+	case acmeapi.StatusInvalid, acmeapi.StatusExpired, acmeapi.StatusRevoked, acmeapi.StatusDeactivated:
+		return false, nil
+	case acmeapi.StatusPending:
+		// An alternate challenge can satisfy the same authorization.
+		if slices.ContainsFunc(authz.Challenges, func(ch *acmeapi.Challenge) bool {
+			return ch.Status == acmeapi.StatusProcessing || ch.Status == acmeapi.StatusValid
+		}) {
+			return true, nil
+		}
+		found := false
+		for _, ch := range authz.Challenges {
+			switch ch.Status {
+			case acmeapi.StatusPending, acmeapi.StatusInvalid:
+				if challengeURL != "" && ch.URI == challengeURL {
+					found = true
+				}
+			default:
+				return false, fmt.Errorf("unrecognized ACME challenge status %q", ch.Status)
+			}
+		}
+		if !found {
+			return false, fmt.Errorf("pending authorization does not include challenge %q", challengeURL)
+		}
+		return false, nil
+	default:
+		return false, fmt.Errorf("unrecognized ACME authorization status %q", authz.Status)
+	}
 }
 
 var (
