@@ -175,6 +175,7 @@ func FindNearestZoneForFQDN(ctx context.Context, c DNSProviderType, fqdn string)
 		result, err := c.makeRequest(ctx, "GET", "/zones?name="+nextName, nil)
 		if err != nil {
 			lastErr = err
+			nextName = nextName[from:to]
 			continue
 		}
 		var zones []DNSZone
