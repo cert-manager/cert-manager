@@ -198,6 +198,12 @@ type CertificateSpec struct {
 	// All `otherName`s must include an OID and a UTF-8 string value. For example, the OID for the UPN
 	// `otherName` is "1.3.6.1.4.1.311.20.2.3".
 	// No validation is performed on the given UTF-8 string, so users must ensure that the value is correct before use
+	//
+	// This is a Beta feature enabled by default. Setting
+	// `--feature-gates=OtherNames=false` on both the controller and webhook
+	// components disables this field on Certificate resources. Feature gates do
+	// not restrict `otherName` SANs encoded directly in a CertificateRequest CSR;
+	// CSR contents are governed by CertificateRequest approval.
 	// +optional
 	OtherNames []OtherName
 
@@ -274,9 +280,12 @@ type CertificateSpec struct {
 	// x.509 certificate NameConstraint extension which MUST NOT be used in a non-CA certificate.
 	// More Info: https://datatracker.ietf.org/doc/html/rfc5280#section-4.2.1.10
 	//
-	// This is an Alpha Feature and is only enabled with the
-	// `--feature-gates=NameConstraints=true` option set on both
-	// the controller and webhook components.
+	// This is a Beta feature enabled by default. Setting
+	// `--feature-gates=NameConstraints=false` on both the controller and webhook
+	// components disables this field on Certificate resources. Feature gates do
+	// not restrict NameConstraints extensions encoded directly in a
+	// CertificateRequest CSR; CSR contents are governed by CertificateRequest
+	// approval.
 	// +optional
 	NameConstraints *NameConstraints
 }
