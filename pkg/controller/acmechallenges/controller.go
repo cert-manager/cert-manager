@@ -23,15 +23,19 @@ import (
 
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
 	"k8s.io/client-go/util/workqueue"
 	"k8s.io/utils/clock"
+	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	internalinformers "github.com/cert-manager/cert-manager/internal/informers"
 	"github.com/cert-manager/cert-manager/pkg/acme/accounts"
+	cmacme "github.com/cert-manager/cert-manager/pkg/apis/acme/v1"
 	cmacmelisters "github.com/cert-manager/cert-manager/pkg/client/listers/acme/v1"
 	cmlisters "github.com/cert-manager/cert-manager/pkg/client/listers/certmanager/v1"
 	controllerpkg "github.com/cert-manager/cert-manager/pkg/controller"
@@ -137,7 +141,12 @@ func (c *controller) Register(ctx *controllerpkg.Context) (workqueue.TypedRateLi
 	}
 
 	// register handler functions
-	if _, err := challengeInformer.Informer().AddEventHandler(controllerpkg.QueuingEventHandler(c.queue)); err != nil {
+	if _, err := challengeInformer.Informer().AddEventHandler(
+		controllerpkg.FilterEventHandler(
+			controllerpkg.QueuingEventHandler(c.queue),
+			predicate.TypedFuncs[*cmacme.Challenge]{UpdateFunc: notOnlyReasonChanged},
+		),
+	); err != nil {
 		return nil, nil, fmt.Errorf("error setting up event handler: %v", err)
 	}
 
@@ -166,6 +175,26 @@ func (c *controller) Register(ctx *controllerpkg.Context) (workqueue.TypedRateLi
 	c.objectUpdater = newObjectUpdater(ctx.CMClient, ctx.FieldManager)
 
 	return c.queue, mustSync, nil
+}
+
+// notOnlyReasonChanged returns false if status.reason is the only meaningful
+// difference between the old and new Challenge.
+//
+// The controller writes solver errors to status.reason. These can contain unique
+// values, such as request IDs, so every failed attempt can change the Challenge.
+// Queuing the Challenge for that change would bypass the back-off of the work
+// queue. Changes to the other status fields must still queue the Challenge,
+// because the controller relies on them to move to the next step.
+func notOnlyReasonChanged(e event.TypedUpdateEvent[*cmacme.Challenge]) bool {
+	if e.ObjectOld.Status.Reason == e.ObjectNew.Status.Reason {
+		return true
+	}
+	old := e.ObjectOld.DeepCopy()
+	old.Status.Reason = e.ObjectNew.Status.Reason
+	// The API server changes these fields on every write.
+	old.ResourceVersion = e.ObjectNew.ResourceVersion
+	old.ManagedFields = e.ObjectNew.ManagedFields
+	return !apiequality.Semantic.DeepEqual(old, e.ObjectNew)
 }
 
 // MaxChallengesPerSchedule is the maximum number of challenges that can be
