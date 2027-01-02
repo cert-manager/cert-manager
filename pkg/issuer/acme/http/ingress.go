@@ -98,13 +98,17 @@ func (s *Solver) ensureIngress(ctx context.Context, ch *cmacme.Challenge, svcNam
 	if err != nil {
 		return nil, err
 	}
-	if len(existingIngresses) == 1 && ingressServiceName(existingIngresses[0]) == svcName {
-		logf.WithRelatedResource(log, existingIngresses[0]).Info("found one existing HTTP01 solver ingress")
-		return existingIngresses[0], nil
-	}
-	if len(existingIngresses) == 1 && ingressServiceName(existingIngresses[0]) != svcName {
+	if len(existingIngresses) == 1 {
+		gotName, err := ingressServiceName(existingIngresses[0])
+		if err != nil {
+			return nil, err
+		}
+		if gotName == svcName {
+			logf.WithRelatedResource(log, existingIngresses[0]).Info("found one existing HTTP01 solver ingress")
+			return existingIngresses[0], nil
+		}
 		log.V(logf.DebugLevel).Info("service name changed. cleaning up all existing ingresses.")
-		err := s.cleanupIngresses(ctx, ch)
+		err = s.cleanupIngresses(ctx, ch)
 		if err != nil {
 			return nil, err
 		}
@@ -123,8 +127,15 @@ func (s *Solver) ensureIngress(ctx context.Context, ch *cmacme.Challenge, svcNam
 	return s.createIngress(ctx, ch, svcName)
 }
 
-func ingressServiceName(ing *networkingv1.Ingress) string {
-	return ing.Spec.Rules[0].HTTP.Paths[0].Backend.Service.Name
+func ingressServiceName(ing *networkingv1.Ingress) (string, error) {
+	// getIngressesForChallenge can return an Ingress this process did not create.
+	if len(ing.Spec.Rules) == 0 ||
+		ing.Spec.Rules[0].HTTP == nil ||
+		len(ing.Spec.Rules[0].HTTP.Paths) == 0 ||
+		ing.Spec.Rules[0].HTTP.Paths[0].Backend.Service == nil {
+		return "", fmt.Errorf("ingress %s/%s does not contain a service backend on the first HTTP path", ing.Namespace, ing.Name)
+	}
+	return ing.Spec.Rules[0].HTTP.Paths[0].Backend.Service.Name, nil
 }
 
 // createIngress will create a challenge solving ingress for the given certificate,
@@ -255,8 +266,10 @@ func (s *Solver) addChallengePathToIngress(ctx context.Context, ch *cmacme.Chall
 				// if an existing path exists on this rule for the challenge path,
 				// we overwrite it else we'll confuse ingress controllers
 				if p.Path == ingPathToAdd.Path {
-					// ingress resource is already up to date
-					if p.Backend.Service.Name == ingPathToAdd.Backend.Service.Name &&
+					// ingress resource is already up to date.
+					// A resource backend has a nil Service; replace it the same way as a service that does not match.
+					if p.Backend.Service != nil &&
+						p.Backend.Service.Name == ingPathToAdd.Backend.Service.Name &&
 						p.Backend.Service.Port == ingPathToAdd.Backend.Service.Port {
 						return ing, nil
 					}
@@ -351,14 +364,16 @@ func (s *Solver) cleanupIngresses(ctx context.Context, ch *cmacme.Challenge) err
 			continue
 		}
 
-		// check the rule for paths. If we find the ingress path we need to
-		// delete here, delete it
-		for i, path := range rule.HTTP.Paths {
+		// Editing Paths while ranging it panics when a second solver path is present.
+		keptPaths := make([]networkingv1.HTTPIngressPath, 0, len(rule.HTTP.Paths))
+		for _, path := range rule.HTTP.Paths {
 			if path.Path == ingPathToDel {
 				log.V(logf.DebugLevel).Info("deleting challenge solver path on ingress resource", "host", rule.Host, "path", path.Path)
-				rule.HTTP.Paths = append(rule.HTTP.Paths[:i], rule.HTTP.Paths[i+1:]...)
+				continue
 			}
+			keptPaths = append(keptPaths, path)
 		}
+		rule.HTTP.Paths = keptPaths
 
 		// if there are still paths level on this rule, we should retain it
 		if len(rule.HTTP.Paths) > 0 {

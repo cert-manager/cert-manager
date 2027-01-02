@@ -22,6 +22,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -450,6 +451,119 @@ func TestCleanupIngresses(t *testing.T) {
 				testutil.AssertEqual(t, expectedIng, actualIng)
 			},
 		},
+		"should remove two identical solver paths without panicking": {
+			Builder: &test.Builder{
+				KubeObjects: []runtime.Object{
+					&networkingv1.Ingress{
+						Name:      "testingress",
+						Namespace: defaultTestNamespace,
+						Spec: networkingv1.IngressSpec{
+							DefaultBackend: &networkingv1.IngressBackend{
+								Service: &networkingv1.IngressServiceBackend{
+									Name: "testsvc",
+									Port: networkingv1.ServiceBackendPort{
+										Number: 8080,
+									},
+								},
+							},
+							Rules: []networkingv1.IngressRule{
+								{
+									Host: "example.com",
+									HTTP: &networkingv1.HTTPIngressRuleValue{
+										Paths: []networkingv1.HTTPIngressPath{
+											{
+												Path: "/.well-known/acme-challenge/abcd",
+												Backend: networkingv1.IngressBackend{
+													Service: &networkingv1.IngressServiceBackend{
+														Name: "solversvc",
+														Port: networkingv1.ServiceBackendPort{
+															Number: 8081,
+														},
+													},
+												},
+											},
+											{
+												Path: "/",
+												Backend: networkingv1.IngressBackend{
+													Service: &networkingv1.IngressServiceBackend{
+														Name: "real-backend-svc",
+														Port: networkingv1.ServiceBackendPort{
+															Number: 8080,
+														},
+													},
+												},
+											},
+											{
+												Path: "/.well-known/acme-challenge/abcd",
+												Backend: networkingv1.IngressBackend{
+													Service: &networkingv1.IngressServiceBackend{
+														Name: "solversvc",
+														Port: networkingv1.ServiceBackendPort{
+															Number: 8081,
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+								{
+									Host: "a.example.com",
+									HTTP: &networkingv1.HTTPIngressRuleValue{
+										Paths: []networkingv1.HTTPIngressPath{
+											{
+												Path: "/",
+												Backend: networkingv1.IngressBackend{
+													Service: &networkingv1.IngressServiceBackend{
+														Name: "real-backend-svc",
+														Port: networkingv1.ServiceBackendPort{
+															Number: 8081,
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			Challenge: &cmacme.Challenge{
+				Name:      "testchal",
+				Namespace: defaultTestNamespace,
+				Spec: cmacme.ChallengeSpec{
+					DNSName: "example.com",
+					Token:   "abcd",
+					Solver: cmacme.ACMEChallengeSolver{
+						HTTP01: &cmacme.ACMEChallengeSolverHTTP01{
+							Ingress: &cmacme.ACMEChallengeSolverHTTP01Ingress{
+								Name: "testingress",
+							},
+						},
+					},
+				},
+			},
+			CheckFn: func(t *testing.T, s *solverFixture, args ...any) {
+				expectedIng := s.KubeObjects[0].(*networkingv1.Ingress).DeepCopy()
+				expectedIng.Spec.Rules[0].HTTP.Paths = []networkingv1.HTTPIngressPath{expectedIng.Spec.Rules[0].HTTP.Paths[1]}
+
+				actualIng, err := s.Builder.FakeKubeClient().NetworkingV1().Ingresses(s.Challenge.Namespace).Get(t.Context(), expectedIng.Name, metav1.GetOptions{})
+				if apierrors.IsNotFound(err) {
+					t.Errorf("expected ingress resource %q to not be deleted, but it was deleted", expectedIng.Name)
+					return
+				}
+				if err != nil {
+					t.Errorf("error getting ingress resource: %v", err)
+					return
+				}
+
+				expectedIng.ManagedFields = actualIng.ManagedFields
+
+				testutil.AssertEqual(t, expectedIng, actualIng)
+			},
+		},
 		"should not return an error if the ingress is already gone": {
 			Challenge: &cmacme.Challenge{
 				Spec: cmacme.ChallengeSpec{
@@ -520,6 +634,19 @@ func TestCleanupIngresses(t *testing.T) {
 }
 
 func TestEnsureIngress(t *testing.T) {
+	emptyRulesChallenge := &cmacme.Challenge{
+		Name:      "testchal",
+		Namespace: defaultTestNamespace,
+		Spec: cmacme.ChallengeSpec{
+			DNSName: "example.com",
+			Token:   "abcd",
+			Solver: cmacme.ACMEChallengeSolver{
+				HTTP01: &cmacme.ACMEChallengeSolverHTTP01{
+					Ingress: &cmacme.ACMEChallengeSolverHTTP01Ingress{},
+				},
+			},
+		},
+	}
 	tests := map[string]solverFixture{
 		"should clean up if service name changes": {
 			Challenge: &cmacme.Challenge{
@@ -552,6 +679,30 @@ func TestEnsureIngress(t *testing.T) {
 				}
 			},
 		},
+		"should return an error when the only solver ingress has no rules": {
+			Builder: &test.Builder{
+				KubeObjects: []runtime.Object{
+					&networkingv1.Ingress{
+						Name:            "solver-ingress",
+						Namespace:       defaultTestNamespace,
+						Labels:          podLabels(emptyRulesChallenge),
+						OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(emptyRulesChallenge, challengeGvk)},
+					},
+				},
+			},
+			Challenge: emptyRulesChallenge,
+			Err:       true,
+			CheckFn: func(t *testing.T, s *solverFixture, args ...any) {
+				ing, err := s.Builder.FakeKubeClient().NetworkingV1().Ingresses(s.Challenge.Namespace).Get(t.Context(), "solver-ingress", metav1.GetOptions{})
+				if err != nil {
+					t.Errorf("expected solver ingress to still exist, but got: %v", err)
+					return
+				}
+				if len(ing.Spec.Rules) != 0 {
+					t.Errorf("expected solver ingress rules to stay empty, got %d rules", len(ing.Spec.Rules))
+				}
+			},
+		},
 		"class field is passed to ingress as the annotation kubernetes.io/ingress.class": {
 			Challenge: &cmacme.Challenge{Spec: cmacme.ChallengeSpec{Solver: cmacme.ACMEChallengeSolver{HTTP01: &cmacme.ACMEChallengeSolverHTTP01{
 				Ingress: &cmacme.ACMEChallengeSolverHTTP01Ingress{
@@ -579,6 +730,95 @@ func TestEnsureIngress(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			test.Setup(t)
 			resp, err := test.Solver.ensureIngress(t.Context(), test.Challenge, "fakeservice")
+			if err != nil && !test.Err {
+				t.Errorf("Expected function to not error, but got: %v", err)
+			}
+			if err == nil && test.Err {
+				t.Errorf("Expected function to get an error, but got: %v", err)
+			}
+			test.Finish(t, resp, err)
+		})
+	}
+}
+
+func TestAddChallengePathToIngress(t *testing.T) {
+	tests := map[string]solverFixture{
+		"should replace a resource backend on the matching challenge path": {
+			Builder: &test.Builder{
+				KubeObjects: []runtime.Object{
+					&networkingv1.Ingress{
+						Name:      "testingress",
+						Namespace: defaultTestNamespace,
+						Spec: networkingv1.IngressSpec{
+							Rules: []networkingv1.IngressRule{
+								{
+									Host: "example.com",
+									HTTP: &networkingv1.HTTPIngressRuleValue{
+										Paths: []networkingv1.HTTPIngressPath{
+											{
+												Path: "/.well-known/acme-challenge/abcd",
+												Backend: networkingv1.IngressBackend{
+													Resource: &corev1.TypedLocalObjectReference{
+														APIGroup: new("storage.k8s.io"),
+														Kind:     "StorageBucket",
+														Name:     "challenge-bucket",
+													},
+												},
+											},
+											{
+												Path: "/",
+												Backend: networkingv1.IngressBackend{
+													Service: &networkingv1.IngressServiceBackend{
+														Name: "real-backend-svc",
+														Port: networkingv1.ServiceBackendPort{
+															Number: 8080,
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			Challenge: &cmacme.Challenge{
+				Name:      "testchal",
+				Namespace: defaultTestNamespace,
+				Spec: cmacme.ChallengeSpec{
+					DNSName: "example.com",
+					Token:   "abcd",
+					Solver: cmacme.ACMEChallengeSolver{
+						HTTP01: &cmacme.ACMEChallengeSolverHTTP01{
+							Ingress: &cmacme.ACMEChallengeSolverHTTP01Ingress{
+								Name: "testingress",
+							},
+						},
+					},
+				},
+			},
+			CheckFn: func(t *testing.T, s *solverFixture, args ...any) {
+				ing, err := s.Builder.FakeKubeClient().NetworkingV1().Ingresses(s.Challenge.Namespace).Get(t.Context(), "testingress", metav1.GetOptions{})
+				if err != nil {
+					t.Errorf("error getting ingress resource: %v", err)
+					return
+				}
+				if len(ing.Spec.Rules) != 1 || ing.Spec.Rules[0].HTTP == nil || len(ing.Spec.Rules[0].HTTP.Paths) != 2 {
+					t.Errorf("expected the matching path to be replaced in place, got %#v", ing.Spec.Rules)
+					return
+				}
+				testutil.AssertEqual(t, ingressPath(s.Challenge.Spec.Token, "fakeservice"), ing.Spec.Rules[0].HTTP.Paths[0])
+				original := s.KubeObjects[0].(*networkingv1.Ingress)
+				testutil.AssertEqual(t, original.Spec.Rules[0].HTTP.Paths[1], ing.Spec.Rules[0].HTTP.Paths[1])
+			},
+		},
+	}
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			test.Setup(t)
+			resp, err := test.Solver.addChallengePathToIngress(t.Context(), test.Challenge, "fakeservice")
 			if err != nil && !test.Err {
 				t.Errorf("Expected function to not error, but got: %v", err)
 			}
