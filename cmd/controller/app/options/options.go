@@ -302,8 +302,15 @@ func EnabledControllers(o *config.ControllerConfiguration) sets.Set[string] {
 	}
 
 	if utilfeature.DefaultFeatureGate.Enabled(feature.ListenerSets) && o.GatewayAPIConfig.Enabled && o.GatewayAPIConfig.EnableListenerSet {
-		logf.Log.Info("enabling the sig-network Gateway API ListenerSet certificate-shim")
-		enabled = enabled.Insert(listenersetcontroller.ControllerName)
+		// The ListenerSet controller relies on the Gateway API informers, which
+		// are only started when ExperimentalGatewayAPISupport is enabled.
+		if utilfeature.DefaultFeatureGate.Enabled(feature.ExperimentalGatewayAPISupport) {
+			logf.Log.Info("enabling the sig-network Gateway API ListenerSet certificate-shim")
+			enabled = enabled.Insert(listenersetcontroller.ControllerName)
+		} else {
+			logf.Log.Info("not enabling the sig-network Gateway API ListenerSet certificate-shim because the " +
+				string(feature.ExperimentalGatewayAPISupport) + " feature gate is disabled")
+		}
 	}
 
 	if utilfeature.DefaultFeatureGate.Enabled(feature.ValidateCAA) {
