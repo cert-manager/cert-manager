@@ -24,13 +24,13 @@ import (
 
 // Interface provides access to all the informers in this group version.
 type Interface interface {
-	// Certificates returns a CertificateInformer.
+	// Certificates returns a TypedCertificateInformer.
 	Certificates() TypedCertificateInformer
-	// CertificateRequests returns a CertificateRequestInformer.
+	// CertificateRequests returns a TypedCertificateRequestInformer.
 	CertificateRequests() TypedCertificateRequestInformer
-	// ClusterIssuers returns a ClusterIssuerInformer.
+	// ClusterIssuers returns a TypedClusterIssuerInformer.
 	ClusterIssuers() TypedClusterIssuerInformer
-	// Issuers returns a IssuerInformer.
+	// Issuers returns a TypedIssuerInformer.
 	Issuers() TypedIssuerInformer
 }
 
