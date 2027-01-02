@@ -119,13 +119,13 @@ func followCNAMEs(ctx context.Context, fqdn string, nameservers []string, fqdnCh
 	}
 	for _, rr := range r.Answer {
 		cn, ok := rr.(*dns.CNAME)
-		if !ok || cn.Hdr.Name != fqdn {
+		if !ok || !strings.EqualFold(cn.Hdr.Name, fqdn) {
 			continue
 		}
 		logf.FromContext(ctx).V(logf.DebugLevel).Info("Updating FQDN", "fqdn", fqdn, "cname", cn.Target)
 		// Check if we were here before to prevent loops in the chain of CNAME records.
 		for _, fqdnInChain := range fqdnChain {
-			if cn.Target != fqdnInChain {
+			if !strings.EqualFold(cn.Target, fqdnInChain) {
 				continue
 			}
 			return "", fmt.Errorf("Found recursive CNAME record to %q when looking up %q", cn.Target, fqdn)
