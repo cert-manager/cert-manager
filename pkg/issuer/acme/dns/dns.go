@@ -366,7 +366,7 @@ func (s *Solver) solverForChallenge(ctx context.Context, ch *cmacme.Challenge) (
 					providerConfig.Route53.SecretAccessKeyID.Key,
 				)
 			}
-			secretAccessKeyID = string(secretAccessKeyIDBytes)
+			secretAccessKeyID = strings.TrimSpace(string(secretAccessKeyIDBytes))
 		}
 
 		secretAccessKey := ""
