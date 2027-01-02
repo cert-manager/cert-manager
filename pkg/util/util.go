@@ -188,6 +188,9 @@ func CronParse(origCronString, timeZone string) (CronSchedule, error) {
 		NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor).
 		Parse(cronString)
 	if err == nil {
+		if _, isConstantDelay := s.(cron.ConstantDelaySchedule); isConstantDelay {
+			return nil, fmt.Errorf("failed to parse cron spec '%s': @every is not supported", origCronString)
+		}
 		return s, nil
 	}
 	return nil, fmt.Errorf("failed to parse cron spec '%s': %w", origCronString, err)
