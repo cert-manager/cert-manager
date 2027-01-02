@@ -75,11 +75,12 @@ func (v *Venafi) RequestCertificate(csrPEM []byte, duration time.Duration, custo
 		err := v.tppClient.ResetCertificate(vreq, false)
 		notFoundErr := &tpp.ErrCertNotFound{}
 		if err != nil && !errors.As(err, &notFoundErr) {
-			return "", err
+			return "", sanitizeError(err)
 		}
 	}
 
-	return v.vcertClient.RequestCertificate(vreq)
+	id, err := v.vcertClient.RequestCertificate(vreq)
+	return id, sanitizeError(err)
 }
 
 func (v *Venafi) RetrieveCertificate(pickupID string, csrPEM []byte, duration time.Duration, customFields []api.CustomField) ([]byte, error) {
@@ -94,7 +95,7 @@ func (v *Venafi) RetrieveCertificate(pickupID string, csrPEM []byte, duration ti
 	// Retrieve the certificate from request
 	pemCollection, err := v.vcertClient.RetrieveCertificate(vreq)
 	if err != nil {
-		return nil, err
+		return nil, sanitizeError(err)
 	}
 
 	// Construct the certificate chain and return the new keypair
