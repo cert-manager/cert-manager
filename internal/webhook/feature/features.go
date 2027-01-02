@@ -97,6 +97,8 @@ func init() {
 //
 // Each gate lists all its stages, oldest first, with the minor release that
 // introduced each stage. To promote a gate, append a stage and keep the others.
+// If the controller also defines the gate, make the same change there: the
+// controller binary links both tables and panics if their histories differ.
 var webhookFeatureGates = map[featuregate.Feature]featuregate.VersionedSpecs{
 	DisallowInsecureCSRUsageDefinition: {
 		{Version: version.MustParse("1.13"), Default: true, PreRelease: featuregate.Beta},

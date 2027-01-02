@@ -163,14 +163,14 @@ const (
 	ACMEHTTP01IngressPathTypeExact featuregate.Feature = "ACMEHTTP01IngressPathTypeExact"
 
 	// Owner: @hjoshi123
-
+	//
 	// ListenerSet enables listenerset controller which will allow support for
 	// self-service TLS configuration through the use of ListenerSet resources supported
 	// by GatewayAPI. This featuregate also requires GatewayAPI feature gate to be enabled.
 	ListenerSets featuregate.Feature = "ListenerSets"
 
 	// Owner: @hjoshi123
-
+	//
 	// ACMEUseARI enables cert-manager to fetch renewal information as specified in RFC 9773.
 	// If the CA server doesn't support ARI or doesn't return renewalInfo in the response, this
 	// falls back to the existing renewal logic. This featuregate also respects the existing
@@ -197,6 +197,8 @@ func init() {
 //
 // Each gate lists all its stages, oldest first, with the minor release that
 // introduced each stage. To promote a gate, append a stage and keep the others.
+// If the webhook also defines the gate, make the same change there: the
+// controller binary links both tables and panics if their histories differ.
 var defaultCertManagerFeatureGates = map[featuregate.Feature]featuregate.VersionedSpecs{
 	DisallowInsecureCSRUsageDefinition: {
 		{Version: version.MustParse("1.13"), Default: true, PreRelease: featuregate.Beta},
