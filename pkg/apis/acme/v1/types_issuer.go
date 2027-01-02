@@ -870,17 +870,22 @@ type ACMEIssuerDNS01ProviderRFC2136 struct {
 	Nameserver string `json:"nameserver"`
 
 	// The name of the secret containing the TSIG value.
-	// If ``tsigKeyName`` is defined, this field is required.
+	// If ``tsigKeyName`` or ``tsigKeyNameSecretRef`` is defined, this field is required.
 	// +optional
 	TSIGSecret cmmeta.SecretKeySelector `json:"tsigSecretSecretRef,omitempty"`
 
 	// The TSIG Key name configured in the DNS.
-	// If ``tsigSecretSecretRef`` is defined, this field is required.
+	// If ``tsigSecretSecretRef`` is defined, specify this field or ``tsigKeyNameSecretRef``.
 	// +optional
 	TSIGKeyName string `json:"tsigKeyName,omitempty"`
 
+	// The Secret containing the TSIG key name. Both the Secret name and data key are required.
+	// Mutually exclusive with tsigKeyName.
+	// +optional
+	TSIGKeyNameSecretRef *cmmeta.SecretKeySelector `json:"tsigKeyNameSecretRef,omitempty"`
+
 	// The TSIG Algorithm configured in the DNS supporting RFC2136. Used only
-	// when ``tsigSecretSecretRef`` and ``tsigKeyName`` are defined.
+	// when TSIG credentials are configured.
 	// Supported values are (case-insensitive): ``HMACMD5`` (default),
 	// ``HMACSHA1``, ``HMACSHA256`` or ``HMACSHA512``.
 	//
@@ -888,6 +893,11 @@ type ACMEIssuerDNS01ProviderRFC2136 struct {
 	// Use ``HMACSHA256`` or ``HMACSHA512`` instead.
 	// +optional
 	TSIGAlgorithm string `json:"tsigAlgorithm,omitempty"`
+
+	// The Secret containing the TSIG algorithm. Both the Secret name and data key are required.
+	// Mutually exclusive with tsigAlgorithm.
+	// +optional
+	TSIGAlgorithmSecretRef *cmmeta.SecretKeySelector `json:"tsigAlgorithmSecretRef,omitempty"`
 
 	// Protocol to use for dynamic DNS update queries. Valid values are (case-sensitive) ``TCP`` and ``UDP``; ``UDP`` (default).
 	// +optional

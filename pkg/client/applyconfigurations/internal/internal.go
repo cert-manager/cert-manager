@@ -868,9 +868,15 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: tsigAlgorithm
       type:
         scalar: string
+    - name: tsigAlgorithmSecretRef
+      type:
+        namedType: com.github.cert-manager.cert-manager.pkg.apis.meta.v1.SecretKeySelector
     - name: tsigKeyName
       type:
         scalar: string
+    - name: tsigKeyNameSecretRef
+      type:
+        namedType: com.github.cert-manager.cert-manager.pkg.apis.meta.v1.SecretKeySelector
     - name: tsigSecretSecretRef
       type:
         namedType: com.github.cert-manager.cert-manager.pkg.apis.meta.v1.SecretKeySelector

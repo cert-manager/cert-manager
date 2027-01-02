@@ -165,9 +165,23 @@ func loadSecretKeySelector(l corelisters.SecretNamespaceLister, sks cmmeta.Secre
 		return nil, err
 	}
 	if d, ok := secret.Data[key]; ok {
+		if len(d) == 0 {
+			return nil, fmt.Errorf("data entry with key %q is empty in Secret %q", key, sks.Name)
+		}
 		return d, nil
 	}
 	return nil, fmt.Errorf("data entry with key %q not found in secret", key)
+}
+
+func resolveTSIGValue(l corelisters.SecretNamespaceLister, literal string, ref *cmmeta.SecretKeySelector) (string, error) {
+	if ref == nil {
+		return literal, nil
+	}
+	if ref.Name == "" {
+		return "", fmt.Errorf("Secret name must be specified")
+	}
+	value, err := loadSecretKeySelector(l, *ref, "")
+	return string(value), err
 }
 
 func (s *Solver) buildDNSProvider(ch *whapi.ChallengeRequest) (*DNSProvider, error) {
@@ -185,10 +199,13 @@ func (s *Solver) buildDNSProvider(ch *whapi.ChallengeRequest) (*DNSProvider, err
 	if err != nil {
 		return nil, err
 	}
-	key := ""
-	if len(secret) > 0 {
-		key = string(secret)
+	keyName, err := resolveTSIGValue(l, cfg.TSIGKeyName, cfg.TSIGKeyNameSecretRef)
+	if err != nil {
+		return nil, err
 	}
-
-	return NewDNSProviderCredentials(ch.Context(), cfg.Nameserver, cfg.TSIGAlgorithm, cfg.TSIGKeyName, key, WithNetwork(string(cfg.Protocol)))
+	algorithm, err := resolveTSIGValue(l, cfg.TSIGAlgorithm, cfg.TSIGAlgorithmSecretRef)
+	if err != nil {
+		return nil, err
+	}
+	return NewDNSProviderCredentials(ch.Context(), cfg.Nameserver, algorithm, keyName, string(secret), WithNetwork(string(cfg.Protocol)))
 }

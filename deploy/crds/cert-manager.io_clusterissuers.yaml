@@ -599,22 +599,60 @@ spec:
                                 tsigAlgorithm:
                                   description: |-
                                     The TSIG Algorithm configured in the DNS supporting RFC2136. Used only
-                                    when ``tsigSecretSecretRef`` and ``tsigKeyName`` are defined.
+                                    when TSIG credentials are configured.
                                     Supported values are (case-insensitive): ``HMACMD5`` (default),
                                     ``HMACSHA1``, ``HMACSHA256`` or ``HMACSHA512``.
 
                                     ``HMACMD5`` and ``HMACSHA1`` are not recommended (RFC 8945 section 6).
                                     Use ``HMACSHA256`` or ``HMACSHA512`` instead.
                                   type: string
+                                tsigAlgorithmSecretRef:
+                                  description: |-
+                                    The Secret containing the TSIG algorithm. Both the Secret name and data key are required.
+                                    Mutually exclusive with tsigAlgorithm.
+                                  properties:
+                                    key:
+                                      description: |-
+                                        The key of the entry in the Secret resource's `data` field to be used.
+                                        Some instances of this field may be defaulted, in others it may be
+                                        required.
+                                      type: string
+                                    name:
+                                      description: |-
+                                        Name of the resource being referred to.
+                                        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                      type: string
+                                  required:
+                                  - name
+                                  type: object
                                 tsigKeyName:
                                   description: |-
                                     The TSIG Key name configured in the DNS.
-                                    If ``tsigSecretSecretRef`` is defined, this field is required.
+                                    If ``tsigSecretSecretRef`` is defined, specify this field or ``tsigKeyNameSecretRef``.
                                   type: string
+                                tsigKeyNameSecretRef:
+                                  description: |-
+                                    The Secret containing the TSIG key name. Both the Secret name and data key are required.
+                                    Mutually exclusive with tsigKeyName.
+                                  properties:
+                                    key:
+                                      description: |-
+                                        The key of the entry in the Secret resource's `data` field to be used.
+                                        Some instances of this field may be defaulted, in others it may be
+                                        required.
+                                      type: string
+                                    name:
+                                      description: |-
+                                        Name of the resource being referred to.
+                                        More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                      type: string
+                                  required:
+                                  - name
+                                  type: object
                                 tsigSecretSecretRef:
                                   description: |-
                                     The name of the secret containing the TSIG value.
-                                    If ``tsigKeyName`` is defined, this field is required.
+                                    If ``tsigKeyName`` or ``tsigKeyNameSecretRef`` is defined, this field is required.
                                   properties:
                                     key:
                                       description: |-

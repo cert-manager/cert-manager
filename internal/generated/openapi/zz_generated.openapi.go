@@ -1738,23 +1738,35 @@ func schema_pkg_apis_acme_v1_ACMEIssuerDNS01ProviderRFC2136(ref common.Reference
 					},
 					"tsigSecretSecretRef": {
 						SchemaProps: spec.SchemaProps{
-							Description: "The name of the secret containing the TSIG value. If ``tsigKeyName`` is defined, this field is required.",
+							Description: "The name of the secret containing the TSIG value. If ``tsigKeyName`` or ``tsigKeyNameSecretRef`` is defined, this field is required.",
 							Default:     map[string]interface{}{},
 							Ref:         ref("github.com/cert-manager/cert-manager/pkg/apis/meta/v1.SecretKeySelector"),
 						},
 					},
 					"tsigKeyName": {
 						SchemaProps: spec.SchemaProps{
-							Description: "The TSIG Key name configured in the DNS. If ``tsigSecretSecretRef`` is defined, this field is required.",
+							Description: "The TSIG Key name configured in the DNS. If ``tsigSecretSecretRef`` is defined, specify this field or ``tsigKeyNameSecretRef``.",
 							Type:        []string{"string"},
 							Format:      "",
 						},
 					},
+					"tsigKeyNameSecretRef": {
+						SchemaProps: spec.SchemaProps{
+							Description: "The Secret containing the TSIG key name. Both the Secret name and data key are required. Mutually exclusive with tsigKeyName.",
+							Ref:         ref("github.com/cert-manager/cert-manager/pkg/apis/meta/v1.SecretKeySelector"),
+						},
+					},
 					"tsigAlgorithm": {
 						SchemaProps: spec.SchemaProps{
-							Description: "The TSIG Algorithm configured in the DNS supporting RFC2136. Used only when ``tsigSecretSecretRef`` and ``tsigKeyName`` are defined. Supported values are (case-insensitive): ``HMACMD5`` (default), ``HMACSHA1``, ``HMACSHA256`` or ``HMACSHA512``.\n\n``HMACMD5`` and ``HMACSHA1`` are not recommended (RFC 8945 section 6). Use ``HMACSHA256`` or ``HMACSHA512`` instead.",
+							Description: "The TSIG Algorithm configured in the DNS supporting RFC2136. Used only when TSIG credentials are configured. Supported values are (case-insensitive): ``HMACMD5`` (default), ``HMACSHA1``, ``HMACSHA256`` or ``HMACSHA512``.\n\n``HMACMD5`` and ``HMACSHA1`` are not recommended (RFC 8945 section 6). Use ``HMACSHA256`` or ``HMACSHA512`` instead.",
 							Type:        []string{"string"},
 							Format:      "",
+						},
+					},
+					"tsigAlgorithmSecretRef": {
+						SchemaProps: spec.SchemaProps{
+							Description: "The Secret containing the TSIG algorithm. Both the Secret name and data key are required. Mutually exclusive with tsigAlgorithm.",
+							Ref:         ref("github.com/cert-manager/cert-manager/pkg/apis/meta/v1.SecretKeySelector"),
 						},
 					},
 					"protocol": {

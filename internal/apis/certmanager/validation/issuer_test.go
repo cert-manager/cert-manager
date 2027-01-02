@@ -2466,3 +2466,41 @@ func TestValidateUpdateIssuerAcmeDNSWithAnotherProvider(t *testing.T) {
 		})
 	}
 }
+
+func TestRFC2136SecretReferences(t *testing.T) {
+	ref := &validSecretKeyRef
+	for _, tc := range []struct {
+		name         string
+		keyName      string
+		keyRef       *cmmeta.SecretKeySelector
+		algorithm    string
+		algorithmRef *cmmeta.SecretKeySelector
+		secret       cmmeta.SecretKeySelector
+		wantFields   []string
+	}{
+		{"referenced key name", "", ref, "HMACSHA256", nil, *ref, nil},
+		{"referenced algorithm", "literal", nil, "", ref, *ref, nil},
+		{"default algorithm", "", ref, "", nil, *ref, nil},
+		{"conflicting key names", "literal", ref, "", nil, *ref, []string{"tsigKeyNameSecretRef"}},
+		{"conflicting algorithms", "literal", nil, "HMACSHA256", ref, *ref, []string{"tsigAlgorithmSecretRef"}},
+		{"malformed key name selector", "", &cmmeta.SecretKeySelector{}, "", nil, *ref, []string{"tsigKeyNameSecretRef.name", "tsigKeyNameSecretRef.key"}},
+		{"malformed algorithm selector", "literal", nil, "", &cmmeta.SecretKeySelector{}, *ref, []string{"tsigAlgorithmSecretRef.name", "tsigAlgorithmSecretRef.key"}},
+		{"referenced name without secret", "", ref, "", nil, cmmeta.SecretKeySelector{}, []string{"tsigSecretSecretRef.name", "tsigSecretSecretRef.key"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &cmacme.ACMEChallengeSolverDNS01{RFC2136: &cmacme.ACMEIssuerDNS01ProviderRFC2136{
+				Nameserver: "127.0.0.1", TSIGKeyName: tc.keyName, TSIGKeyNameSecretRef: tc.keyRef,
+				TSIGAlgorithm: tc.algorithm, TSIGAlgorithmSecretRef: tc.algorithmRef, TSIGSecret: tc.secret,
+			}}
+			errs, _ := ValidateACMEChallengeSolverDNS01(cfg, field.NewPath("dns01"))
+			var got, want []string
+			for _, err := range errs {
+				got = append(got, err.Field)
+			}
+			for _, f := range tc.wantFields {
+				want = append(want, "dns01.rfc2136."+f)
+			}
+			assert.ElementsMatch(t, want, got)
+		})
+	}
+}
