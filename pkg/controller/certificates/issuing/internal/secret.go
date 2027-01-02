@@ -375,7 +375,11 @@ func setAdditionalOutputFormats(crt *cmapi.Certificate, secret *corev1.Secret, d
 		switch format.Type {
 		case cmapi.CertificateOutputFormatDER:
 			// Store binary format of the private key
-			secret.Data[cmapi.CertificateOutputFormatDERKey] = certificates.OutputFormatDER(data.PrivateKey)
+			derKey, err := certificates.OutputFormatDER(data.PrivateKey)
+			if err != nil {
+				return fmt.Errorf("error encoding DER private key: %w", err)
+			}
+			secret.Data[cmapi.CertificateOutputFormatDERKey] = derKey
 		case cmapi.CertificateOutputFormatCombinedPEM:
 			// Combine tls.key and tls.crt
 			secret.Data[cmapi.CertificateOutputFormatCombinedPEMKey] = certificates.OutputFormatCombinedPEM(data.PrivateKey, data.Certificate)

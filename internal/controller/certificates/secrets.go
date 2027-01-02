@@ -19,6 +19,7 @@ package certificates
 import (
 	"bytes"
 	"crypto/x509"
+	"fmt"
 	"slices"
 
 	"github.com/cert-manager/cert-manager/internal/pem"
@@ -106,15 +107,23 @@ func AnnotationsForCertificate(certificate *x509.Certificate) map[string]string 
 
 // OutputFormatDER returns the byte slice of the private key in DER format. To
 // be used for Certificate's Additional Output Format DER.
-func OutputFormatDER(privateKey []byte) []byte {
-	// NOTE: This call to pem.SafeDecodePrivateKey ignores errors.
-	// This is acceptable here since we're calling this function only on PEM data which we created
-	// by encoding the private key. As such, we can be fairly confident that:
-	// 1) The PEM is valid
-	// 2) The PEM isn't attacker-controlled (and as such unsafe to decode)
-
-	block, _, _ := pem.SafeDecodePrivateKey(privateKey)
-	return block.Bytes
+func OutputFormatDER(privateKey []byte) ([]byte, error) {
+	block, rest, err := pem.SafeDecodePrivateKey(privateKey)
+	if err != nil {
+		return nil, fmt.Errorf("failed decoding private key PEM block: %w", err)
+	}
+	// OpenSSL can generate keys with a leading "EC PARAMETERS" block holding
+	// curve metadata before the private key block; skip a single such block.
+	if block.Type == "EC PARAMETERS" {
+		block, _, err = pem.SafeDecodePrivateKey(rest)
+		if err != nil {
+			return nil, fmt.Errorf("failed decoding private key PEM block: %w", err)
+		}
+		if block.Type == "EC PARAMETERS" {
+			return nil, fmt.Errorf("failed decoding private key PEM block: unexpected EC PARAMETERS block")
+		}
+	}
+	return block.Bytes, nil
 }
 
 // OutputFormatCombinedPEM returns the byte slice of the PEM encoded private

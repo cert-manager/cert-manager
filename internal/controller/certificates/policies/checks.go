@@ -654,8 +654,12 @@ func SecretAdditionalOutputFormatsMismatch(input Input) (string, string, bool) {
 			}
 
 		case cmapi.CertificateOutputFormatDER:
+			expectedDER, err := internalcertificates.OutputFormatDER(input.Secret.Data[corev1.TLSPrivateKeyKey])
+			if err != nil {
+				return InvalidKeyPair, fmt.Sprintf("Failed decoding private key for DER output format: %v", err), true
+			}
 			v, ok := input.Secret.Data[cmapi.CertificateOutputFormatDERKey]
-			if !ok || !bytes.Equal(v, internalcertificates.OutputFormatDER(input.Secret.Data[corev1.TLSPrivateKeyKey])) {
+			if !ok || !bytes.Equal(v, expectedDER) {
 				return AdditionalOutputFormatsMismatch, message, true
 			}
 		}

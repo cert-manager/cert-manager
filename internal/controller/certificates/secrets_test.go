@@ -17,13 +17,18 @@ limitations under the License.
 package certificates
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	stdpem "encoding/pem"
 	"net"
 	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func Test_AnnotationsForCertificateSecret(t *testing.T) {
@@ -165,4 +170,50 @@ func Test_AnnotationsForCertificateSecret(t *testing.T) {
 			assert.Equal(t, test.expAnnotations, gotAnnotations)
 		})
 	}
+}
+
+func Test_OutputFormatDER(t *testing.T) {
+	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	ecKeyDER, err := x509.MarshalECPrivateKey(ecKey)
+	require.NoError(t, err)
+
+	ecKeyPEM := stdpem.EncodeToMemory(&stdpem.Block{
+		Type:  "EC PRIVATE KEY",
+		Bytes: ecKeyDER,
+	})
+	ecParamsPEM := stdpem.EncodeToMemory(&stdpem.Block{
+		Type:  "EC PARAMETERS",
+		Bytes: []byte{0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07},
+	})
+
+	t.Run("decodes standard PEM private key", func(t *testing.T) {
+		got, err := OutputFormatDER(ecKeyPEM)
+		require.NoError(t, err)
+		assert.Equal(t, ecKeyDER, got)
+	})
+
+	t.Run("skips leading EC PARAMETERS block from OpenSSL EC keys", func(t *testing.T) {
+		combined := append(append([]byte(nil), ecParamsPEM...), ecKeyPEM...)
+		got, err := OutputFormatDER(combined)
+		require.NoError(t, err)
+		assert.Equal(t, ecKeyDER, got)
+	})
+
+	t.Run("returns error on invalid non-PEM bytes instead of panicking", func(t *testing.T) {
+		got, err := OutputFormatDER([]byte("not-a-pem-key"))
+		require.Error(t, err)
+		assert.Nil(t, got)
+	})
+
+	t.Run("returns error on trailing-less or repeated EC PARAMETERS blocks", func(t *testing.T) {
+		got, err := OutputFormatDER(ecParamsPEM)
+		require.Error(t, err)
+		assert.Nil(t, got)
+
+		doubled := append(append([]byte(nil), ecParamsPEM...), ecParamsPEM...)
+		got, err = OutputFormatDER(doubled)
+		require.Error(t, err)
+		assert.Nil(t, got)
+	})
 }

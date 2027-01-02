@@ -429,6 +429,52 @@ func Test_ensureSecretData(t *testing.T) {
 			},
 			expectedAction: true,
 		},
+		"if Certificate with der and Secret has non-PEM tls.key, should not panic or apply": {
+			cert: &cmapi.Certificate{
+				Namespace: "test-namespace",
+				Name:      "test-name",
+				Spec: cmapi.CertificateSpec{
+					SecretName: "test-secret",
+					AdditionalOutputFormats: []cmapi.CertificateAdditionalOutputFormat{
+						{Type: "DER"},
+					},
+				},
+			},
+			secret: &corev1.Secret{
+				Namespace: "test-namespace",
+				Name:      "test-secret",
+				Labels:    map[string]string{cmapi.PartOfCertManagerControllerLabelKey: "true"},
+				ManagedFields: []metav1.ManagedFieldsEntry{{
+					Manager: fieldManager,
+					FieldsV1: metav1.NewFieldsV1(`
+							{
+								"f:metadata": {
+									"f:labels": {
+										"f:controller.cert-manager.io/fao": {}
+									},
+									"f:annotations": {
+										"f:cert-manager.io/common-name": {},
+										"f:cert-manager.io/alt-names": {},
+										"f:cert-manager.io/ip-sans": {},
+										"f:cert-manager.io/uri-sans": {}
+									},
+									"f:ownerReferences": {
+										"k:{\"uid\":\"uid-123\"}": {}
+									}
+								},
+								"f:data": {
+									"f:key.der": {}
+								}
+							}`),
+				}},
+				Data: map[string][]byte{
+					"tls.crt": cert,
+					"tls.key": []byte("not-a-pem-key"),
+					"key.der": []byte("existing"),
+				},
+			},
+			expectedAction: false,
+		},
 		"if Certificate with combined pem and der, and Secret exists, but the Secret doesn't have combined pem or der, should apply the combined pem and der": {
 			cert: &cmapi.Certificate{
 				Namespace: "test-namespace",
