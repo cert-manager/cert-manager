@@ -842,6 +842,77 @@ func TestSync(t *testing.T) {
 			},
 		},
 		{
+			Name:   "should update an existing Certificate when the secret template annotation changes",
+			Issuer: acmeClusterIssuer,
+			IngressLike: &networkingv1.Ingress{
+				Name:      "ingress-name",
+				Namespace: gen.DefaultTestNamespace,
+				Annotations: map[string]string{
+					cmapi.IngressClusterIssuerNameAnnotationKey: "issuer-name",
+					cmapi.IngressSecretTemplate:                 `{ "annotations": { "example-annotation" : "new-value" }, "labels": { "example-label" : "new-value" } }`,
+				},
+				UID: types.UID("ingress-name"),
+				Spec: networkingv1.IngressSpec{
+					TLS: []networkingv1.IngressTLS{
+						{
+							Hosts:      []string{"example.com", "www.example.com"},
+							SecretName: "existing-crt",
+						},
+					},
+				},
+			},
+			ClusterIssuerLister: []runtime.Object{acmeClusterIssuer},
+			CertificateLister: []runtime.Object{
+				&cmapi.Certificate{
+					Name:            "existing-crt",
+					Namespace:       gen.DefaultTestNamespace,
+					OwnerReferences: buildIngressOwnerReferences("ingress-name"),
+					Spec: cmapi.CertificateSpec{
+						DNSNames:   []string{"example.com", "www.example.com"},
+						SecretName: "existing-crt",
+						IssuerRef: cmmeta.IssuerReference{
+							Name: "issuer-name",
+							Kind: "ClusterIssuer",
+						},
+						Usages: cmapi.DefaultKeyUsages(),
+						SecretTemplate: &cmapi.CertificateSecretTemplate{
+							Annotations: map[string]string{
+								"example-annotation": "old-value",
+							},
+							Labels: map[string]string{
+								"example-label": "old-value",
+							},
+						},
+					},
+				},
+			},
+			ExpectedEvents: []string{`Normal UpdateCertificate Successfully updated Certificate "existing-crt"`},
+			ExpectedUpdate: []*cmapi.Certificate{
+				{
+					Name:            "existing-crt",
+					Namespace:       gen.DefaultTestNamespace,
+					OwnerReferences: buildIngressOwnerReferences("ingress-name"),
+					Spec: cmapi.CertificateSpec{
+						DNSNames:   []string{"example.com", "www.example.com"},
+						SecretName: "existing-crt",
+						IssuerRef: cmmeta.IssuerReference{
+							Name: "issuer-name",
+							Kind: "ClusterIssuer",
+						},
+						Usages: cmapi.DefaultKeyUsages(),
+						SecretTemplate: &cmapi.CertificateSecretTemplate{
+							Annotations: map[string]string{
+								"example-annotation": "new-value",
+							},
+							Labels: map[string]string{
+								"example-label": "new-value",
+							},
+						},
+					},
+				},
+			},
+		},
+		{
 			Name:   "secret template annotation should not allow cert-manager.io/ annotations",
 			Issuer: acmeClusterIssuer,
 			IngressLike: &networkingv1.Ingress{
@@ -5442,6 +5513,66 @@ func Test_setIssuerSpecificConfig(t *testing.T) {
 			setIssuerSpecificConfig(crt, test.ingress)
 
 			assert.Equal(t, test.expectedCertAnnots, crt.Annotations, "Certificate annotations do not match expected")
+		})
+	}
+}
+
+func Test_certNeedsUpdate_SecretTemplate(t *testing.T) {
+	existing := &cmapi.Certificate{
+		ObjectMeta: metav1.ObjectMeta{Name: "crt"},
+		Spec: cmapi.CertificateSpec{
+			SecretName: "secret",
+			SecretTemplate: &cmapi.CertificateSecretTemplate{
+				Annotations: map[string]string{"example-annotation": "old-value"},
+				Labels:      map[string]string{"example-label": "old-value"},
+			},
+		},
+	}
+
+	tests := []struct {
+		name     string
+		desired  *cmapi.Certificate
+		expected bool
+	}{
+		{
+			name:     "unchanged",
+			desired:  existing.DeepCopy(),
+			expected: false,
+		},
+		{
+			name: "annotations changed",
+			desired: func() *cmapi.Certificate {
+				crt := existing.DeepCopy()
+				crt.Spec.SecretTemplate.Annotations["example-annotation"] = "new-value"
+				return crt
+			}(),
+			expected: true,
+		},
+		{
+			name: "labels changed",
+			desired: func() *cmapi.Certificate {
+				crt := existing.DeepCopy()
+				crt.Spec.SecretTemplate.Labels["example-label"] = "new-value"
+				return crt
+			}(),
+			expected: true,
+		},
+		{
+			name: "removed",
+			desired: func() *cmapi.Certificate {
+				crt := existing.DeepCopy()
+				crt.Spec.SecretTemplate = nil
+				return crt
+			}(),
+			expected: true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := certNeedsUpdate(existing, test.desired); got != test.expected {
+				t.Errorf("certNeedsUpdate() = %v, want %v", got, test.expected)
+			}
 		})
 	}
 }

@@ -680,6 +680,10 @@ func certNeedsUpdate(a, b *cmapi.Certificate) bool {
 		return true
 	}
 
+	if !reflect.DeepEqual(a.Spec.SecretTemplate, b.Spec.SecretTemplate) {
+		return true
+	}
+
 	if a.Spec.IssuerRef.Name != b.Spec.IssuerRef.Name {
 		return true
 	}
